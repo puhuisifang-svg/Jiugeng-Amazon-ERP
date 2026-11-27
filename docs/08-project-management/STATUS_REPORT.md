@@ -14,7 +14,26 @@
 
 
 
-## ERP-115 发布恢复与传输稳定性（2026-11-27 21:02 CST）
+## ERP-116 产品成本父子体列表（2026-11-27，本地实现，待迭代统一验证）
+
+- 用户要求产品成本按父体＋子体展示、说明单位成本/版本用途，并显示成本合计。用户明确授权联系 PJM 协调；PJM 已将原归档变更提交至独立 PR #39，释放干净工作区并授予 Codex 独占写入。任务 ERP-116，分支 `feature/ERP-116-product-cost-summary`，基线 `c6438152c48fe57214d11dc8cd1046d4d44b90ee`。本轮未提交、未推送、未发布；原发布状态仍由 PJM 独立负责。
+- `CostGroupService` 新增 `/product-costs/groups` 按父体分页、`/parents` 轻量选项；同一父体的匹配子体不跨页或被前100条截断。名称/父体/成本状态在服务端筛选，统计区分父体数、匹配子体数和父体全部未删除子体数。旧 SKU 列表兼容成本复制等调用。常规查询只核验当前页父体子体；来源变化/待完善继续沿用逐候选核验后分页，尚未做大量数据性能优化。
+- 列表父体浅色、子体白底，图片及名称缩进，支持单组和全部展开/收起；搜索自动展开匹配组，分页复用已应用条件。保持原72px成本缩略图及图片预览，不以缩图压缩层级。移除主列表内部SKU编码，父体只分组不相加不同SKU的单件成本。
+- “单位标准成本”改为“成本合计”，口径仍为每成品单位物料＋人工、人民币、物料不含税。优先显示生效快照；仅有草稿时显示草稿合计并标识，缺价/不完整显示“待完善”，不当作已确认零成本。核算状态简化为未核算/草稿/已生效/待完善/待重算；版本号、确认生效、历史、来源校验及权限保护保留于详情。未改核算公式、快照或业务数据。
+- 必要定向检查：后端目录 `./mvnw -q -Dtest=CostControllerTest package` 15项通过（失败0、错误0、跳过0），覆盖父体下102子体、名称/通配符搜索、删除过滤、权限/参数、状态先筛后分页、生效与草稿金额分离；日志 `/tmp/erp116-cost-backend-check.log`。前端目录 `pnpm exec vitest run src/views/ProductCostsView.test.ts` 7项通过；`pnpm exec vue-tsc --noEmit`通过；`pnpm --dir frontend exec eslint src/views/ProductCostsView.vue src/views/ProductCostsView.test.ts src/api/costs.ts --fix`通过。`git diff --check`通过。完整前后端门禁与累计多视口回归留用户要求交接时统一执行。
+- 单个桌面场景检查 `node .local/erp116-cost-ui.cjs` 通过：1440×900，父/子图片横向差24px、不同底色、7列表头、页面宽度等于视口，页面异常0、业务写请求0；截图 `.local/erp116-cost-list.png` 已目视核对。首轮检查脚本误将 `src/api` 源码请求纳入拦截导致空白，缩窄为 `/api/v1/` 后通过，非应用故障；未运行完整视口矩阵。随后仅移除父体空操作格阴影，无功能变更。
+- 本地后端已更新为 `.local/releases/backend/erp116-product-cost-summary-20261127/backend.jar`，旧运行包保留，原启动脚本备份于该目录 `previous-run-backend.sh`；逐项校验新旧JAR全部迁移资源哈希相同，无新增迁移。沿用 `jiugeng-mvp:backend` 与现有MySQL、本地存储及采集/OSS隔离配置，重启后 `/actuator/health` 为 UP。前端沿用5173 Vite。未修改线上或清理本地数据。
+
+## ERP-115 稳定性配套正式发布（2026-11-27 23:09 CST）
+
+- 13项正式交接文件及清单指纹一致，原子提交 `a7844b93bd026ea8b85de68fdc23789bd80d5c97`；[PR #38](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/pull/38) 经五项保护检查合入应用/工具main `c6438152c48fe57214d11dc8cd1046d4d44b90ee`。未修改应用源码、官网、Caddy、本地运行服务或数据隔离。
+- [PR CI 46004392864](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/actions/runs/46004392864)、[main CI 46004921654](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/actions/runs/46004921654)全部通过；CI记录18工具测试、465后端（1既有OSS探针跳过）、835前端与20浏览器场景。有效本地门禁未重复跑。
+- **新路径实际部署成功**：[Production 46004921599](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/actions/runs/46004921599) success，实际deploy非skipped；21:16:35至23:07:01 CST共110分26秒，80次分块提交，23:06:18完整提交82,871,851字节。deploy日志没有传输重试标记（单测中的合成重试输出不算真实传输）；真实断线续传及错误expected-current拒绝的证据仍是下节现场探针。网络仍慢，不能声称链路已提速或根因已解决。
+- 激活日志确认 `Database backup completed`、`Deployment verified: c6438152c48fe57214d11dc8cd1046d4d44b90ee`，23:07:01 CST成功返回；接收器成功条件含后端health=UP和4173版本匹配。PJM独立读取ERP HTTPS域名与IP8081的version.json均HTTP200且一致，ERP首页200；官网内容摘要仍为 `ae09c183535a6ecfd9e432ba87cb7c073d3e37b109c4e2846b81451cbe784d5a`。V111及remark列的生产直查成功证据由前述恢复现场提供，本次无新增迁移，不冒称又执行了SQL直查。
+- **原包已保留并独立校验**：私有artifact `15202480402`，名 `erp-release-c6438152c48fe57214d11dc8cd1046d4d44b90ee`，保留至2026-12-27；release.tar.gz为82,871,851字节，SHA256 `1b3b462d73b80f1fa15b8b46c64f32c598189917ae0523258718f39c6fcd2559`，provenance的revision/buildRun/bytes/digest均一致。独立下载后外层摘要、安全解包、全部内层哈希及版本验证通过。Actions外层artifact ZIP摘要 `c57774be80c525224e106fb80c7def4cfa527c70971a5111a94d60174bf4ce89` 与包摘要不同，不混用。忽略目录证据 `.local/recovery/erp115-reliability-46004921599/`；完整日志暂存 `/tmp/erp115-reliability-production.log`。
+- 新Production原包留存和续传传输已实际启用；手动Retry tested deployment工作流已合入，本次无需人为制造失败触发retry。旧二参数入口仅兼容、旧失败Production仍保持失败，不常规重跑历史Production。此后归档仅文档，不触发额外Production；最终文档main与本节已部署SHA允许不同。不是业务验收、网络根因结案或所有旧入口防倒退证明。
+
+## ERP-115 发布恢复与传输稳定性（2026-11-27 21:02 CST，历史交接）
 
 用户追加授权Codex协助恢复并提高稳定性；PJM明确释放本地/服务器独占槽并仅只读审查。本节覆盖下面早期“部署阻塞”快照，业务验收仍未执行。
 

@@ -9,6 +9,12 @@
 | 审批人 | 待 PJM 复核；本文记录实现事实，不新增业务批准 |
 | 核实基线 | 见[当前状态报告](../08-project-management/STATUS_REPORT.md)；此指南不是实时线上状态 |
 
+## 当前本地迭代：ERP-116 产品成本（2026-11-27）
+
+PJM已释放干净工作区并授予Codex独占槽；分支 `feature/ERP-116-product-cost-summary`，仅本地开发，无本轮发布授权。父体分页入口为 `materialinventory/CostGroupService` 的 `/product-costs/groups`，轻量父体选项 `/parents`；旧SKU列表仍服务成本复制。`ProductCostsView`维护已应用筛选与展开组，父体只分组、子体显示成本合计（物料＋人工/成品单位）。生效优先、仅草稿明确标记、缺价不当零；不能为简化列表删除版本/来源校验或修改核算。图片层级样式限定 `productCosts.css`。
+
+本地JAR更新为 `.local/releases/backend/erp116-product-cost-summary-20261127/backend.jar`；无迁移，保留原数据/存储隔离和旧运行包。定向检查结果、未完成统一门禁见[状态报告](../08-project-management/STATUS_REPORT.md)。以下ERP-115阶段记录为历史，不代表当前写入槽。
+
 ## ERP-115 最新交接（2026-11-27）
 
 PJM后续结果：PR #35已受保护合入应用main `7fed4af671a6572afc788554e9b3d1d0fe42aca9`，CI全部通过；Production上传600秒仅接收9797632字节后超时，本轮尚未上线。线上仍为`38ec537461c0ac6e13780120391bdf849f2e8449`，V111无生产迁移成功证据。准确链接、恢复条件与边界见[当前状态报告](../08-project-management/STATUS_REPORT.md#erp-115-pjm发布结果2026-11-27部署阻塞)。不得盲目重试或删除锁；保留现有本地隔离及官网分流。

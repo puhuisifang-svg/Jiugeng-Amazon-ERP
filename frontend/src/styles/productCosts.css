@@ -21,7 +21,7 @@
 .cost-ui th,.cost-ui td { padding:10px 12px; text-align:left; vertical-align:middle; border-bottom:1px solid #edf0f5; overflow-wrap:anywhere; }
 .cost-ui th { position:sticky; top:0; z-index:1; height:36px; padding-block:8px; background:#f7f8fb; color:#687386; font-weight:500; font-size:12px; white-space:nowrap; }
 .cost-ui tbody tr:last-child td { border-bottom:0; }.cost-ui tbody tr:hover > td { background:#f3f7fd; }
-.cost-ui .cost-list-table { min-width:1120px; table-layout:fixed; }.cost-ui .cost-list-table th:last-child { right:0; z-index:3; }.cost-ui .cost-list-table td:last-child { position:sticky; right:0; z-index:2; background:white; box-shadow:-5px 0 8px -8px #77849c; }
+.cost-ui .cost-list-table { min-width:1080px; table-layout:fixed; }.cost-ui .cost-list-table th:last-child { right:0; z-index:3; }.cost-ui .cost-list-table td.cost-actions { position:sticky; right:0; z-index:2; background:white; box-shadow:-5px 0 8px -8px #77849c; }
 .cost-ui .cost-number { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }.cost-ui .cost-total-cell strong { color:var(--accent); font-size:15px; }
 .cost-ui .cost-name { min-width:200px; white-space:pre-line; }.cost-ui .cost-name strong { font-size:14px; font-weight:600; line-height:1.65; }.cost-ui .cost-name small { margin-top:5px; }
 .cost-ui .cost-image-button { display:block; padding:0; border:0; border-radius:6px; background:#f7f8fa; cursor:zoom-in; }.cost-ui .cost-image-button:disabled { opacity:1; cursor:default; }
@@ -55,3 +55,156 @@
 @media(min-width:1440px) { .cost-ui .cost-sheet { width:min(1440px,100%); }.cost-ui .cost-editor { grid-template-columns:240px minmax(0,1fr); } }
 @media(max-width:1000px) { .cost-ui .cost-comparison--two { grid-template-columns:minmax(0,1fr); }.cost-ui .cost-editor { grid-template-columns:minmax(0,1fr); }.cost-ui .cost-editor__aside { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); align-items:start; }.cost-ui .cost-metrics strong { font-size:17px; } }
 @media(max-width:640px) { .cost-ui .cost-filters { max-height:32vh; overflow:auto; }.cost-ui .cost-filters label { flex:1 1 100%; }.cost-ui .cost-filters :is(input,select) { width:100%; }.cost-ui .cost-filters label > span { width:52px; }.cost-ui .cost-list-toolbar > div { gap:3px; flex-direction:column; align-items:flex-start; }.cost-ui .cost-modal { padding:8px; }.cost-ui .cost-sheet { max-height:calc(100dvh - 16px); }.cost-ui .cost-sheet__header { padding:12px; }.cost-ui .cost-identity .catalog-image { display:none; }.cost-ui h2 { font-size:16px; }.cost-ui .cost-sheet__footer { padding:10px 12px; flex-wrap:wrap; gap:6px; }.cost-ui .cost-footer-hint { max-width:100%; width:100%; }.cost-ui .cost-sheet__footer > div { margin-left:auto; }.cost-ui .cost-editor { padding:10px; gap:10px; }.cost-ui .cost-editor__aside { grid-template-columns:minmax(0,1fr); gap:8px; }.cost-ui .cost-setting-card { padding:12px; }.cost-ui .cost-edit-section,.cost-ui .cost-draft-summary { padding:12px; }.cost-ui .cost-details { padding:0 10px 10px; }.cost-ui .cost-detail-controls { flex-wrap:wrap; padding-bottom:8px; }.cost-ui .cost-version { padding:12px; }.cost-ui .cost-version-picker { gap:8px; }.cost-ui .cost-version-picker label { width:100%; }.cost-ui .cost-version-picker select { flex:1; width:auto; }.cost-ui .cost-metrics { grid-template-columns:1fr 1fr; }.cost-ui .cost-metrics > div { padding:12px; }.cost-ui .cost-metrics .cost-metrics__total { grid-column:1/-1; border-left:0; border-top:1px solid var(--line); }.cost-ui .cost-metrics strong { font-size:17px; }.cost-ui .cost-compact-body { padding:14px; }.cost-ui .cost-operation-form { flex-wrap:wrap; }.cost-ui .cost-operation-form label { flex-basis:100%; } }
+
+/* ERP-116: parent/child cost list; parent prices are never added across SKUs. */
+.cost-ui .cost-list-table .cost-parent-row > td { background:#f2f5fa; border-top:1px solid #e0e6ef; border-bottom-color:#e6ebf2; }
+.cost-ui .cost-parent-row { cursor:pointer; }
+.cost-ui .cost-list-table .cost-parent-row > .cost-actions { box-shadow:none; }
+.cost-ui .cost-list-table .cost-child-row > td { background:white; }
+.cost-ui .cost-list-table .cost-child-row:hover > td { background:#f5f9ff; }
+.cost-ui .cost-parent-toggle { display:flex; align-items:center; gap:8px; padding:0; border:0; background:transparent; color:var(--ink); text-align:left; cursor:pointer; width:100%; }
+.cost-ui .cost-parent-toggle > span:last-child { min-width:0; }
+.cost-ui .cost-expand-icon { display:grid; place-items:center; flex:none; width:24px; height:24px; border:1px solid #d6dfeb; border-radius:4px; color:#60738e; background:white; }
+.cost-ui .cost-parent-toggle[aria-expanded=true] .cost-expand-icon { color:#2864c5; border-color:#c6d9f4; background:#edf4ff; }
+.cost-ui .cost-parent-summary { color:var(--muted); font-size:12px; }
+.cost-ui .cost-parent-summary small { margin-top:5px; }
+.cost-ui .cost-list-table .cost-image-cell { position:relative; }
+.cost-ui .cost-list-table .cost-child-row > .cost-image-cell { padding-left:36px; }
+.cost-ui .cost-child-row > .cost-image-cell::before { content:''; position:absolute; left:12px; top:0; bottom:0; border-left:1px solid #c2cfdf; }
+.cost-ui .cost-child-row.is-last-child > .cost-image-cell::before { bottom:50%; }
+.cost-ui .cost-child-row > .cost-image-cell::after { content:''; position:absolute; left:12px; top:50%; width:16px; border-top:1px solid #c2cfdf; }
+.cost-ui .cost-child-row .cost-name { padding-left:44px; }
+.cost-ui .cost-toolbar-actions { display:flex; align-items:center; gap:8px; }
+@media(max-width:640px) {
+  .cost-ui .cost-list-table td.cost-actions,.cost-ui .cost-list-table th:last-child { position:static; box-shadow:none; }
+  .cost-ui .cost-list-toolbar > .cost-toolbar-actions { flex-direction:row; }
+}
+
+/* ERP-116: common inputs first; existing conversion/allocation values stay editable. */
+.cost-ui .cost-editor--simple { display:flex; flex-direction:column; gap:12px; padding:16px 20px; }
+.cost-ui .cost-editor-context,.cost-ui .cost-entry-toolbar { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+.cost-ui .cost-editor-context > div:first-child { display:grid; gap:4px; }
+.cost-ui .cost-editor-tools { display:flex; gap:8px; flex-wrap:wrap; }
+.cost-ui .cost-editor-settings,.cost-ui .cost-editor-copy { display:flex; align-items:end; gap:12px; flex-wrap:wrap; padding:12px 14px; background:white; border:1px solid var(--line); border-radius:6px; }
+.cost-ui .cost-editor-settings label { width:200px; }
+.cost-ui .cost-editor-settings p { flex:1; min-width:180px; padding-bottom:7px; }
+.cost-ui .cost-editor-copy > :first-child { width:360px; max-width:100%; }
+.cost-ui .cost-editor-copy small { align-self:center; }
+.cost-ui .cost-entry-select { display:flex; align-items:center; gap:8px; width:520px; max-width:100%; }
+.cost-ui .cost-entry-select > :first-child { flex:1; min-width:0; }
+.cost-ui .cost-entry-select button { flex:none; }
+.cost-ui .cost-editor--simple .cost-edit-section { padding:14px; }
+.cost-ui .cost-entry-help { color:var(--muted); font-size:12px; line-height:1.6; margin:8px 0 12px; }
+.cost-ui .cost-simple-table { overflow:auto; border:1px solid var(--line); border-radius:6px; }
+.cost-ui .cost-simple-table table { table-layout:fixed; min-width:800px; }
+.cost-ui .cost-simple-table td { padding:10px 12px; }
+.cost-ui .cost-simple-table td:last-child { position:static; box-shadow:none; }
+.cost-ui .cost-value-unit { display:flex; align-items:center; gap:8px; }
+.cost-ui .cost-value-unit > input { width:100px; }
+.cost-ui .cost-value-unit > span { color:var(--muted); }
+.cost-ui .cost-advanced-row > td { background:#f8fafc; }
+.cost-ui .cost-advanced-fields { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; padding:4px 0; }
+.cost-ui .cost-field-wide { grid-column:span 2; }
+.cost-ui .cost-simple-empty { display:grid; gap:8px; padding:20px; background:#f8fafc; border:1px dashed #dce3ed; border-radius:6px; color:var(--muted); }
+.cost-ui .cost-simple-empty strong { color:var(--ink); }
+.cost-ui .cost-simple-empty label { margin-top:6px; max-width:600px; }
+.cost-ui .cost-simple-summary { padding:14px 16px; border:1px solid var(--line); border-radius:7px; background:white; }
+.cost-ui .cost-summary-line { display:flex; align-items:baseline; gap:12px; flex-wrap:wrap; margin-bottom:8px; }
+.cost-ui .cost-summary-line strong { margin-left:8px; font-size:18px; font-variant-numeric:tabular-nums; }
+.cost-ui .cost-summary-total { color:var(--accent); }
+.cost-ui .cost-summary-total strong { font-size:22px; }
+.cost-ui .cost-optional-note { margin-top:12px; display:flex; align-items:center; gap:12px; }
+.cost-ui .cost-editor-error { color:#b42318; background:#fff3f2; border-radius:6px; padding:10px 14px; }
+@media(max-width:640px) {
+  .cost-ui .cost-editor--simple { padding:12px; }
+  .cost-ui .cost-editor-settings label { flex:1 1 140px; }
+  .cost-ui .cost-editor-tools { width:100%; }
+  .cost-ui .cost-advanced-fields { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .cost-ui .cost-summary-line { gap:8px; }
+}
+#app .cost-ui .cost-entry-select > .single-select-trigger { flex:1; min-width:0; }
+#app .cost-ui .cost-editor-copy > .single-select-trigger { width:360px; max-width:100%; }
+.cost-ui .cost-optional-note { display:grid; grid-template-columns:28px minmax(0,1fr); }
+:is(#app, body) .cost-sheet__footer.ui-dialog-actions > div > .cost-save-button { background:var(--ui-dialog-button-primary); border-color:var(--ui-dialog-button-primary); color:white; }
+:is(#app, body) .cost-sheet__footer.ui-dialog-actions > div > .cost-save-button:hover:not(:disabled) { background:var(--ui-dialog-button-primary-hover); border-color:var(--ui-dialog-button-primary-hover); color:white; }
+:is(#app, body) .cost-sheet__footer.ui-dialog-actions > div > .cost-preview-button { color:var(--accent); background:white; border-color:#c9ddf7; }
+
+.cost-ui .cost-sheet.cost-sheet--editing { width:min(1160px,100%); }
+
+/* ERP-116 per-set editor: select items in their rows, without a separate add picker. */
+#app .cost-ui .cost-simple-table td > .single-select-trigger { width:100%; height:40px; }
+.cost-ui .cost-line-add { display:flex; align-items:center; gap:12px; margin-top:12px; }
+.cost-ui .cost-simple-table td > small { margin-top:4px; }
+
+/* ERP-116 version cards: shared column alignment, current version expanded by default. */
+.cost-ui .cost-version-list { overflow:auto; }
+.cost-ui .cost-version-table { min-width:1050px; table-layout:fixed; background:transparent; }
+.cost-ui .cost-version-table > tbody > .cost-version-row > td { padding:12px; border-top:1px solid var(--line); border-bottom:1px solid var(--line); }
+.cost-ui .cost-version-table > tbody > .cost-version-gap > td { height:12px; padding:0; border:0; background:transparent; }
+.cost-ui .cost-version-row > td:first-child { border-left:1px solid var(--line); border-radius:8px 0 0 8px; }
+.cost-ui .cost-version-row > td:last-child { border-right:1px solid var(--line); border-radius:0 8px 8px 0; }
+.cost-ui .cost-version-group.is-expanded > .cost-version-row > td:first-child { border-bottom-left-radius:0; }
+.cost-ui .cost-version-group.is-expanded > .cost-version-row > td:last-child { border-bottom-right-radius:0; }
+.cost-ui .cost-version-table > tbody > .cost-version-expanded > td { border:1px solid var(--line); border-top:0; border-radius:0 0 8px 8px; }
+.cost-ui .cost-version-row > td { background:white; }
+.cost-ui .cost-version-row.is-current > td { background:#f5faf7; }
+.cost-ui .cost-version-label { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+.cost-ui .cost-version-row small { margin-top:4px; }
+.cost-ui .cost-version-total strong { color:var(--accent); font-size:15px; }
+.cost-ui .cost-version-note { white-space:pre-wrap; overflow-wrap:anywhere; }
+.cost-ui .cost-version-actions { display:flex; gap:2px 6px; align-items:center; flex-wrap:wrap; }
+.cost-ui .cost-version-actions .cost-button { min-height:28px; padding:3px 5px; }
+.cost-ui .cost-version-actions .cost-version-publish { background:white; color:var(--ui-dialog-button-primary); border-color:#b9d8c5; }
+.cost-ui .cost-version-expanded > td { padding:12px; background:#f8fafc; }
+.cost-ui .cost-version--compact { border:0; border-radius:0; padding:0; background:transparent; }
+.cost-ui .cost-version--compact .cost-detail-section { margin-top:12px; }
+.cost-ui .cost-version--compact .cost-detail-section:first-child { margin-top:0; }
+.cost-ui .cost-version--compact .cost-section-mark { display:none; }
+.cost-ui .cost-version--compact .cost-detail-table table { table-layout:fixed; }
+.cost-ui .cost-version--compact .cost-detail-table th:last-child { width:150px; }
+.cost-ui .cost-version--compact .cost-detail-table td { padding:8px 12px; }
+.cost-ui .cost-empty--versions { min-height:160px; padding:24px; }
+
+/* Expanded version: materials on the left, labor on the right. */
+.cost-ui .cost-version--compact { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); align-items:start; gap:16px; }
+.cost-ui .cost-version--compact > .cost-detail-section { min-width:0; margin-top:0; }
+.cost-ui .cost-version--compact > :not(.cost-detail-section) { grid-column:1 / -1; }
+.cost-ui .cost-version--compact .cost-detail-table th:last-child { width:110px; }
+@media(max-width:900px) {
+  .cost-ui .cost-version--compact { grid-template-columns:minmax(0,1fr); }
+}
+
+/* ERP-116 live editor: aligned controls, restrained amount emphasis. */
+.cost-ui .cost-editor--simple .cost-simple-table th { height:36px; padding:8px 12px; font-weight:600; }
+.cost-ui .cost-editor--simple .cost-simple-table td { vertical-align:top; padding:12px; }
+.cost-ui .cost-editor--simple .cost-simple-table td.cost-number { padding-top:22px; }
+.cost-ui .cost-editor--simple .cost-simple-table td.cost-amount-cell { color:var(--accent); font-weight:600; background:#f7faff; }
+.cost-ui .cost-editor--simple .cost-simple-table td.cost-price-cell { color:#66758b; }
+.cost-ui .cost-material-choice > small { padding-left:10px; line-height:1.4; }
+.cost-ui .cost-editor--simple .cost-value-unit { display:flex; gap:0; border:1px solid #dce1e9; border-radius:5px; background:white; overflow:hidden; }
+.cost-ui .cost-editor--simple .cost-value-unit > input { width:100%; border:0; border-radius:0; box-shadow:none; text-align:right; }
+.cost-ui .cost-editor--simple .cost-value-unit > span { flex:none; align-self:stretch; display:grid; place-items:center; min-width:30px; padding:0 6px; background:#f7f8fb; font-size:12px; border-left:1px solid #edf0f5; }
+.cost-ui .cost-editor--simple .cost-simple-table td > .cost-button--danger-link { min-height:40px; }
+.cost-ui .cost-editor--simple .cost-line-add { justify-content:space-between; }
+.cost-ui .cost-editor--simple .cost-line-add .cost-meta { margin-right:auto; }
+.cost-ui .cost-editor--simple .cost-manage-operation { background:var(--ui-dialog-button-primary); border-color:var(--ui-dialog-button-primary); color:white; padding:7px 16px; min-height:var(--ui-dialog-button-height); }
+.cost-ui .cost-editor--simple .cost-manage-operation:hover:not(:disabled) { background:var(--ui-dialog-button-primary-hover); border-color:var(--ui-dialog-button-primary-hover); color:white; }
+.cost-ui .cost-editor--simple .cost-simple-table input { height:36px; min-height:36px; }
+#app .cost-ui .cost-editor--simple .cost-simple-table td > .single-select-trigger { height:36px; min-height:36px; }
+.cost-ui .cost-editor--simple .cost-simple-table td.cost-number { padding-top:20px; }
+.cost-ui .cost-editor--simple .cost-value-unit:focus-within { border-color:var(--accent); outline:1px solid var(--accent); }
+.cost-ui .cost-editor--simple .cost-simple-table input[placeholder="选填"] { background:#fafbfc; border-color:#e8edf3; }
+.cost-ui .cost-editor--simple .cost-simple-table input[placeholder="选填"]:focus { background:white; border-color:var(--accent); }
+
+/* Cost review: readable inline problems and compact before/after business changes. */
+.cost-ui .cost-line-issue,.cost-ui .cost-version-blocker > small { color:#a44b17; line-height:1.6; margin-top:6px; }
+.cost-ui .cost-version-blocker { max-width:260px; }
+.cost-ui .cost-change-list { margin:10px 0; padding:0; display:grid; gap:0; border:1px solid var(--line); border-radius:6px; overflow:hidden; }
+.cost-ui .cost-change-list > div { display:grid; grid-template-columns:150px minmax(0,1fr); gap:12px; padding:9px 12px; background:#f8fafc; }
+.cost-ui .cost-change-list > div + div { border-top:1px solid var(--line); }
+.cost-ui .cost-change-list dt { color:#526174; font-size:12px; }
+.cost-ui .cost-change-list dd { margin:0; white-space:pre-wrap; overflow-wrap:anywhere; font-size:12px; }
+.cost-ui .cost-change-before { color:var(--muted); }
+.cost-ui .cost-change-list strong { font-weight:600; }
+.cost-ui .cost-publish-changes > div { grid-template-columns:minmax(0,1fr); gap:4px; }
+.cost-ui .cost-sheet--confirm { width:min(640px,100%); }

@@ -14,7 +14,87 @@
 
 
 
-## ERP-115 发布恢复与传输稳定性（2026-11-27 21:02 CST）
+## ERP-116 发布交接（2026-11-29，统一验证通过，待 PJM 提交发布）
+
+用户已明确授权提交远端main并部署，见 [DEL-059交接](../../deliverables/pjm/ERP116_RELEASE_HANDOFF_2026-11-29.md)。本轮产品成本累计改动及产品编辑标题重叠修复仍未提交；分支 `feature/ERP-116-product-cost-summary`，HEAD `4d7b5f1ec65e8234905e7341c20aeabc87f210f5`。858项前端测试及lint/typecheck/build通过；后端472项中471通过、1既有OSS条件跳过，clean verify成功；产品相关6项浏览器冒烟及成本页1440/1280/800px的6次检查通过。无新迁移、无数据删除，最终文件无无关修改。正式交接消息接受后PJM独占提交/合并/CI/CD/部署核验，Codex停止修改及跟踪线上。下方“待统一验证/未授权”均为历史实施阶段。
+
+## ERP-116 产品成本父子体列表（2026-11-27，本地实现，待迭代统一验证）
+
+2026-11-28 详情状态文案追加：已被新版本替换的成本版本徽标改为灰色“已过期”，当前版本仍显示绿色“已生效”，详情共用CostVersionPanel同步文案；内部HISTORICAL及生效逻辑不变。版本卡片既有测试补充三种状态文案断言，留迭代交接统一验证；修改未提交、未发布。
+
+2026-11-28 本轮追加产品管理UI修复（用户截图反馈）：产品新增/整品编辑/添加SKU的分组标题同时受desktop sticky与透明背景规则影响，滚动时覆盖SKU卡片标题/页签；`productOrderTheme.css`将分组标题恢复正常滚动，单SKU `productManagement.css`页签吸顶偏移由-10px改0，避免文字被裁切。无数据或业务行为修改。本地合成组件夹具先复现标题重叠；`QA_FIXED=1 node .local/erp116-product-overlap.cjs`验证添加SKU、单SKU编辑、整品编辑在1280/800px窗口下的滚动定位，无横向溢出、无pageerror；已查看1280添加与800编辑截图。`git diff --check`通过；CSS修复不重复应用回归/全门禁。当前已在Vite热更新，累计修改仍未提交/发布。
+
+
+2026-11-28 QA收尾（用户选择1、3、4、5、6、7、8、9、10、11、13、15）：
+- 草稿备注回填，表单与备注共同判脏；未修改且来源未变化时保存置灰。后端对相同输入/金额/备注作数值语义比较，直接返回原版本，不增revision或审计；来源变化仍允许更新。
+- 保存/生效/删除受同步busy锁保护。成功响应先同步本地版本与行状态、关闭对应提交入口，再独立刷新；刷新失败明确“已完成、无需重复提交”，重试按钮只刷新。每次操作重新触发反馈。
+- 生效前读取当前关联及最新版本，核对版本/来源，展示新增、移除、用量、损耗、备注变化；服务器原事务与来源/修订检查保留。置灰原因直接放版本行并提供编辑处理入口；缺价/停用/无效用量/零工价缺说明直接在编辑行提示。
+- 草稿筛选展示草稿金额；双版本标注“另有生效版本/另有草稿”。复制遍历同父体分页，选项明确子体、V号和状态，带入确认明确按当前辅料价格计算。
+- `utils/costReview.ts`按白名单呈现历史关键金额及具名材料/人工前后值，兼容旧value快照。新审计追加备注字段，生效事件记录前一生效版本对比，不改旧记录。CSV简化为名称、每套用量、单位、单价、费用、备注，状态中文、费用3位，保留公式转义；下载名含品名/SKU/版本。
+- `directives/costDialog.ts`约束焦点、Esc只关闭当前层，保留异步打开前触发点并返回焦点；原生图片/放弃确认弹窗优先。路由离开确认后继续原跳转，继续填写则取消跳转。
+- 未选范围保持不动：编辑期间价格变化额外确认、性能专项、完整权限/并发/边界验收矩阵；按迭代约定完整门禁仍待用户交接。
+
+本次定向验证：
+- `pnpm --dir frontend exec vitest run src/views/ProductCostsView.test.ts src/utils/costReview.test.ts`：23通过；随后新增两项以 `pnpm --dir frontend exec vitest run src/views/ProductCostsView.test.ts -t 'locks repeated publication|rechecks a draft source'` 验证：2通过、20跳过（累计覆盖25项）。
+- 后端 `./mvnw -q -Dtest=CostControllerTest package`：18通过，0失败/错误/跳过。包含未修改不增审计/修订、中文简化CSV。日志 `.local/erp116-qa-backend-check.log`（忽略目录）。
+- 前端 `pnpm --dir frontend exec vue-tsc --noEmit` 通过；`pnpm --dir frontend exec eslint src/views/ProductCostsView.vue src/views/ProductCostsView.test.ts src/utils/costReview.ts src/utils/costReview.test.ts src/directives/costDialog.ts src/api/costs.ts` 通过。焦点返回实现中发现可选参数类型不匹配，修正后上述检查通过。
+- `node .local/erp116-qa-dialog-ui.cjs`：1440×1000合成数据、仅mock GET，无真实业务写入；生效变更清单、当前版本默认展开、Tab循环、嵌套Esc、焦点返回、未保存提示通过，无pageerror。发现异步打开时触发按钮置灰导致焦点丢失，修复后该脚本通过。截图 `.local/erp116-qa-publish.png`。
+- 本地运行包更新 `.local/releases/backend/erp116-cost-qa-20261128/backend.jar`；比对新旧JAR迁移资源完全一致，无迁移。保留旧JAR和 `previous-run-backend.sh`，沿用MySQL、上传目录与本地存储隔离配置；`tmux respawn-pane -k -t jiugeng-mvp:backend '/Users/thinkperfect/.openclaw/workspace-jiugeng_pjm/jiugeng-amazon-erp/.local/runtime/run-backend.sh'` 后 `curl -fsS http://127.0.0.1:8080/actuator/health` 返回UP。
+- 仍在独占ERP-116写槽，改动未提交/未发布，工作区只有本轮累计修改。`git diff --check`通过，完整累计门禁与多视口验收待交接。
+
+
+2026-11-28 生效确认简化：移除“生效原因”输入及必填限制；提交沿用草稿备注，无备注则自动记录“确认成本生效”，兼容现有审计接口。版本列表表头改“生效时间”，移除行内重复说明，仅展示 publishedAt，未生效草稿显示“—”。`pnpm --dir frontend exec vitest run src/views/ProductCostsView.test.ts -t 'confirms effectiveness without'`：1通过、13跳过；`git diff --check`通过。其余累计门禁待交接，未提交/发布。
+
+2026-11-28 版本分组追加：成本详情打开时默认展开当前生效版本；确认新版本生效后同步展开当前版本。其他版本保持独立展开/收起。摘要和明细归入同一圆角描边卡片，版本间留12px间距，共用列宽保持金额对齐。`pnpm --dir frontend exec vitest run src/views/ProductCostsView.test.ts -t 'groups versions into cards'`：1通过、12跳过；`git diff --check`通过。完整门禁与视觉回归留待本轮交接统一执行，未提交/发布。
+
+2026-11-28 明细排布追加：版本展开区材料明细在左、人工明细在右，等宽两列顶部对齐；来源/校验提示独占整行，900px及以下视口恢复上下排列。只修改 `productCosts.css` 中 compact 详情样式，不影响编辑表格、金额或数据。`git diff --check`通过；本次不重复应用测试，视觉回归随本轮交接统一执行。本地热更新，未提交/发布。
+
+2026-11-28 实时金额追加：删除“查看合计”，`productCost.liveProductCost` 使用 BigInt 十进制定点计算，数量10位、单价和行金额3位，逐行 HALF_UP 后合计。选择、用量、单价、增删行即时更新，无远程 preview 或输入 busy；保存仍由服务端核验 sourceHash/revision。缺价、非法数量、未选项目显示“—”。价格及项目使用 Map/Set，最多100材料和100人工行线性计算，不增加接口压力，未做大规模性能压测。表格控件36px、顶部对齐、用量/单位组合、金额右对齐蓝字；管理加工项目改共享绿色主按钮。
+
+本次定向 `pnpm --dir frontend exec vitest run src/utils/productCost.test.ts src/views/ProductCostsView.test.ts` 首轮15通过/1失败，失败为只读空态仍引导新建；修正文案后 `pnpm --dir frontend exec vitest run src/views/ProductCostsView.test.ts -t 'does not expose write actions'` 1通过/12筛选跳过。覆盖舍入边界、逐行汇总、大金额、缺价与非法输入、连续输入零计算请求。`pnpm --dir frontend exec vue-tsc --noEmit`、受改文件eslint及 `git diff --check` 通过。`node .local/erp116-cost-live-ui.cjs` 合成1440×900通过，禁止非GET请求仍能展示合计，pageerror=0，表宽/滚动宽1086；材料/人工截图已目视检查。仅前端热更新，无业务写入或服务重启，未提交/发布；完整累计验证留交接。
+
+2026-11-28 成本明细追加：改为一个版本一行，按版本号倒序显示状态、材料费、人工费、合计、时间、备注和操作；取消查看/对比下拉及默认并排卡片。各版本独立展开材料/人工明细，`CostVersionPanel compact`隐藏重复标题/合计卡片；当前使用版本浅绿标识，旧生效版本说明已被替换。导出/生效/删除移动到对应版本行，确认前显式绑定该行版本，权限/来源与错误保护保留；底部仅版本数与关闭。前端本地热更新，无后端或数据改动。定向 `pnpm --dir frontend exec vitest run src/views/ProductCostsView.test.ts -t 'shows version rows'` 1项通过、11项按筛选跳过；首轮仅测试期望“材料”与旧标题“物料”不一致，标题统一后通过。`node .local/erp116-cost-versions-ui.cjs` 合成1440×900场景通过（2个版本默认收起、表宽/滚动宽均1348、pageerror=0），截图 `.local/erp116-cost-versions.png`；无业务写入。受改组件定向eslint和`git diff --check`通过。行操作的累计回归/完整门禁仍留交接时统一执行，未提交/发布。
+
+### 2026-11-28 最新口径：按 1 套产品简化（覆盖下面早期编辑方案）
+
+用户明确要求按新功能简化、历史无需兼容负担；本轮继续由 Codex 在 ERP-116 独占槽本地实施，未提交/推送/发布。无需删表或清历史即可实现新流程，本次没有删除数据或新增迁移。
+
+- 金额统一三位小数：列表、编辑、详情、CSV 导出使用固定3位；人工单价输入失焦四舍五入，服务端人工输入最多3位。`CostService.preview`按3位材料单价计算、逐行金额四舍五入到3位再汇总，避免显示明细之和与合计不一致；不改辅料管理自身两位成本字段或主数据价格。旧快照只格式化展示，编辑保存后使用新规则。
+- 成本筛选只有草稿/已生效，列表徽标同口径；未建立成本显示“—”，不能伪造已保存草稿。原来源冲突和缺价等仍是详情/保存校验，不再占用独立成本状态。内部历史版本、审计与生效权限未拆除。
+- 删除列表上方工序管理。新建/编辑固定1套，移除计算设置和换算/分摊编辑；旧输入或复制输入在编辑时折合为每套实际材料用量（含损耗）和人工费，提交的单位=套、数量=1、换算/共用=1、损耗=0、人工按套/一次。该转换不在打开弹窗时写库。
+- 辅料、加工项目均直接在明细行用共享选择控件选择；底部添加空行，材料去重；未选项目的空行不能误保存。用量/单价/备注同一行完成，价格由档案带入。加工项目维护只保留在人工明细区。
+- “读取产品辅料”原为手动覆盖当前材料表，删除重复按钮。无成本时 `initial` 自动带入当前产品关联辅料和用量；已有成本优先编辑自身草稿/生效输入。保存仍自动计算，失败保留输入，确认生效仍单独执行。
+- 定向检查：`pnpm --dir frontend exec vitest run src/views/ProductCostsView.test.ts src/components/CostVersionPanel.test.ts` 13项通过；`pnpm --dir frontend exec vue-tsc --noEmit`通过；受改Vue/TS文件定向eslint通过。后端目录 `./mvnw -q -Dtest=CostControllerTest package` 16项通过（失败/错误/跳过均0），包括3位单价、逐行舍入和合计、默认1套、CSV格式；日志 `/tmp/erp116-three-decimal-backend.log`。`node .local/erp116-cost-editor-ui.cjs` 合成1440×900页面通过，表格宽度/滚动宽度均1086、页面无横向溢出、pageerror为0，截图沿用 `.local/erp116-cost-editor*.png`；所有 API 拦截为合成响应，无业务写入。首轮前端测试2处旧选择器误选了“无需材料说明”，更新定位后通过；类型检查旧的父体待重算引用已移除。`git diff --check`通过。完整累计门禁/多视口留用户交接时统一执行。
+- 本地运行包 `.local/releases/backend/erp116-simple-cost-20261128/backend.jar`；旧启动脚本保存在同目录 `previous-run-backend.sh`，旧包保留。新旧全部 migration 资源摘要一致，无迁移；沿用原隔离配置在 `jiugeng-mvp:backend` 重启，`curl -fsS http://127.0.0.1:8080/actuator/health` 返回 `{"status":"UP"}`。前端Vite继续热更新。
+
+
+2026-11-28 成本编辑交互重整（同一 ERP-116 本地迭代）：移除左侧三张设置卡，改为通栏材料费/人工费；常用列展示材料、用量、档案单价、每件小计，换算、共用产品数、损耗和备注按行展开。非默认历史设置打开时自动展开，保留原始值和服务端计算公式；计算单位/产品数、复制成本改为紧凑的可展开工具。空表改为引导区，不展示空横向滚动条。合计集中展示，输入变化后隐藏旧金额；缺项仍提示待完善，不当作已确认零成本。
+
+- 保存草稿自动调用最新 preview，再携带 sourceHash/revision 保存；无需先手动核算。变更说明改为选填备注，未填时审计原因为真实动作“新增成本草稿/修改成本草稿”。确认生效、来源变化校验、缺价/零工价/无材料无人工说明等后端规则保持；历史记录未删除。失败保留输入并在弹窗内显示错误，单独修改备注也纳入未保存保护。复制/读取辅料先确认覆盖。
+- 定向检查：前端目录 `pnpm exec vitest run src/views/ProductCostsView.test.ts` 10项通过（自动计算保存、失败保留、计算失败不保存、特殊分摊值保持、选填备注和成功返回草稿等）；`pnpm exec vue-tsc --noEmit`通过；`pnpm --dir frontend exec eslint src/views/ProductCostsView.vue src/views/ProductCostsView.test.ts --fix`通过。浏览器合成场景 `node .local/erp116-cost-editor-ui.cjs`（1440×900）材料/人工切换与合计展示通过，页面和材料表无横向溢出、无 pageerror，所有 API 被合成响应拦截，没有业务写入；截图 `.local/erp116-cost-editor.png`、`.local/erp116-cost-editor-labor.png`。完整门禁和跨视口回归仍留用户要求迭代交接时统一执行。本次仅前端与文档，本地 Vite 热更新，无数据库变更、无提交/发布。
+
+2026-11-28 新建成本文案追加：截图中的“核算设置/成品单位/核算基数”改为“成本计算/产品单位/计算数量”，补单个产品用量填1、100个产品用量填100的说明，去掉该卡币种/税口径。相关辅助提示和版本详情同步称“计算数量”，测试定位同步更新；仅文案，无计算/API/数据变更，`git diff --check`通过，应用检查继续留迭代交接。
+
+2026-11-28 用户追加：顶部说明简化为“产品成本 = 材料费 + 人工费”，去掉该行单位/税口径说明，默认元、不含税。仅展示文案变更，计算和数据不变；`git diff --check`通过，不重复应用测试，随本轮统一验收。
+
+- 用户要求产品成本按父体＋子体展示、说明单位成本/版本用途，并显示成本合计。用户明确授权联系 PJM 协调；PJM 已将原归档变更提交至独立 PR #39，释放干净工作区并授予 Codex 独占写入。任务 ERP-116，分支 `feature/ERP-116-product-cost-summary`，基线 `c6438152c48fe57214d11dc8cd1046d4d44b90ee`。本轮未提交、未推送、未发布；原发布状态仍由 PJM 独立负责。
+- `CostGroupService` 新增 `/product-costs/groups` 按父体分页、`/parents` 轻量选项；同一父体的匹配子体不跨页或被前100条截断。名称/父体/成本状态在服务端筛选，统计区分父体数、匹配子体数和父体全部未删除子体数。旧 SKU 列表兼容成本复制等调用。常规查询只核验当前页父体子体；来源变化/待完善继续沿用逐候选核验后分页，尚未做大量数据性能优化。
+- 列表父体浅色、子体白底，图片及名称缩进，支持单组和全部展开/收起；搜索自动展开匹配组，分页复用已应用条件。保持原72px成本缩略图及图片预览，不以缩图压缩层级。移除主列表内部SKU编码，父体只分组不相加不同SKU的单件成本。
+- “单位标准成本”改为“成本合计”，口径仍为每成品单位物料＋人工、人民币、物料不含税。优先显示生效快照；仅有草稿时显示草稿合计并标识，缺价/不完整显示“待完善”，不当作已确认零成本。核算状态简化为未核算/草稿/已生效/待完善/待重算；版本号、确认生效、历史、来源校验及权限保护保留于详情。未改核算公式、快照或业务数据。
+- 必要定向检查：后端目录 `./mvnw -q -Dtest=CostControllerTest package` 15项通过（失败0、错误0、跳过0），覆盖父体下102子体、名称/通配符搜索、删除过滤、权限/参数、状态先筛后分页、生效与草稿金额分离；日志 `/tmp/erp116-cost-backend-check.log`。前端目录 `pnpm exec vitest run src/views/ProductCostsView.test.ts` 7项通过；`pnpm exec vue-tsc --noEmit`通过；`pnpm --dir frontend exec eslint src/views/ProductCostsView.vue src/views/ProductCostsView.test.ts src/api/costs.ts --fix`通过。`git diff --check`通过。完整前后端门禁与累计多视口回归留用户要求交接时统一执行。
+- 单个桌面场景检查 `node .local/erp116-cost-ui.cjs` 通过：1440×900，父/子图片横向差24px、不同底色、7列表头、页面宽度等于视口，页面异常0、业务写请求0；截图 `.local/erp116-cost-list.png` 已目视核对。首轮检查脚本误将 `src/api` 源码请求纳入拦截导致空白，缩窄为 `/api/v1/` 后通过，非应用故障；未运行完整视口矩阵。随后仅移除父体空操作格阴影，无功能变更。
+- 本地后端已更新为 `.local/releases/backend/erp116-product-cost-summary-20261127/backend.jar`，旧运行包保留，原启动脚本备份于该目录 `previous-run-backend.sh`；逐项校验新旧JAR全部迁移资源哈希相同，无新增迁移。沿用 `jiugeng-mvp:backend` 与现有MySQL、本地存储及采集/OSS隔离配置，重启后 `/actuator/health` 为 UP。前端沿用5173 Vite。未修改线上或清理本地数据。
+
+## ERP-115 稳定性配套正式发布（2026-11-27 23:09 CST）
+
+- 13项正式交接文件及清单指纹一致，原子提交 `a7844b93bd026ea8b85de68fdc23789bd80d5c97`；[PR #38](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/pull/38) 经五项保护检查合入应用/工具main `c6438152c48fe57214d11dc8cd1046d4d44b90ee`。未修改应用源码、官网、Caddy、本地运行服务或数据隔离。
+- [PR CI 46004392864](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/actions/runs/46004392864)、[main CI 46004921654](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/actions/runs/46004921654)全部通过；CI记录18工具测试、465后端（1既有OSS探针跳过）、835前端与20浏览器场景。有效本地门禁未重复跑。
+- **新路径实际部署成功**：[Production 46004921599](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/actions/runs/46004921599) success，实际deploy非skipped；21:16:35至23:07:01 CST共110分26秒，80次分块提交，23:06:18完整提交82,871,851字节。deploy日志没有传输重试标记（单测中的合成重试输出不算真实传输）；真实断线续传及错误expected-current拒绝的证据仍是下节现场探针。网络仍慢，不能声称链路已提速或根因已解决。
+- 激活日志确认 `Database backup completed`、`Deployment verified: c6438152c48fe57214d11dc8cd1046d4d44b90ee`，23:07:01 CST成功返回；接收器成功条件含后端health=UP和4173版本匹配。PJM独立读取ERP HTTPS域名与IP8081的version.json均HTTP200且一致，ERP首页200；官网内容摘要仍为 `ae09c183535a6ecfd9e432ba87cb7c073d3e37b109c4e2846b81451cbe784d5a`。V111及remark列的生产直查成功证据由前述恢复现场提供，本次无新增迁移，不冒称又执行了SQL直查。
+- **原包已保留并独立校验**：私有artifact `15202480402`，名 `erp-release-c6438152c48fe57214d11dc8cd1046d4d44b90ee`，保留至2026-12-27；release.tar.gz为82,871,851字节，SHA256 `1b3b462d73b80f1fa15b8b46c64f32c598189917ae0523258718f39c6fcd2559`，provenance的revision/buildRun/bytes/digest均一致。独立下载后外层摘要、安全解包、全部内层哈希及版本验证通过。Actions外层artifact ZIP摘要 `c57774be80c525224e106fb80c7def4cfa527c70971a5111a94d60174bf4ce89` 与包摘要不同，不混用。忽略目录证据 `.local/recovery/erp115-reliability-46004921599/`；完整日志暂存 `/tmp/erp115-reliability-production.log`。
+- 新Production原包留存和续传传输已实际启用；手动Retry tested deployment工作流已合入，本次无需人为制造失败触发retry。旧二参数入口仅兼容、旧失败Production仍保持失败，不常规重跑历史Production。此后归档仅文档，不触发额外Production；最终文档main与本节已部署SHA允许不同。不是业务验收、网络根因结案或所有旧入口防倒退证明。
+
+## ERP-115 发布恢复与传输稳定性（2026-11-27 21:02 CST，历史交接）
 
 用户追加授权Codex协助恢复并提高稳定性；PJM明确释放本地/服务器独占槽并仅只读审查。本节覆盖下面早期“部署阻塞”快照，业务验收仍未执行。
 

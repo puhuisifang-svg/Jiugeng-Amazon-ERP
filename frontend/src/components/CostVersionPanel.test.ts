@@ -9,7 +9,7 @@ function version(): CostVersion {
 it('shows immutable totals, unit, zero-cost reasons and audit reason', () => {
   const w = mount(CostVersionPanel, { props: { version: version() } })
   expect(w.get('[aria-label="版本成本汇总"]').text()).toContain('15.54')
-  for (const text of ['已生效', '人民币', '/ 件', '客户提供', '外购成品', '首次核定']) expect(w.text()).toContain(text)
+  for (const text of ['已生效', '产品成本 = 材料费 + 人工费', '/ 件', '客户提供', '外购成品', '首次核定']) expect(w.text()).toContain(text)
 })
 it('marks missing prices and stale sources without presenting zero as a confirmed material price', () => {
   const v = version(); v.stale = true; v.snapshot.errors = ['辅料缺价格']

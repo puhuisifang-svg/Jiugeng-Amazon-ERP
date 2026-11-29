@@ -20,7 +20,7 @@ class CostService {
     String json(Object o){try{return mapper.writeValueAsString(o);}catch(Exception e){throw new IllegalStateException(e);}}
     <T>T read(String s,Class<T> type){try{return mapper.readValue(s,type);}catch(Exception e){throw new IllegalStateException(e);}}
     String hash(Object value){try{return HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(json(value).getBytes(java.nio.charset.StandardCharsets.UTF_8)));}catch(Exception e){throw new IllegalStateException(e);}}
-    static String money(BigDecimal n){return n.setScale(6,RoundingMode.HALF_UP).toPlainString();}
+    static String money(BigDecimal n){return n.setScale(3,RoundingMode.HALF_UP).toPlainString();}
     record Material(String id,String name,String code,String unit,String status,String price,Long priceVersion){}
     record Price(String materialId,String netPrice,String unit,String source,String referenceId,String reason,long version,String updatedAt){}
     record Operation(String id,String name,boolean enabled,long version){}
@@ -94,7 +94,7 @@ class CostService {
         var result=operations().stream().filter(o->o.id().equals(target)).findFirst().orElseThrow();record(actor,"COST_OPERATION",target,before,result,"维护工序");return result;
     }
     Input initial(String id){
-        sku(id);var bom=relations.relations(null,id);return new Input("件",BigDecimal.ONE,bom.stream().filter(ProductMaterialRelationTypes.RelationView::enabled).map(r->new MaterialInput(r.materialId(),r.standardQuantity(),r.unit(),BigDecimal.ONE,BigDecimal.ONE,r.lossRate().movePointRight(2),r.remark())).toList(),List.of(),"","");
+        sku(id);var bom=relations.relations(null,id);return new Input("套",BigDecimal.ONE,bom.stream().filter(ProductMaterialRelationTypes.RelationView::enabled).map(r->new MaterialInput(r.materialId(),r.standardQuantity(),r.unit(),BigDecimal.ONE,BigDecimal.ONE,r.lossRate().movePointRight(2),r.remark())).toList(),List.of(),"","");
     }
     private String sourceHash(String id,Input input){
         var ids=new TreeSet<String>();input.materials().forEach(m->ids.add(m.materialId()));
@@ -116,8 +116,10 @@ class CostService {
             if(m.usageUnit().equals(master.unit())&&m.conversion().compareTo(BigDecimal.ONE)!=0)error="相同单位换算系数必须为1";
             if(normalized(m,input).signum()<=0)error="折算用量过小";
             if(normalized(m,input).precision()-normalized(m,input).scale()>14)error="折算用量超出范围";
-            BigDecimal amount=master.price()==null?BigDecimal.ZERO:normalized(m,input).multiply(BigDecimal.ONE.add(m.lossPercent().movePointLeft(2))).multiply(new BigDecimal(master.price()));
-            if(!error.isEmpty())errors.add(master.name()+"："+error);materialTotal=materialTotal.add(amount);materials.add(new MaterialLine(m,master.name(),master.code(),master.unit(),master.price(),master.priceVersion(),money(amount),error));
+            BigDecimal unitPrice=master.price()==null?null:new BigDecimal(master.price()).setScale(3,RoundingMode.HALF_UP);
+            BigDecimal amount=unitPrice==null?BigDecimal.ZERO:normalized(m,input).multiply(BigDecimal.ONE.add(m.lossPercent().movePointLeft(2))).multiply(unitPrice);
+            amount=amount.setScale(3,RoundingMode.HALF_UP);
+            if(!error.isEmpty())errors.add(master.name()+"："+error);materialTotal=materialTotal.add(amount);materials.add(new MaterialLine(m,master.name(),master.code(),master.unit(),unitPrice==null?null:money(unitPrice),master.priceVersion(),money(amount),error));
         }
         var labor=new ArrayList<LaborLine>();var ops=operations();
         for(var l:input.labor()){
@@ -125,7 +127,7 @@ class CostService {
             if(!l.basis().equals("BOX")&&l.perProducts().compareTo(BigDecimal.ONE)!=0)error="按件或按批工价的每箱成品数必须为1";
             if(l.price().signum()==0&&(l.remark()==null||l.remark().isBlank()))error="零工价须说明原因";
             var divisor=l.basis().equals("BOX")?l.perProducts():l.basis().equals("BATCH")?input.baseQuantity():BigDecimal.ONE;
-            var amount=l.price().multiply(l.times()).divide(divisor,12,RoundingMode.HALF_UP);
+            var amount=l.price().setScale(3,RoundingMode.HALF_UP).multiply(l.times()).divide(divisor,3,RoundingMode.HALF_UP);
             laborTotal=laborTotal.add(amount);labor.add(new LaborLine(l,op.name(),money(amount),error));if(!error.isEmpty())errors.add(op.name()+"："+error);
         }
         return new Snapshot(s.productId(),id,s.productName(),s.name(),s.code(),s.imageId(),input,materials,labor,money(materialTotal),money(laborTotal),money(materialTotal.add(laborTotal)),sourceHash(id,input),errors);
@@ -144,17 +146,28 @@ class CostService {
         for(String material:ids)jdbc.sql("SELECT id FROM auxiliary_material WHERE id=:id FOR UPDATE").param("id",material).query(String.class).optional().orElseThrow(()->invalid("辅料不存在"));
         for(String op:input.labor().stream().map(LaborInput::operationId).distinct().sorted().toList())jdbc.sql("SELECT id FROM cost_operation WHERE id=:id FOR UPDATE").param("id",op).query(String.class).optional().orElseThrow(()->invalid("工序不存在"));
     }
+    private boolean sameValue(com.fasterxml.jackson.databind.JsonNode a,com.fasterxml.jackson.databind.JsonNode b){
+        if(a.isNumber()&&b.isNumber())return a.decimalValue().compareTo(b.decimalValue())==0;
+        if(a.isObject()&&b.isObject()){
+            if(a.size()!=b.size())return false;
+            var keys=a.fieldNames();while(keys.hasNext()){var key=keys.next();if(!b.has(key)||!sameValue(a.get(key),b.get(key)))return false;}return true;
+        }
+        if(a.isArray()&&b.isArray()){if(a.size()!=b.size())return false;for(int i=0;i<a.size();i++)if(!sameValue(a.get(i),b.get(i)))return false;return true;}
+        return a.equals(b);
+    }
+    private Object auditSnapshot(Version v){return Map.of("snapshot",v.snapshot(),"remark",v.reason());}
     @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     Version save(String id,Save input,AuthenticatedActor actor){
         lock(id);var snapshot=preview(id,input.input());if(!snapshot.sourceHash().equals(input.sourceHash()))throw conflict("物料、价格或工序已变化，请重新核算并确认");
         String draft=jdbc.sql("SELECT draft_id FROM sku_cost_state WHERE variant_id=:id").param("id",id).query((r,n)->r.getString(1)).optional().orElse(null);
         if(draft!=null){var before=version(draft);if(input.revision()==null||input.revision()!=before.revision())throw conflict("已有成本草稿或草稿已更新，请打开最新草稿");
+            if(before.reason().equals(input.reason())&&sameValue(mapper.valueToTree(before.snapshot()),mapper.valueToTree(snapshot)))return before;
             jdbc.sql("UPDATE sku_cost_version SET input_json=:input,snapshot_json=:snapshot,source_hash=:hash,reason=:reason,revision=revision+1 WHERE id=:id").param("input",json(input.input())).param("snapshot",json(snapshot)).param("hash",snapshot.sourceHash()).param("reason",input.reason()).param("id",draft).update();
-            record(actor,"COST_DRAFT_UPDATE",id,before.snapshot(),snapshot,input.reason());return version(draft);}
+            record(actor,"COST_DRAFT_UPDATE",id,auditSnapshot(before),Map.of("snapshot",snapshot,"remark",input.reason()),input.reason());return version(draft);}
         if(input.revision()!=null)throw conflict("草稿状态已变化，请刷新");
         int sequence=jdbc.sql("SELECT sequence_number FROM sku_cost_state WHERE variant_id=:id").param("id",id).query(Integer.class).single()+1;String created=UUID.randomUUID().toString();
         jdbc.sql("INSERT INTO sku_cost_version(id,variant_id,version_number,status,input_json,snapshot_json,source_hash,reason,created_by) VALUES(:id,:sku,:num,'DRAFT',:input,:snapshot,:hash,:reason,:actor)").param("id",created).param("sku",id).param("num",sequence).param("input",json(input.input())).param("snapshot",json(snapshot)).param("hash",snapshot.sourceHash()).param("reason",input.reason()).param("actor",actor.userId()).update();
-        jdbc.sql("UPDATE sku_cost_state SET draft_id=:draft,sequence_number=:seq WHERE variant_id=:id").param("draft",created).param("seq",sequence).param("id",id).update();record(actor,"COST_DRAFT_CREATE",id,null,snapshot,input.reason());return version(created);
+        jdbc.sql("UPDATE sku_cost_state SET draft_id=:draft,sequence_number=:seq WHERE variant_id=:id").param("draft",created).param("seq",sequence).param("id",id).update();record(actor,"COST_DRAFT_CREATE",id,null,Map.of("snapshot",snapshot,"remark",input.reason()),input.reason());return version(created);
     }
     Version version(String id){return jdbc.sql("SELECT * FROM sku_cost_version WHERE id=:id").param("id",id).query((r,n)->{var input=read(r.getString("input_json"),Input.class);var status=r.getString("status");return new Version(id,r.getString("variant_id"),r.getInt("version_number"),status,input,read(r.getString("snapshot_json"),Snapshot.class),r.getString("source_hash"),r.getLong("revision"),r.getString("reason"),r.getString("created_at"),r.getString("published_at"),!status.equals("HISTORICAL")&&!status.equals("DELETED")&&!r.getString("source_hash").equals(sourceHash(r.getString("variant_id"),input)));}).optional().orElseThrow(()->new MaterialException(404,"COST_NOT_FOUND","成本版本不存在"));}
     List<Version> history(String sku){return jdbc.sql("SELECT id FROM sku_cost_version WHERE variant_id=:id AND status<>'DELETED' ORDER BY version_number DESC").param("id",sku).query(String.class).list().stream().map(this::version).toList();}
@@ -162,12 +175,14 @@ class CostService {
     Version publish(String id,Publish input,AuthenticatedActor actor){
         var first=version(id);lock(first.variantId());var before=version(id);if(!before.status().equals("DRAFT")||before.revision()!=input.revision())throw conflict("草稿已变化，请刷新");
         var snapshot=preview(before.variantId(),before.input());if(!snapshot.sourceHash().equals(before.sourceHash()))throw conflict("成本来源已变化，请更新草稿并重新确认");if(!snapshot.errors().isEmpty())throw invalid(String.join("；",snapshot.errors()));
+        var previous=jdbc.sql("SELECT current_id FROM sku_cost_state WHERE variant_id=:sku").param("sku",before.variantId()).query((r,n)->r.getString(1)).optional().orElse(null);
+        Object previousSnapshot=previous==null?null:auditSnapshot(version(previous));
         // Publish normalized usage back to the single existing SKU material relationship.
         relations.replaceVariantAssignments(snapshot.productId(),snapshot.variantId(),snapshot.materials().stream().map(m->new ProductMaterialAssignmentGateway.Assignment(m.input().materialId(),normalized(m.input(),before.input()),m.unit(),m.input().lossPercent().movePointLeft(2),m.input().remark(),true)).toList(),actor);
         String freshHash=sourceHash(before.variantId(),before.input());
         jdbc.sql("UPDATE sku_cost_version SET status='HISTORICAL' WHERE variant_id=:sku AND status='EFFECTIVE'").param("sku",before.variantId()).update();
         jdbc.sql("UPDATE sku_cost_version SET status='EFFECTIVE',source_hash=:hash,revision=revision+1,reason=:reason,published_at=CURRENT_TIMESTAMP WHERE id=:id").param("id",id).param("hash",freshHash).param("reason",input.reason()).update();
-        jdbc.sql("UPDATE sku_cost_state SET draft_id=NULL,current_id=:cost WHERE variant_id=:sku").param("cost",id).param("sku",before.variantId()).update();record(actor,"COST_PUBLISH",before.variantId(),null,snapshot,input.reason());return version(id);
+        jdbc.sql("UPDATE sku_cost_state SET draft_id=NULL,current_id=:cost WHERE variant_id=:sku").param("cost",id).param("sku",before.variantId()).update();record(actor,"COST_PUBLISH",before.variantId(),previousSnapshot,Map.of("snapshot",snapshot,"remark",input.reason()),input.reason());return version(id);
     }
     @Transactional
     void delete(String id,long revision,AuthenticatedActor actor){var first=version(id);lock(first.variantId());var v=version(id);if(!v.status().equals("DRAFT")||v.revision()!=revision)throw conflict("仅可删除当前草稿");jdbc.sql("UPDATE sku_cost_version SET status='DELETED',revision=revision+1 WHERE id=:id").param("id",id).update();jdbc.sql("UPDATE sku_cost_state SET draft_id=NULL WHERE variant_id=:id").param("id",v.variantId()).update();record(actor,"COST_DRAFT_DELETE",v.variantId(),v.snapshot(),null,"删除成本草稿");}

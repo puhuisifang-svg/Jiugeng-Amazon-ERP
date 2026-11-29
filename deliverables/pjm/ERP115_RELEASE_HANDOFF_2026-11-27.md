@@ -1,11 +1,19 @@
 # ERP-115 累计迭代发布交接
 
 - 项目：九更亚马逊 ERP
-- 交接：Codex → PJM；状态：In Review（应用已恢复上线；发布稳定性配套待PJM提交）
+- 交接：Codex → PJM；状态：Released（应用恢复及发布稳定性配套已完成；非业务验收）
 - 日期：2026-11-27，Asia/Shanghai
 - 用户授权：明确要求“与项目经理交接，把修改内容提交远端main，并部署线上”。提交、受保护PR合并、CI/CD及发布核验由PJM独占执行；Codex不跟踪线上发布。
 
 ## 工作区与写入权
+
+### PJM正式发布闭合（2026-11-27 23:09 CST）
+
+13项追加指纹复核一致，提交 `a7844b93bd026ea8b85de68fdc23789bd80d5c97` 经[PR #38](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/pull/38)保护合入 `c6438152c48fe57214d11dc8cd1046d4d44b90ee`。[PR CI](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/actions/runs/46004392864)及[main CI](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/actions/runs/46004921654)成功。
+
+[Production 46004921599](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/actions/runs/46004921599)实际deploy成功，21:16:35至23:07:01 CST，80次分块提交82,871,851字节；备份完成、后端健康和服务版本匹配后输出完整Deployment verified SHA。PJM独立核实HTTPS域名/IP8081版本相同，官网摘要不变。包artifact `15202480402`留存30天，包SHA256 `1b3b462d73b80f1fa15b8b46c64f32c598189917ae0523258718f39c6fcd2559`；来源记录及外层/内层哈希和版本独立验证通过。完整归档见[状态报告最新节](../../docs/08-project-management/STATUS_REPORT.md)。原失败run保持失败，恢复run与新Production各自单列；V111沿用恢复现场SQL证据。本次实际传输没有重试标记，续传和防倒退实测仍由下节合成现场探针证明，不冒充本次发生真实断线。网络耗时仍110分26秒，底层成因未定。
+
+以下“尚未提交/配套待合入”为历史交接状态，已被本节覆盖。后续仅文档归档，不为对齐文档SHA再部署；工作区交回前重新检查main/status。
 
 ### 恢复追加交接（2026-11-27 21:02 CST，Codex → PJM）
 

@@ -9,7 +9,18 @@
 | 审批人 | 待 PJM 复核；本文记录实现事实，不新增业务批准 |
 | 核实基线 | 见[当前状态报告](../08-project-management/STATUS_REPORT.md)；此指南不是实时线上状态 |
 
+## 最新发布交接：ERP-116（2026-11-29）
+
+用户已授权提交main及部署。请先读 [DEL-059交接](../../deliverables/pjm/ERP116_RELEASE_HANDOFF_2026-11-29.md)：858前端测试、471后端通过/1条件跳过、6浏览器冒烟及成本页三尺寸检查通过。本轮未提交，正式交接后由PJM独占提交/合并/发布并核实线上版本；Codex不跟踪发布。本轮无新迁移，保留当前本地持久服务、数据库、上传文件和隔离配置。以下待门禁/未授权表述为开发阶段记录，已由本节覆盖。
+
 ## 当前本地迭代：ERP-116 产品成本（2026-11-27）
+
+QA收尾追加（2026-11-28）：`utils/costReview.ts`负责生效关联差异、审计业务字段展示、下载文件名；`directives/costDialog.ts`负责当前层焦点约束与关闭返回焦点。ProductCostsView将提交结果与刷新结果分开，同步锁防止重复提交，成功先更新本地行再刷新；副作用保护仍由后端版本/来源校验与事务兜底。CostService保存相同草稿不增revision/审计，审计新形状 `{value:{snapshot,remark}}` 与旧 `{value:snapshot}` 同时可读，生效记录前一生效快照。当前本地包更新为 `.local/releases/backend/erp116-cost-qa-20261128/backend.jar`，下方较早包路径为阶段记录；无新迁移，完整累计门禁待用户交接。
+
+
+实时金额入口（2026-11-28）：`utils/productCost.ts::liveProductCost` 用 BigInt 十进制定点计算，材料单价3位、数量10位、行金额3位再合计，与 CostService.preview 对齐。编辑期间无远程preview，保存仍服务器核验；“查看合计”已删除。版本详情改逐版本列表和行内操作，CostVersionPanel compact承载展开明细。验证证据见状态报告。
+
+2026-11-28 用户最新简化口径覆盖下方早期设置：固定1套产品、价格/金额3位、状态仅草稿/已生效。`utils/productCost.ts`负责显示与旧输入折合每套，`CostPriceInput.vue`负责输入期间保留文本、失焦3位；选择辅料/加工项目在明细行完成。`CostService.preview`逐行3位舍入再汇总，`initial`自动带入产品辅料，UI删除手动读取与计算设置；无数据库迁移或历史清理。当前本地包 `.local/releases/backend/erp116-simple-cost-20261128/backend.jar`，旧包保留；校验和待办见状态报告最新子节，下面较早包名不再是运行入口。
 
 PJM已释放干净工作区并授予Codex独占槽；分支 `feature/ERP-116-product-cost-summary`，仅本地开发，无本轮发布授权。父体分页入口为 `materialinventory/CostGroupService` 的 `/product-costs/groups`，轻量父体选项 `/parents`；旧SKU列表仍服务成本复制。`ProductCostsView`维护已应用筛选与展开组，父体只分组、子体显示成本合计（物料＋人工/成品单位）。生效优先、仅草稿明确标记、缺价不当零；不能为简化列表删除版本/来源校验或修改核算。图片层级样式限定 `productCosts.css`。
 

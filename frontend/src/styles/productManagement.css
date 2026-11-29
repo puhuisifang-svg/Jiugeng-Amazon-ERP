@@ -113,7 +113,7 @@
 #app .product-ui.product-editor-form--single > .product-form__body { display: block; overflow-y: auto; background: white; }
 #app .product-ui.product-editor-form--single .product-form__variants { overflow: visible; height: auto; }
 #app .product-ui.product-editor-form--single .variant-editor { border: 0; padding: 0 4px; }
-#app .product-ui.product-editor-form--single .product-editor-tabs { position: sticky; top: -10px; z-index: 3; background: white; margin-top: 0; margin-bottom: 10px; }
+#app .product-ui.product-editor-form--single .product-editor-tabs { position: sticky; top: 0; z-index: 3; background: white; margin-top: 0; margin-bottom: 10px; }
 #app .product-ui.product-editor-form .relation-edit-table :is(.relation-edit-quantity,.relation-edit-loss) { text-align: right; }
 #app .product-ui.product-editor-form .relation-edit-table input[type=number] { text-align: right; font-variant-numeric: tabular-nums; }
 #app .product-ui.product-editor-form .relation-editor-toolbar .product-supplier-picker { width: min(100%,280px); }

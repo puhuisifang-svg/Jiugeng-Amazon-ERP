@@ -15,7 +15,7 @@ final class CostTypes {
         @NotBlank @Size(max=32) String usageUnit,@NotNull @DecimalMin(value="0",inclusive=false) @Digits(integer=8,fraction=6) BigDecimal conversion,
         @NotNull @DecimalMin(value="0",inclusive=false) @Digits(integer=8,fraction=6) BigDecimal perProducts,
         @NotNull @DecimalMin("0") @DecimalMax("100") @Digits(integer=3,fraction=4) BigDecimal lossPercent,@Size(max=1000) String remark) {}
-    record LaborInput(@NotBlank String operationId,@NotNull @DecimalMin("0") @Digits(integer=8,fraction=6) BigDecimal price,
+    record LaborInput(@NotBlank String operationId,@NotNull @DecimalMin("0") @Digits(integer=8,fraction=3) BigDecimal price,
         @NotBlank @Pattern(regexp="PIECE|BOX|BATCH") String basis,@NotNull @DecimalMin(value="0",inclusive=false) @Digits(integer=8,fraction=4) BigDecimal times,
         @NotNull @DecimalMin(value="0",inclusive=false) @Digits(integer=8,fraction=4) BigDecimal perProducts,@Size(max=500) String remark) {}
     record Input(@NotBlank @Size(max=16) String unit,@NotNull @DecimalMin(value="0",inclusive=false) @Digits(integer=8,fraction=4) BigDecimal baseQuantity,

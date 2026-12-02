@@ -1,3 +1,11 @@
+## PJM 接管与发布前置阻断：DEL-062（2026-12-02）
+
+- 已独立核对分支/基线 `d352a902667f2970bb9e50668075ab02322d734e` 与 `origin/main` 一致；75 项源码/测试/脚本指纹全部匹配。80 个 Git 状态项展开目录后共83文件，全部已原子提交 `d28181314cb33963d69041639bd99ace775e7c8b`。
+- [PR #41](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/pull/41) 已创建；[首次 CI](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/actions/runs/46859369154) 当次检查时密钥扫描、Compose、Production tooling通过，前后端仍在运行，后续以PR当前SHA检查为准。未重复执行有效本地门禁。
+- 独立读取 ERP HTTPS `/version.json` 仍为上述基线。本轮未合并、未部署、未执行生产迁移或旧开发清理；也未重启本地服务或改动本地数据/隔离配置。
+- **发布前置未闭合：**主机备份脚本不在应用发布包内；必须核对生产实际新品文件目录、私有OSS备份保障并同步 `backup.sh` 后再触发发布。现有受限发布命令无任意管理/安装能力；当前工具无原生CUA，本机辅助访问查询为false，凭据库无管理身份。已请求恢复管理操作通道，不是再次索要发布授权。不启用自动合并，不在前置完成前合并触发Production。
+- 明确授权持续有效。后续收到现场备份/安装证据后按受保护流程续接，使用精确main的CI产物、现有锁/备份/分块传输保护；再核验V112/V113、ERP HTTPS与IP8081版本及限定清理。具体操作清单见DEL-062末尾PJM节。
+
 ## ERP-117 / ERP-118 发布交接（2026-12-02）
 
 用户已授权提交远端main并部署。完整交接见[DEL-062](../../deliverables/pjm/ERP117_ERP118_RELEASE_HANDOFF_2026-12-02.md)。分支`feature/ERP-117-visual-development`，基线`d352a902667f2970bb9e50668075ab02322d734e`；本轮全部未提交，正式释放后由PJM独占提交/PR/合并/CI/CD/生产核验，Codex不跟踪发布。

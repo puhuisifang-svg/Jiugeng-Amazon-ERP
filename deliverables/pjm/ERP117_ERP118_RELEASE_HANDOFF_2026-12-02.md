@@ -147,3 +147,18 @@ frontend/src/views/VisualDevelopmentView.test.ts
 scripts/maintenance/erp117-retire-legacy-development.sql
 scripts/production/backup.sh
 ```
+
+## PJM 接管复核与生产前置清单（2026-12-02）
+
+已核对75项指纹及统一日志，累计83文件提交为 `d28181314cb33963d69041639bd99ace775e7c8b`，见[PR #41](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/pull/41)。当前仍未合并或部署；下述现场操作未执行，不能当作已完成证据。
+
+### 现场操作前置（已有发布授权，不新增授权请求）
+
+1. 由具有现有云助手/管理能力的操作方先只读确认无活动发布、实际接收进程/锁持有者、当前应用版本及服务健康；若有锁，先查持有者，禁止unlink锁或盲目重发。PJM须先交接独占服务器操作槽，避免并行。
+2. 不输出私有配置或业务数据；只核对服务的实际 `ERP_DEVELOPMENT_STORAGE_DIR`（默认 `/srv/jiugeng/data/development`）、文件存储provider及该目录权限。确认相关私有OSS原件与数据库有可恢复的备份策略和证据；本地缓存备份不能代替OSS备份。
+3. 备份当前 `/usr/local/lib/jiugeng/backup.sh`，从上述精确提交获取 `scripts/production/backup.sh`，校验 SHA-256 `0963efa569a3203de4c86780563d9eb11064cbc1b0b8cf653b60ec547d878fc6`。原子安装至原目标、root拥有及可执行权限，执行 `bash -n` 并复核目标摘要。**该脚本仅归档默认本地新品目录，不自动读取自定义目录或备份OSS；若生产使用自定义目录/OSS，先补齐匹配方案，不以安装此文件代替备份覆盖核验。**保留脚本备份位置及回退方法。
+4. 验证数据库与适用原件备份存在、压缩/哈希有效，保留不包含业务内容的证据。部署仍使用原receiver停写备份、迁移和健康/version流程，不改Caddy、SSH/sudo、端口或其他业务配置。
+5. 前置闭合且五项检查通过后由PJM受保护合并，实际发布V112/V113及前后端。旧开发清理在新模型激活后另行核验外部引用和限定范围，使用 `scripts/maintenance/erp117-retire-legacy-development.sql`（SHA-256 `1ec5c3ce20a124f6f47c4931d6df8e3739559cda8e1830fe2ce8bc725c9fd8cf`）；清理前保留独立可恢复备份，不删除共享附件/其他业务表，不将本地数量套入生产。
+6. 现场回执只需时间、脚本摘要、备份校验结论、目录/provider覆盖结论、锁/健康/current状态；不得回传凭据、配置全文或业务记录。完成后明确释放服务器操作槽。生产鉴权/小文件冒烟与V112/V113验证仍由PJM负责闭环。
+
+当前PJM只有受限发布通道，无原生CUA管理工具；本机辅助访问未启用，秘密存储无管理身份。已提出恢复现有管理通道请求。在该前置完成前保留PR不合并，不自动部署或清理。

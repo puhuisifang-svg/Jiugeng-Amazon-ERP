@@ -56,7 +56,7 @@ it('uses one order reference and keeps shipping fields together without customer
  await w.get('input[type=checkbox]').setValue(true);await w.findAll('button').find(b=>b.text()==='添加所选（1）')!.trigger('click')
  await w.get('[aria-label="不含税单价"]').setValue('10');await w.get('form').trigger('submit')
  expect(w.emitted('save')?.[0]?.[0]).toMatchObject({externalNumber:'SYN-REF',contractNumber:''})
- expect(w.findAll('button').some(b=>b.text()==='保存')).toBe(true);expect(w.text()).not.toContain('保存草稿');w.unmount()
+ expect(w.findAll('button').some(b=>b.text()==='创建并确认订单')).toBe(true);expect(w.text()).not.toContain('保存草稿');w.unmount()
 })
 
 it('clears codes with customer changes and never substitutes SKU for a missing customer code', async () => {
@@ -82,4 +82,34 @@ it('selects the default address and allows another address or manual edits witho
  expect(label('收货地址').get('input').element.value).toBe('合成地址甲')
  await label('收货地址').get('input').setValue('本单临时地址')
  expect(addresses[0]?.address).toBe('合成地址甲');expect(w.text()).not.toContain('发货信息');w.unmount()
+})
+
+it('seeds the selected customer instead of the default and keeps blank prices for completion',async()=>{
+ const selected={...customer,id:'c2',name:'选中客户'}
+ vi.mocked(customersApi.list).mockResolvedValue({items:[customer,selected],totalCount:2,page:0,size:100})
+ const seedProduct={...product,customerId:'c2',customerStatus:'ACTIVE',status:'ACTIVE',supplyPrice:null,requirements:'测试要求'} as CustomerProduct
+ const w=mount(CustomerOrderEditor,{props:{seed:{customerId:'c2',products:[seedProduct,seedProduct]},busy:false,error:''}});await flushPromises()
+ expect(customersApi.defaultCustomer).not.toHaveBeenCalled()
+ const select=w.findAll('label').find(l=>l.text().startsWith('客户 *'))!.get('select')
+ expect(select.element.value).toBe('c2');expect(select.attributes('disabled')).toBeDefined()
+ expect(w.findAll('[aria-label="数量"]')).toHaveLength(1);expect(w.get('[aria-label="不含税单价"]').element).toHaveProperty('value','')
+ await w.get('form').trigger('submit');expect(w.emitted('save')).toBeUndefined()
+ await w.get('[aria-label="不含税单价"]').setValue('5.25');await w.get('form').trigger('submit')
+ expect(w.emitted('save')?.[0]?.[0]).toMatchObject({customerId:'c2',lines:[expect.objectContaining({quantity:1,netUnitPrice:5.25,remark:'测试要求'})]})
+ await w.findAll('button').find(b=>b.text()==='取消')!.trigger('click');expect(w.text()).toContain('要放弃本次填写吗');w.unmount()
+})
+
+it('allows empty shipping details and blocks invoice orders without a title',async()=>{
+ const c={...customer,contactPerson:'',phone:'',address:'',addresses:[],invoiceTitles:[]}
+ vi.mocked(customersApi.list).mockResolvedValue({items:[c],totalCount:1,page:0,size:100});vi.mocked(customersApi.defaultCustomer).mockResolvedValue(c)
+ const p={...product,customerId:c.id,customerStatus:'ACTIVE',status:'ACTIVE'} as CustomerProduct
+ const w=mount(CustomerOrderEditor,{props:{busy:false,error:'',seed:{customerId:c.id,products:[p]}}});await flushPromises()
+ expect(w.text()).toContain('收货信息（选填）')
+ const label=(name:string)=>w.findAll('label').find(l=>l.text().startsWith(name))!
+ expect(label('收货地址').get('input').attributes('required')).toBeUndefined()
+ await label('是否需要开票').get('select').setValue('true')
+ await w.get('form').trigger('submit');expect(w.emitted('save')).toBeUndefined();expect(w.text()).toContain('请选择发票抬头；')
+ await label('是否需要开票').get('select').setValue('false')
+ await w.get('form').trigger('submit');expect(w.emitted('save')?.[0]?.[0]).toMatchObject({recipient:'',phone:'',address:'',invoiceRequired:false})
+ w.unmount()
 })

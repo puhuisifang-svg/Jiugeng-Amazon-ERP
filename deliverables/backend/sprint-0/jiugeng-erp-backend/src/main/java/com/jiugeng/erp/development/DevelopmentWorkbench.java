@@ -14,7 +14,7 @@ import org.springframework.web.bind.annotation.*;
 import java.util.*;
 import static com.jiugeng.erp.launch.LaunchRules.*;
 
-@RestController @Profile("!mock") @RequestMapping("/api/v1/development/workbench") @Transactional
+@RestController @Profile("legacy-development-disabled") @RequestMapping("/api/v1/development/workbench") @Transactional
 class DevelopmentWorkbench {
     private final LaunchWorkspace work;private final DevelopmentService service;private final JdbcClient jdbc;private final ObjectMapper json;
     DevelopmentWorkbench(LaunchWorkspace work,DevelopmentService service,JdbcClient jdbc,ObjectMapper json){this.work=work;this.service=service;this.jdbc=jdbc;this.json=json;}

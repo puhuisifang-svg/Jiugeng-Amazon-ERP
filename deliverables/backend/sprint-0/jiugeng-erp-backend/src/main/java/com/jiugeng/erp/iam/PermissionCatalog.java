@@ -64,6 +64,8 @@ final class PermissionCatalog {
         new Permission("samples.read", "样品管理", "查看样品库位", List.of("products.read"), false, true),
         new Permission("samples.write", "样品管理", "维护样品库位", List.of("samples.read", "products.read"), false, true),
         new Permission("samples.remove", "样品管理", "移除样品", List.of("samples.read"), false, true),
+        new Permission("development.download", "新品开发", "下载开发原文件", List.of("development.read"), false, true),
+        new Permission("development.export", "新品开发", "导出交接包", List.of("development.read", "development.download"), false, true),
         new Permission("development.read", "新品开发", "查看新品开发", List.of(), false, true),
         new Permission("development.write", "新品开发", "维护开发方案", List.of("development.read", "products.read"), false, true),
         new Permission("development.review", "新品开发", "开发审核与验收", List.of("development.read", "development.write"), false, true),

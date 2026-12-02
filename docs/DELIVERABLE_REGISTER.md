@@ -71,6 +71,12 @@
 
 | DEL-059 | 2026-11-29 | Codex → PJM | ERP-116产品成本简化与QA收尾、产品编辑标题重叠修复 | v1.0 | In Review | 用户授权main及部署；PJM执行 | [交接](../deliverables/pjm/ERP116_RELEASE_HANDOFF_2026-11-29.md)；858前端测试、471后端通过/1条件跳过、6浏览器冒烟及成本页三尺寸验证通过；未提交，待PJM接棒 |
 
+| DEL-060 | 2026-11-29 | Codex | ERP-117亚马逊新品开发视觉化重设计PRD | v2.0 | Draft | 用户已授权本地开发；验收待PJM复核 | [PRD](01-product/AMAZON_PRODUCT_DEVELOPMENT_VISUAL_PRD_v2.0_DRAFT.md)；图片卡片、多图/源稿/版本、打样验收、定型交接与旧开发清理边界；实施与本地限定清理见DEL-061；未提交/发布 |
+
+| DEL-061 | 2026-11-29 | Codex | ERP-117新品开发视觉化本地实施与切换记录 | v0.1 | In Review（本地实现，待统一验收；未提交/发布） | 用户/PJM | [本地实施记录](../deliverables/pjm/ERP117_VISUAL_DEVELOPMENT_LOCAL_2026-11-29.md) |
+
+| DEL-062 | 2026-12-02 | Codex → PJM | ERP-117新品开发与ERP-118客户商品/订单累计发布交接 | v1.0 | In Review | 用户授权main提交及部署，PJM正式接管后执行 | [交接](../deliverables/pjm/ERP117_ERP118_RELEASE_HANDOFF_2026-12-02.md)；864前端、471后端通过/1条件跳过、20浏览器场景及多尺寸检查通过；未提交/未部署，V112/V113与存储备份需核对 |
+
 ## 登记要求
 
 - 成员交付后必须登记，不得只在聊天中汇报。

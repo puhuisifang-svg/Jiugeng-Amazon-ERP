@@ -22,7 +22,7 @@ class CustomerOrderConcurrencyTest {
     @Test void concurrentArrangementsCannotOverbookAndInvoiceGenerationIsUnique() throws Exception {
         var f=new CustomerOrderControllerTest();f.mvc=mvc;f.mapper=mapper;f.jdbc=jdbc;f.clock=clock;
         String token=f.login("ADMIN"),cp=f.fixture();var order=f.body(f.send(token,CustomerOrderControllerTest.BASE,f.input(cp)).andExpect(status().isOk()));
-        String id=order.path("id").asText();f.confirm(token,id);String line=order.path("lines").get(0).path("id").asText();
+        String id=order.path("id").asText();String line=order.path("lines").get(0).path("id").asText();
         try(var pool=Executors.newFixedThreadPool(2)) {
             var start=new CyclicBarrier(2);var tasks=new ArrayList<Future<Integer>>();
             for(int i=0;i<2;i++) {String key="parallel-"+i;tasks.add(pool.submit(()->{start.await(10,TimeUnit.SECONDS);return f.arrange(token,id,f.arrange(line,"1"),key).andReturn().getResponse().getStatus();}));}

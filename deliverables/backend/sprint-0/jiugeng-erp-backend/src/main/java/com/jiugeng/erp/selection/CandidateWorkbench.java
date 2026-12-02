@@ -33,15 +33,22 @@ class CandidateWorkbench {
         String from=" FROM selection_candidate c LEFT JOIN launch_workspace w ON w.kind='CANDIDATE' AND w.entity_id=c.id LEFT JOIN launch_observation o ON o.entity_id=c.id WHERE c.deleted_at IS NULL AND (LOWER(c.title) LIKE :q OR LOWER(COALESCE(c.asin,'')) LIKE :q OR LOWER(COALESCE(c.owner,'')) LIKE :q OR c.id LIKE :q) AND (:owner='' OR c.owner=:owner) AND (:source='' OR CASE WHEN c.source='WATCH' THEN 'WATCH' WHEN c.asin IS NULL THEN 'OTHER' ELSE 'AMAZON' END=:source)";
         Map<String,Object> parameters=new HashMap<>(Map.of("q","%"+q.trim().toLowerCase(Locale.ROOT)+"%","state",state,"source",source,"owner",owner,"size",size,"offset",(long)page*size));
         String filtered=from+" AND (:state='' OR "+effectiveState+"=:state)";
-        var items=jdbc.sql("SELECT EXISTS (SELECT 1 FROM product_development d WHERE d.candidate_id=c.id AND d.deleted_at IS NULL) AS has_development,c.id,c.title,c.asin,c.source,c.owner,c.status AS legacy_state,"+effectiveState+" AS state,COALESCE(w.version,c.version) AS version,w.document_json,o.observation_json,c.updated_at"+filtered+" ORDER BY c.updated_at DESC,c.id LIMIT :size OFFSET :offset").params(parameters).query((r,n)->{
+        var items=jdbc.sql("SELECT (c.development_project_id IS NOT NULL) AS has_development,c.development_project_id,c.id,c.title,c.asin,c.source,c.owner,c.status AS legacy_state,"+effectiveState+" AS state,COALESCE(w.version,c.version) AS version,w.document_json,o.observation_json,c.updated_at"+filtered+" ORDER BY c.updated_at DESC,c.id LIMIT :size OFFSET :offset").params(parameters).query((r,n)->{
             Map<String,Object> m=new LinkedHashMap<>();for(String f:List.of("id","title","asin","source","owner","state","legacy_state"))m.put(f,r.getString(f));
-            m.put("hasDevelopment",r.getBoolean("has_development"));m.put("version",r.getLong("version"));m.put("document",work.decode(r.getString("document_json")));m.put("observation",work.decode(r.getString("observation_json")));m.put("updatedAt",r.getTimestamp("updated_at").toInstant());return m;}).list();
+            m.put("hasDevelopment",r.getBoolean("has_development"));m.put("developmentProjectId",r.getString("development_project_id"));m.put("version",r.getLong("version"));m.put("document",work.decode(r.getString("document_json")));m.put("observation",work.decode(r.getString("observation_json")));m.put("updatedAt",r.getTimestamp("updated_at").toInstant());return m;}).list();
         var asins=new HashSet<String>();for(var item:items)if(item.get("asin") instanceof String asin)asins.add(asin);
         var references=images.images(asins);for(var item:items){var observation=(ObjectNode)item.get("observation");if(observation.path("imageUrl").asText("").isBlank()&&item.get("asin")!=null&&references.containsKey(item.get("asin")))observation.put("imageUrl",references.get(item.get("asin")));}
         long count=jdbc.sql("SELECT COUNT(*)"+filtered).params(parameters).query(Long.class).single();
         Map<String,Long> counts=new LinkedHashMap<>();jdbc.sql("SELECT "+effectiveState+" AS state,COUNT(*) AS amount"+from+" GROUP BY "+effectiveState).params(parameters).query((r,n)->Map.entry(r.getString("state"),r.getLong("amount"))).list().forEach(e->counts.put(e.getKey(),e.getValue()));
         var owners=jdbc.sql("SELECT DISTINCT owner FROM selection_candidate WHERE deleted_at IS NULL AND owner IS NOT NULL AND owner<>'' ORDER BY owner").query(String.class).list();
         return Map.of("items",items,"total",count,"counts",counts,"owners",owners);
+    }
+    @PostMapping("/{id}/development") @PreAuthorize("hasAuthority('selection.read') and hasAuthority('development.write')")
+    Map<String,String> rebuildDevelopment(@PathVariable String id,@AuthenticationPrincipal AuthenticatedActor actor) {
+        jdbc.sql("SELECT id FROM selection_candidate WHERE id=:id AND deleted_at IS NULL FOR UPDATE").param("id",id).query(String.class).optional().orElseThrow(()->new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.NOT_FOUND,"候选不存在"));
+        var candidate=service.detail(id).candidate();require(candidate.status()==SelectionTypes.CandidateStatus.APPROVED,"只有已通过候选才能生成开发草稿");
+        events.publishEvent(new CandidateApproved(id,candidate.asin(),candidate.title(),candidate.category(),candidate.score(),candidate.price(),candidate.sourceUrl(),candidate.selectionReason(),candidate.owner(),actor,null));
+        return Map.of("id",jdbc.sql("SELECT development_project_id FROM selection_candidate WHERE id=:id").param("id",id).query(String.class).single());
     }
     @DeleteMapping("/{id}") @PreAuthorize("hasAuthority('selection.write')")
     Map<String,String> delete(@PathVariable String id,@RequestParam long version,@AuthenticationPrincipal AuthenticatedActor actor){
@@ -81,7 +88,7 @@ class CandidateWorkbench {
         work.create("CANDIDATE",id,state,d,c.status()==SelectionTypes.CandidateStatus.APPROVED?d:null);return work.get("CANDIDATE",id);
     }
     @GetMapping("/{id}") @PreAuthorize("hasAuthority('selection.read')")
-    Map<String,Object> get(@PathVariable String id){return Map.of("hasDevelopment",jdbc.sql("SELECT COUNT(*) FROM product_development WHERE candidate_id=:id AND deleted_at IS NULL").param("id",id).query(Long.class).single()>0,"legacy",service.detail(id),"workspace",work.exists("CANDIDATE",id)?work.get("CANDIDATE",id):Map.of());}
+    Map<String,Object> get(@PathVariable String id){return Map.of("hasDevelopment",jdbc.sql("SELECT COUNT(*) FROM selection_candidate WHERE id=:id AND development_project_id IS NOT NULL").param("id",id).query(Long.class).single()>0,"legacy",service.detail(id),"workspace",work.exists("CANDIDATE",id)?work.get("CANDIDATE",id):Map.of());}
     @PutMapping("/{id}") @PreAuthorize("hasAuthority('selection.write')")
     LaunchWorkspace.View save(@PathVariable String id,@RequestBody LaunchWorkspace.Save input,@AuthenticationPrincipal AuthenticatedActor actor){lockCandidate(id);service.detail(id);var result=work.save("CANDIDATE",id,input,actor);jdbc.sql("UPDATE selection_candidate SET title=:name,owner=:o,updated_at=CURRENT_TIMESTAMP WHERE id=:id").param("name",text(result.document(),"name")).param("o",text(result.document(),"owner")).param("id",id).update();return result;}
     @PostMapping("/{id}/action") @PreAuthorize("hasAuthority('selection.write')")

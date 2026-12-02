@@ -1,3 +1,74 @@
+## PJM 接管与发布前置阻断：DEL-062（2026-12-02）
+
+- 已独立核对分支/基线 `d352a902667f2970bb9e50668075ab02322d734e` 与 `origin/main` 一致；75 项源码/测试/脚本指纹全部匹配。80 个 Git 状态项展开目录后共83文件，全部已原子提交 `d28181314cb33963d69041639bd99ace775e7c8b`。
+- [PR #41](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/pull/41) 已创建；[首次 CI](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/actions/runs/46859369154) 当次检查时密钥扫描、Compose、Production tooling通过，前后端仍在运行，后续以PR当前SHA检查为准。未重复执行有效本地门禁。
+- 独立读取 ERP HTTPS `/version.json` 仍为上述基线。本轮未合并、未部署、未执行生产迁移或旧开发清理；也未重启本地服务或改动本地数据/隔离配置。
+- **发布前置未闭合：**主机备份脚本不在应用发布包内；必须核对生产实际新品文件目录、私有OSS备份保障并同步 `backup.sh` 后再触发发布。现有受限发布命令无任意管理/安装能力；当前工具无原生CUA，本机辅助访问查询为false，凭据库无管理身份。已请求恢复管理操作通道，不是再次索要发布授权。不启用自动合并，不在前置完成前合并触发Production。
+- 明确授权持续有效。后续收到现场备份/安装证据后按受保护流程续接，使用精确main的CI产物、现有锁/备份/分块传输保护；再核验V112/V113、ERP HTTPS与IP8081版本及限定清理。具体操作清单见DEL-062末尾PJM节。
+
+## ERP-117 / ERP-118 发布交接（2026-12-02）
+
+用户已授权提交远端main并部署。完整交接见[DEL-062](../../deliverables/pjm/ERP117_ERP118_RELEASE_HANDOFF_2026-12-02.md)。分支`feature/ERP-117-visual-development`，基线`d352a902667f2970bb9e50668075ab02322d734e`；本轮全部未提交，正式释放后由PJM独占提交/PR/合并/CI/CD/生产核验，Codex不跟踪发布。
+
+统一结果：前端180文件864测试及lint/类型/生产构建通过；后端471通过、1外部OSS条件跳过；浏览器20场景最终通过（17首跑+3适配父子体fixture后复验）；新品4尺寸、客户商品/下单4尺寸、菜单2尺寸通过。100项目/200文件合成前端检查无原件请求，不替代真实后端性能或生产存储验收。首跑问题、修正、精确命令、日志及剩余验证边界均见DEL-062。
+
+V112/V113须随前后端发布；生产旧开发清理独立备份后按限定脚本处理，不随启动自动删除。备份脚本不在应用包中自动更新，PJM核对实际文件目录与主机脚本。保留本地持久服务、所有业务数据/附件和隔离配置；尚未核实本轮合并/部署/业务验收。下方“待交接/未授权”均为开发阶段历史。
+
+## ERP-118 客户商品父子体与批量下单（2026-12-02，本地实现，待统一验收）
+
+- 用户授权联系 PJM 并将本需求并入本轮未提交迭代；PJM 分配 ERP-118，允许 Codex 继续独占 `feature/ERP-117-visual-development`，完整保留 ERP-117，禁止并行编辑/提交/发布。当前基线 `d352a902667f2970bb9e50668075ab02322d734e`；ERP-117 + ERP-118 均未提交，无本轮发布授权。
+- 客户商品以父体分组、按父体服务端分页；父体浅色行及展开图标，子体图片缩进24px、连接线、客户独立SKU/报价/编码/需求。父体只汇总当前客户的商品数；搜索只显示匹配子体，不拆父体、不混客户。图片沿用产品列表80px与共享预览。原客户信息、新增编辑、报关资料、标签及删除权限保留。
+- 支持本页全选、父体组勾选、子体勾选及半选；同客户跨页保留，搜索/切换客户清空，每单最多100项。无订单写权限不显示勾选和批量入口；停用客户/客户商品或源产品不可下单。
+- “批量下客户订单”先只读校验完整选择并读取最新报价，再复用 `CustomerOrderEditor` 打开一张当前客户订单；锁定客户，带入名称、规格、客户编码、价格、单位及需求，每项初始数量1。未定价保持空白，须补价；用户核对后保存，沿用原订单创建/确认流程。准备和提交均防重复，失败保留输入及同一幂等键重试，保存成功清空选择并提示订单号。
+- 后端新增 `customer/CustomerProductGroups` 的 `GET /customers/products/groups` 和只读 `POST /customers/products/order-selection`；源产品通过公开 `ProductLookup.customerPresentations` 批量读取，避免每行装载完整产品关联。旧平铺商品查询继续服务其他选择器。不新增迁移、不清理业务数据。
+- 本地运行包 `.local/releases/backend/erp118-customer-products-20261202/backend.jar`，SHA256 `09431857279e4cd044755ebe28e54f757ce45229516f9959075e2fc6e32f090b`；旧 ERP-117 JAR保留，原启动器备份同目录 `previous-run-backend.sh`。沿用 `jiugeng-mvp:backend` 与原 MySQL/存储隔离配置；重启后 `curl -fsS --max-time 5 http://127.0.0.1:8080/actuator/health` 返回 `{"status":"UP"}`。前端5173继续运行。
+
+2026-12-02 同轮UI细化：父体展开使用统一尺寸SVG箭头，增加组内已选数量与半选/选中侧线；缩小编码/备注/操作列留白，名称列自适应，金额右对齐、单位次级、未定价淡橙提示。空图占位减淡，缺项破折号灰色；工具栏保持选择提示位置，未选时批量按钮使用明确灰色禁用态。窄屏客户选择器占满可用宽度，保留列表横向滚动及操作可达性。仅前端展示调整，未新增业务写入或后端变更。
+
+- 本次 `pnpm --dir frontend exec eslint src/components/CustomerProductGroupTable.vue src/views/CustomerManagementView.vue --fix --max-warnings=0` 通过；`git diff --check` 通过。
+- `node .local/erp118-ui-detail.mjs`：单一800×800窗口、合成长品名/长SKU/多行备注，父子80px图片与24px缩进、勾选框对齐、页面无溢出、横向滚动后操作可达，无pageerror。截图 `.local/erp118-ui-detail-800.png` / `.local/erp118-ui-detail-actions-800.png`。仅针对本次排版疑点，不代替后续完整视口与功能回归；前端热更新可见，无本次服务重启/提交/发布。
+
+已执行的定向检查（不等于本轮完整门禁）：
+
+- `pnpm --dir frontend exec vitest run src/views/CustomerManagementView.test.ts src/components/CustomerOrderEditor.test.ts src/components/CustomerProductGroupTable.test.ts`：3文件/28项通过。覆盖父体半选、停用源商品、跨页选择、客户/搜索切换、无权隐藏、最新资料带入、缺价、重复点击、失败重试同键及原资料编辑入口。最后调整超限勾选的受控DOM恢复后，`pnpm --dir frontend exec vitest run src/components/CustomerProductGroupTable.test.ts`：1项通过。
+- 后端目录执行 `./mvnw -q -Dtest=CustomerControllerTest#groupedProductsPageByParentAndKeepCustomerFiltersAndDeletedRowsIsolated+orderSelectionRechecksCustomerSourceAvailabilityAndReadsLatestPricesWithoutWriting test`：2项通过，覆盖父体分页不拆组、过滤/删除/客户隔离、权限与参数校验、最新价格/空价格、重复/超限选择、源SKU停用和删除拦截。
+- `pnpm --dir frontend exec vue-tsc --noEmit`：通过。`pnpm --dir frontend exec eslint src/views/CustomerManagementView.vue src/components/CustomerOrderEditor.vue src/components/CustomerProductGroupTable.vue src/api/customers.ts src/views/CustomerManagementView.test.ts src/components/CustomerOrderEditor.test.ts src/components/CustomerProductGroupTable.test.ts --max-warnings=0`：通过。
+- 后端 `./mvnw -q -DskipTests package`：成功，仅用于更新本地运行包，不替代测试门禁。
+- `node .local/erp118-ui-smoke.mjs`：1280×800合成接口检查通过（没有真实业务写入），父子图80px、缩进24px、选择框对齐、页面无横向溢出、两项商品带入订单、无页面脚本错误。截图 `.local/erp118-list.png`、`.local/erp118-order.png`。首次检查发现共享样式覆盖缩进，已修复后重跑通过。
+- `git diff --check`：通过。工作区变更归属为既有ERP-117与获准追加ERP-118，未暂存、未提交、未推送。
+
+待用户要求交接时统一完成：累计前后端完整门禁、800/360视口及完整业务回归、真实本地权限/图片与订单验收。生产发布、PJM提交合并及发布状态核验未执行。订单创建状态已按本节后续追加要求修改，见下方“客户订单创建即确认”。
+
+### ERP-118 同轮菜单调整（2026-12-02，本地实现，待统一验收）
+
+客户菜单顺序调整为客户信息、客户商品、客户订单、发票管理，移除独立“订单”主菜单。`config/navigation.ts`删除空领域，`router/index.ts`将客户订单归入客户管理并同步列表/详情面包屑；保留原`/orders/customers`及详情路径、权限和业务逻辑，旧链接继续可用，详情通过parentPath匹配客户菜单高亮。同步既有路由测试的预期导航分组。仅本地前端热更新，无服务重启/提交/发布；`git diff --check`与定向ESLint检查通过，菜单交互及完整路由回归在迭代交接时统一验证。
+
+### ERP-118 同轮追加：客户订单创建即确认（2026-12-02，本地已实施）
+
+用户明确取消草稿、地址非必填、创建即确认；PJM确认继续ERP-118独占槽，沿用当前分支及全部ERP-117/118未提交改动，不提交/推送/发布。协调记录在忽略目录`.local/erp118-order-coordination.json`。
+
+- `CustomerOrderService`创建事务直接写CONFIRMED，收货资料可留空；保存/编辑与生成发票仍检查需要开票的抬头。前端共享编辑器按钮“创建并确认订单”，两种入口成功提示一致；删除草稿筛选、单独确认、删除草稿操作，旧CONFIRM/DELETE请求返回400。取消/关闭仍保留原因、版本与履约限制；旧审计不重写。
+- V113更改新订单默认状态，并仅转换未删除DRAFT、递增version。已删除草稿、已确认及终态订单不修改；不新增发货/库存/发票。旧单缺发票抬头时仍须补齐再开票。发货阶段收货人/电话/地址校验保持。
+- 本地服务停止后备份至`.local/backups/before-erp118-confirm-20261202/database.sql.gz`，校验压缩完整性。新JAR为`.local/releases/backend/erp118-confirm-orders-20261202/backend.jar`，SHA256 `1322297ad891194f2410bcca89246cb1ce8730b24dafd4aa4a06a232b6c5d896`；旧JAR保留，原启动器备份同目录`previous-run-backend.sh`。沿用`jiugeng-mvp`/mysql及原存储配置。
+- `python3 .local/erp118-confirm-backup.py verify`：V113成功，3张本地草稿转换，所有订单内容摘要一致，124张其他表数据摘要一致，状态/版本变化完全符合预期。健康检查`curl -fsS --max-time 5 http://127.0.0.1:8080/actuator/health`返回`{"status":"UP"}`。
+
+本次定向验证（完整累计门禁仍在用户要求交接时执行）：
+
+- 后端目录 `./mvnw -q -Dtest=CustomerOrderControllerTest,CustomerOrderMigrationTest,CustomerOrderConcurrencyTest test`：14项通过，0失败/错误/跳过；覆盖直接确认、空地址创建/编辑/开票、旧命令拒绝、旧草稿迁移及默认值、开票抬头校验、取消保留、幂等请求、权限、并发发货防超量及发票唯一性。
+- `pnpm --dir frontend exec vitest run src/components/CustomerOrderEditor.test.ts src/views/CustomerOrdersView.test.ts src/components/OrderShipmentDialog.test.ts`：3文件18项通过；`pnpm --dir frontend exec vitest run src/views/CustomerManagementView.test.ts`：21项通过，包含批量创建成功与失败重试。
+- `pnpm --dir frontend exec vue-tsc --noEmit`通过；本次8个受影响前端文件定向ESLint通过；`git diff --check`通过。后端`./mvnw -q -DskipTests package`成功，用于更新本地服务，不替代完整门禁。
+- `node .local/erp118-confirm-ui.mjs`：1280×800、合成接口验证空收货信息、两商品带入、一次创建请求及“已创建并确认”反馈，无页面错误；截图`.local/erp118-confirm-success.png`，没有真实业务新增。
+
+未暂存/提交/推送/部署；工作区变更均归属于已批准ERP-117/118。发布时需前后端及V113一起交接PJM；本次未执行生产迁移或跟踪线上。
+
+## ERP-117 新品开发视觉化（2026-11-29，本地实现，待统一验收）
+
+用户在PRD后明确“开始开发”；PJM授予Codex独占实施槽，分支`feature/ERP-117-visual-development`，基线`d352a902667f2970bb9e50668075ab02322d734e`。本轮改动未提交、未推送、未发布。详情见 [ERP-117本地实施记录 / DEL-061](../../deliverables/pjm/ERP117_VISUAL_DEVELOPMENT_LOCAL_2026-11-29.md)。
+
+本地已实现图片卡片与独立详情、多图/源稿/续传/预览、设计版本、逐款样品验收与复核、SKU映射及冻结交接包，串通候选和首页。旧接口返回410，新API为`/api/v1/development/projects`。已备份本地数据后应用V112，限定清理旧开发数据；39张保留业务表内容校验一致。最终本地JAR为`.local/releases/backend/erp117-visual-development-final-20261129/backend.jar`，健康UP，生产保持不动。
+
+后端定向29项通过，最终交接包变更追加4项通过并打包；前端定向15项、类型检查、定向lint、1440桌面合成UI检查通过。全量前后端门禁、完整A01–A24验收与多尺寸/容量/性能矩阵在用户要求交接时统一执行，不将本地实现表述为已合并/上线/业务验收。当前只有ERP-117本轮改动；历史PRD“仅文档”段落为授权开发前的快照。
+
 # 九更 ERP 当前状态报告
 
 | 字段 | 内容 |
@@ -13,6 +84,14 @@
 
 
 
+
+## ERP-117 新品开发视觉化重设计 PRD（2026-11-29，Draft）
+
+用户要求面向亚马逊新品开发重做交互，以多产品图、设计图、设计稿等直观资料为核心；旧新品开发业务数据不保留，本轮仅出PRD。PJM已分配ERP-117文档独占槽，明确允许从干净main `d352a902667f2970bb9e50668075ab02322d734e`创建 `docs/ERP-117-new-product-visual-prd`，本轮不实施、删数据、提交或发布。
+
+交付 [DEL-060 亚马逊新品开发视觉化PRD v2.0](../01-product/AMAZON_PRODUCT_DEVELOPMENT_VISUAL_PRD_v2.0_DRAFT.md)：默认图片卡片与独立详情页，产品资料/设计方案/样品验证/定型交接/记录；多图、源稿配预览、方案快照、图上标记、按款式验收、资料包；简化日常编辑审批、保留关键确认。清理方案限定旧开发数据及共享表DEVELOPMENT范围，保护候选/产品/成本/采购/库存/客户样品与共用附件。含候选重建及旧入口处理、权限、失败反馈、容量默认值、24项验收标准。
+
+当前仅4项文档改动：PRD、索引、状态报告和交付物总账；未提交，无无关修改。相对链接/文件路径与Markdown结构检查、`git diff --check`通过；无应用源码变更，不运行应用门禁、不重启服务。后续先评审方案，再由PJM安排实施；草案中的流程、容量和清理规则不是已上线事实。下方ERP-116发布记录不属于本次PRD写槽，发布状态仍由PJM维护。
 
 ## ERP-116 发布交接（2026-11-29，统一验证通过，待 PJM 提交发布）
 

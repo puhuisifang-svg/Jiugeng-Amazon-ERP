@@ -19,13 +19,13 @@ describe('candidate development entry', () => {
     await router.push('/selection/candidates/c1'); await router.isReady()
     for (const component of [CandidatesView, CandidateDetailView]) {
       const wrapper = mount(component, { global: { plugins: [router] } }); await flushPromises()
-      expect(wrapper.find('a[href="/product-development/c1"]').exists()).toBe(status === 'APPROVED')
+      expect(wrapper.find('a[href="/product-development/c1?source=candidate"]').exists()).toBe(status === 'APPROVED')
       expect(wrapper.findComponent({ name: 'SyntheticNotice' }).exists()).toBe(false)
       wrapper.unmount()
     }
     config.authMode = 'mock'
     const wrapper = mount(CandidateDetailView, { global: { plugins: [router] } }); await flushPromises()
-    expect(wrapper.find('a[href="/product-development/c1"]').exists()).toBe(false)
+    expect(wrapper.find('a[href="/product-development/c1?source=candidate"]').exists()).toBe(false)
     wrapper.unmount()
   })
 })

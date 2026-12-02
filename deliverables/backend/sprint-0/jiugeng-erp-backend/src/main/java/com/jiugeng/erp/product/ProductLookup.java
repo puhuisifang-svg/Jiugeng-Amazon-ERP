@@ -19,6 +19,11 @@ public interface ProductLookup {
     default java.util.List<SamplePresentation> samplePresentations(java.util.List<String> variantIds) { return java.util.List.of(); }
     record SamplePresentation(String productId,String variantId,String productName,String skuName,String status,String imageId,String imageUrl) {}
 
+    /** Lightweight customer catalogue display, without supplier/material relations or internal codes. */
+    default java.util.List<CustomerPresentation> customerPresentations(java.util.List<String> variantIds) { return java.util.List.of(); }
+    record CustomerPresentation(String productId, String variantId, String parentName, String parentImageId,
+        String skuName, String specification, String status, String imageId, String imageUrl, NamePresentation namePresentation) {}
+
     record ProductReference(String id, String productCode, String name, boolean active) {}
     record SkuReference(String id, String skuCode, String name, boolean active) {}
 }

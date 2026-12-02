@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import DevelopmentImage from '@/components/development/DevelopmentImage.vue'
 import ImagePreviewDialog from '@/components/ImagePreviewDialog.vue'
 import { beijingDateTime, beijingDate } from '@/utils/dateTime'
 
@@ -35,7 +36,7 @@ const slices = ref<Record<DashboardKind, HomeSlice<DashboardItem> | null>>({
 const tabs: Array<{ kind: DashboardKind; label: string; route: string; empty: string }> = [
   { kind: 'today-shipments', label: '今日发货', route: '/dashboard-maintenance/today-shipments', empty: '今日暂无发货安排' },
   { kind: 'pending-shipments', label: '待发货', route: '/dashboard-maintenance/pending-shipments', empty: '暂无待发货记录' },
-  { kind: 'pending-products', label: '样品待开发', route: '/dashboard-maintenance/pending-products', empty: '暂无待开发样品' },
+  { kind: 'pending-products', label: '新品待开发', route: '/product-development', empty: '暂无待开发项目' },
 ]
 const currentTab = computed(() => tabs.find(tab => tab.kind === active.value) ?? tabs[0]!)
 const currentSlice = computed(() => slices.value[active.value])
@@ -284,8 +285,15 @@ onBeforeUnmount(() => { window.clearInterval(refreshTimer); window.removeEventLi
               :label="currentTab.label"
             >
               <template #default="{ item }">
+                <DevelopmentImage
+                  v-if="'developmentId' in item && item.developmentId"
+                  :project="item.developmentId"
+                  :file="item.imageId||undefined"
+                  :alt="item.productName"
+                  class="dev-home-cover"
+                />
                 <ShipmentProductImage
-                  v-if="'productId' in item"
+                  v-else-if="'productId' in item"
                   :product-id="item.productId"
                   :alt="item.productName"
                 />
@@ -308,12 +316,12 @@ onBeforeUnmount(() => { window.clearInterval(refreshTimer); window.removeEventLi
                 />
                 <div class="worklist-row__main">
                   <RouterLink
-                    v-if="'developmentId' in item && item.developmentId && session.canAccess(['products.read'])"
+                    v-if="'developmentId' in item && item.developmentId && session.canAccess(['development.read'])"
                     :to="`/product-development/${item.developmentId}`"
                   >
                     {{ item.productName }}
                   </RouterLink><strong v-else>{{ item.productName }}</strong>
-                  <small v-if="'developmentId' in item && item.developmentId">{{ item.number }} · {{ stateNames[item.developmentState ?? ''] ?? item.developmentState }} · {{ item.stage == null ? '阶段待确认' : ['方案确认','供应与打样','样品验证','定型风险复核','定型与建档'][item.stage] }}</small>
+                  <small v-if="'developmentId' in item && item.developmentId">{{ stateNames[item.developmentState ?? ''] ?? item.developmentState }} · {{ item.stage == null ? '阶段待确认' : ['设计方案','打样验收','定型交接'][item.stage] }}</small>
                   <small v-else-if="active === 'pending-products'">手工待办</small><small v-if="'productCode' in item">{{ item.productCode }}</small><small>{{ item.remark || '无备注' }}</small>
                 </div>
                 <div v-if="'developmentId' in item && item.developmentId">
@@ -492,3 +500,5 @@ onBeforeUnmount(() => { window.clearInterval(refreshTimer); window.removeEventLi
     </ImagePreviewDialog>
   </section>
 </template>
+
+<style scoped>.dev-home-cover{width:84px;height:84px;flex-shrink:0}</style>

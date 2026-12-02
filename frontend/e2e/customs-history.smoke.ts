@@ -20,6 +20,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 800, height: 600 
       }
       if (request.method() !== 'GET') { unexpected.push(`${request.method()} ${path}`); return route.abort() }
       if (path === '/api/v1/customers') return route.fulfill({ json: { items: [customer], totalCount: 1 } })
+      if (path === '/api/v1/customers/products/groups') return route.fulfill({ json: { items: [{ productId: product.productId, parentName: '合成父体', totalChildCount: 1, items: [{ product, sourceStatus: 'ACTIVE' }] }], totalCount: 1, totalChildCount: 1, page: 0, size: 20 } })
       if (path === '/api/v1/customers/products') return route.fulfill({ json: { items: [product], totalCount: 1 } })
       if (path === '/api/v1/products/synthetic-product') return route.fulfill({ json: { id: product.productId, variants: [] } })
       if (path === '/api/v1/customers/products/customs-history') {
@@ -34,6 +35,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 800, height: 600 
     })
     await page.addInitScript(account => { localStorage.setItem('jiugeng.session.user', JSON.stringify(account)); localStorage.setItem('jiugeng.session.token', 'synthetic-ui-fixture') }, user)
     await page.goto('/customers/products')
+    await page.getByRole('button', { name: '展开合成父体', exact: true }).click()
     await page.getByRole('button', { name: `${product.productName}更多操作`, exact: true }).click()
     await page.getByRole('button', { name: '报关资料', exact: true }).click()
     const editor = page.getByRole('dialog', { name: '编辑客户商品', exact: true }), dialog = page.getByRole('dialog', { name: '核对历史报关资料', exact: true })

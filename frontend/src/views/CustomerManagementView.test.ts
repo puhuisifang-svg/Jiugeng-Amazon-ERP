@@ -2,24 +2,27 @@ import { blankCustoms } from '@/api/customs'
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const mocks = vi.hoisted(() => ({ routeQuery:{} as Record<string,string>,get:vi.fn(),list: vi.fn(), products: vi.fn(), save: vi.fn(), saveProduct: vi.fn(), deleteProduct: vi.fn(), skus: vi.fn(), canAccess: vi.fn(), leave: vi.fn() }))
+const mocks = vi.hoisted(() => ({ routeQuery:{} as Record<string,string>,get:vi.fn(),list: vi.fn(), products: vi.fn(), productGroups: vi.fn(), orderSelection: vi.fn(), orderSave: vi.fn(), save: vi.fn(), saveProduct: vi.fn(), deleteProduct: vi.fn(), skus: vi.fn(), canAccess: vi.fn(), leave: vi.fn() }))
 vi.mock('@/api/customers', async (importOriginal) => ({ ...await importOriginal<typeof import('@/api/customers')>(), customersApi: mocks }))
 vi.mock('@/api/domain', () => ({ domainApi: { skus: mocks.skus } }))
 vi.mock('@/state/session', () => ({ session: { canAccess: mocks.canAccess } }))
 vi.mock('vue-router', () => ({ useRoute: () => ({ query: mocks.routeQuery }), onBeforeRouteLeave: mocks.leave, onBeforeRouteUpdate: vi.fn(), RouterLink: { template: '<a><slot /></a>' } }))
+vi.mock('@/api/orders',()=>({ordersApi:{save:mocks.orderSave}}))
 import CustomerManagementView from './CustomerManagementView.vue'
 
 const customer = { defaultCustomer: true, id: 'c1', name: '合成客户', account1688: 'synthetic-buyer', contactPerson: '', phone: '', wechatId: '', address: '', remark: '', status: 'ACTIVE', version: 2 }
 const sku = { productId: 'p1', variant: { id: 'v1', skuCode: 'SYN-BLUE', variantName: '蓝色SKU' } }
 const product = { id: 'cp1', customerId: 'c1', customerName: '合成客户', customerStatus: 'ACTIVE', productId: 'p1', variantId: 'v1', productName: '蓝色SKU', skuCode: 'SYN-BLUE', supplyPrice: 12.5, priceUnit: '套', customerProductCode: 'CLIENT-01', requirements: '合成贴标需求', status: 'ACTIVE', version: 3 }
 function render(kind: 'info' | 'products' = 'info') {
-  return mount(CustomerManagementView, { props: { kind }, global: { stubs: { ShipmentProductImage: true } } })
+  return mount(CustomerManagementView, { props: { kind }, global: { stubs: { ShipmentProductImage: true, CustomerOrderEditor: true } } })
 }
 function page<T>(items: T[], totalCount = items.length) { return { items, totalCount, page: 0, size: 20 } }
 beforeEach(() => {
   vi.clearAllMocks();mocks.routeQuery={}
   mocks.canAccess.mockReturnValue(true)
   mocks.list.mockResolvedValue(page([customer])); mocks.products.mockResolvedValue(page([product])); mocks.skus.mockResolvedValue(page([sku]))
+  mocks.productGroups.mockImplementation(async(filters)=>{const result=await mocks.products(filters);return {...result,totalChildCount:result.totalCount,items:result.items.length?[{productId:'p1',parentName:'合成父体',totalChildCount:result.items.length,items:result.items.map((product:unknown)=>({product,sourceStatus:'ACTIVE'}))}]:[]}})
+  mocks.orderSelection.mockResolvedValue([product]);mocks.orderSave.mockResolvedValue({orderNumber:'SYN-ORDER'})
   mocks.save.mockResolvedValue(customer); mocks.saveProduct.mockResolvedValue(product)
   HTMLDialogElement.prototype.showModal = function () { this.open = true }
   HTMLDialogElement.prototype.close = function () { this.open = false }
@@ -35,7 +38,7 @@ describe('客户管理', () => {
 
   it('scopes every product query to the selected customer and defaults new records', async () => {
     mocks.list.mockResolvedValue(page([customer, { ...customer, id: 'c2', name: '第二客户', defaultCustomer: false }]))
-    const wrapper = render('products'); await flushPromises()
+    const wrapper = render('products'); await flushPromises(); if(wrapper.find('.tree-toggle').exists())await wrapper.get('.tree-toggle').trigger('click')
     expect(mocks.products).toHaveBeenLastCalledWith(expect.objectContaining({ customerId: 'c1' }))
     await wrapper.get('select[aria-label="当前客户"]').setValue('c2'); await flushPromises()
     expect(mocks.products).toHaveBeenLastCalledWith(expect.objectContaining({ customerId: 'c2', page: 0 }))
@@ -46,7 +49,7 @@ describe('客户管理', () => {
   })
   it('does not fetch mixed products when no default customer exists', async () => {
     mocks.list.mockResolvedValue(page([{ ...customer, defaultCustomer: false }]))
-    const wrapper = render('products'); await flushPromises()
+    const wrapper = render('products'); await flushPromises(); if(wrapper.find('.tree-toggle').exists())await wrapper.get('.tree-toggle').trigger('click')
     expect(mocks.products).not.toHaveBeenCalled()
     expect(wrapper.text()).toContain('请选择客户后查看商品')
     await wrapper.get('select[aria-label="当前客户"]').setValue('c1'); await flushPromises()
@@ -84,7 +87,7 @@ describe('客户管理', () => {
   })
   it('deletes a customer product only after confirmation and preserves the source', async () => {
     mocks.deleteProduct.mockResolvedValue(undefined)
-    const wrapper = render('products'); await flushPromises()
+    const wrapper = render('products'); await flushPromises(); if(wrapper.find('.tree-toggle').exists())await wrapper.get('.tree-toggle').trigger('click')
     await wrapper.findAll('tbody button').find(b => b.text() === '删除')!.trigger('click')
     expect(mocks.deleteProduct).not.toHaveBeenCalled()
     expect(wrapper.get('dialog').text()).toContain('不删除源产品')
@@ -95,9 +98,9 @@ describe('客户管理', () => {
   })
   it('renders an unknown price as unpriced and saves blank price as null', async () => {
     mocks.products.mockResolvedValue(page([{ ...product, supplyPrice: null }]))
-    const wrapper = render('products'); await flushPromises()
+    const wrapper = render('products'); await flushPromises(); if(wrapper.find('.tree-toggle').exists())await wrapper.get('.tree-toggle').trigger('click')
     expect(wrapper.text()).toContain('未定价')
-    await wrapper.get('tbody button').trigger('click'); await flushPromises()
+    await wrapper.findAll('tbody button').find(b=>b.text()==='编辑')!.trigger('click'); await flushPromises()
     expect((wrapper.get('dialog input[type="number"]').element as HTMLInputElement).value).toBe('')
     await wrapper.get('dialog form').trigger('submit'); await flushPromises()
     expect(mocks.saveProduct).toHaveBeenCalledWith('cp1', expect.objectContaining({ supplyPrice: null }))
@@ -152,8 +155,8 @@ describe('客户管理', () => {
   })
   it('selects paginated customers and SKUs and saves independent pricing and requirements', async () => {
     mocks.list.mockResolvedValue(page([customer], 21)); mocks.skus.mockResolvedValue(page([sku], 21))
-    const wrapper = render('products'); await flushPromises()
-    expect(wrapper.text()).toContain('¥12.50 / 套'); expect(wrapper.text()).toContain('合成贴标需求')
+    const wrapper = render('products'); await flushPromises(); if(wrapper.find('.tree-toggle').exists())await wrapper.get('.tree-toggle').trigger('click')
+    expect(wrapper.text()).toContain('12.50');expect(wrapper.text()).toContain('/ 套'); expect(wrapper.text()).toContain('合成贴标需求')
     await wrapper.get('.material-toolbar button').trigger('click'); await flushPromises()
     await wrapper.get('select[aria-label="选择客户"]').setValue('c1')
     await wrapper.findAll('dialog button').find(b => b.text().startsWith('选择产品 SKU'))!.trigger('click'); await flushPromises()
@@ -170,7 +173,7 @@ describe('客户管理', () => {
     wrapper.unmount()
   })
   it('blocks missing selection, invalid prices, repeated saves and closing while saving', async () => {
-    const wrapper = render('products'); await flushPromises()
+    const wrapper = render('products'); await flushPromises(); if(wrapper.find('.tree-toggle').exists())await wrapper.get('.tree-toggle').trigger('click')
     await wrapper.get('.material-toolbar button').trigger('click'); await flushPromises()
     await wrapper.get('dialog form').trigger('submit'); await flushPromises()
     expect(wrapper.get('[role="alert"]').text()).toContain('请选择客户')
@@ -187,8 +190,8 @@ describe('客户管理', () => {
     wrapper.unmount()
   })
   it('keeps existing customer/SKU immutable and resets filters when switching pages', async () => {
-    const wrapper = render('products'); await flushPromises()
-    await wrapper.get('tbody button').trigger('click'); await flushPromises()
+    const wrapper = render('products'); await flushPromises(); if(wrapper.find('.tree-toggle').exists())await wrapper.get('.tree-toggle').trigger('click')
+    await wrapper.findAll('tbody button').find(b=>b.text()==='编辑')!.trigger('click'); await flushPromises()
     expect(wrapper.find('select[aria-label="选择SKU"]').exists()).toBe(false)
     expect(wrapper.get('dialog').text()).toContain('蓝色SKU')
     await wrapper.get('dialog form').trigger('submit'); await flushPromises()
@@ -250,7 +253,7 @@ it('creates multiple customer products with independent editable rows and retrie
 it('edits customer-specific declaration fields and preserves them across tabs without mutating the list',async()=>{
  const customs={...blankCustoms(),chinaCode:'6307909000',schemaCode:'6307909000',nameZh:'合成申报品名',elementFields:[{key:'brandType',label:'品牌类型'}],elements:{brandType:'旧品牌'}}
  mocks.products.mockResolvedValue(page([{...product,customs}]))
- const w=render('products');await flushPromises()
+ const w=render('products');await flushPromises();if(w.find('.tree-toggle').exists())await w.get('.tree-toggle').trigger('click')
  await w.findAll('tbody button').find(b=>b.text()==='报关资料')!.trigger('click');await flushPromises()
  await w.findAll('.customs-fields label').find(l=>l.text()==='品牌类型')!.get('input').setValue('无品牌')
  await w.findAll('nav[aria-label="客户商品资料"] button').find(b=>b.text()==='基础信息')!.trigger('click')
@@ -262,14 +265,14 @@ it('edits customer-specific declaration fields and preserves them across tabs wi
 })
 it('allows reading customer customs without granting write controls',async()=>{
  mocks.canAccess.mockImplementation((caps:string[])=>!caps.includes('customers.write'))
- const w=render('products');await flushPromises();await w.findAll('tbody button').find(b=>b.text()==='报关资料')!.trigger('click');await flushPromises()
+ const w=render('products');await flushPromises();if(w.find('.tree-toggle').exists())await w.get('.tree-toggle').trigger('click');await w.findAll('tbody button').find(b=>b.text()==='报关资料')!.trigger('click');await flushPromises()
  expect(w.get('.customs-fields').attributes('disabled')).toBeDefined();expect(w.find('dialog button[type="submit"]').exists()).toBe(false)
  await w.get('dialog form').trigger('submit');expect(mocks.saveProduct).not.toHaveBeenCalled();w.unmount()
 })
 
 it('keeps declaration profiles separate for multiple newly selected customer goods',async()=>{
  mocks.skus.mockResolvedValue(page([sku,{...sku,variant:{...sku.variant,id:'v2',variantName:'红色SKU'}}]))
- const w=render('products');await flushPromises();await w.get('.material-toolbar button').trigger('click');await flushPromises()
+ const w=render('products');await flushPromises();if(w.find('.tree-toggle').exists())await w.get('.tree-toggle').trigger('click');await w.get('.material-toolbar button').trigger('click');await flushPromises()
  await w.findAll('dialog button').find(b=>b.text().startsWith('选择产品 SKU'))!.trigger('click');await flushPromises()
  await w.get('[aria-label="选择 蓝色SKU"]').setValue(true);await w.get('[aria-label="选择 红色SKU"]').setValue(true)
  await w.findAll('button').find(b=>b.text()==='确认选择')!.trigger('click')
@@ -279,4 +282,41 @@ it('keeps declaration profiles separate for multiple newly selected customer goo
  await w.get('dialog form').trigger('submit');await flushPromises()
  expect(mocks.saveProduct).toHaveBeenNthCalledWith(1,undefined,expect.objectContaining({variantId:'v1',customs:expect.objectContaining({nameZh:'蓝色申报品名'})}))
  expect(mocks.saveProduct).toHaveBeenNthCalledWith(2,undefined,expect.objectContaining({variantId:'v2',customs:expect.objectContaining({nameZh:'红色申报品名'})}));w.unmount()
+})
+
+it('keeps selections across parent pages, seeds one order and prevents duplicate preparation/submission',async()=>{
+ const second={...product,id:'cp2',productId:'p2',variantId:'v2',productName:'另一商品'}
+ mocks.productGroups.mockImplementation(async({page:current})=>({items:[{productId:current?'p2':'p1',parentName:current?'第二父体':'第一父体',totalChildCount:1,items:[{product:current?second:product,sourceStatus:'ACTIVE'}]}],totalCount:21,totalChildCount:21,page:current,size:20}))
+ const w=render('products');await flushPromises()
+ await w.get('[aria-label="全选本页可下单商品"]').setValue(true)
+ await w.get('[aria-label="下一页"]').trigger('click');await flushPromises()
+ await w.get('[aria-label="全选本页可下单商品"]').setValue(true)
+ expect(w.text()).toContain('已勾选 2 个商品')
+ let resolve!:(value:unknown)=>void;mocks.orderSelection.mockImplementation(()=>new Promise(r=>{resolve=r}))
+ await w.get('.customer-batch-order').trigger('click');await w.get('.customer-batch-order').trigger('click')
+ expect(mocks.orderSelection).toHaveBeenCalledTimes(1);expect(mocks.orderSelection).toHaveBeenCalledWith('c1',['cp1','cp2'])
+ expect(mocks.orderSave).not.toHaveBeenCalled()
+ resolve([product,second]);await flushPromises()
+ const editor=w.findComponent({name:'CustomerOrderEditor'});expect(editor.props('seed')).toEqual({customerId:'c1',products:[product,second]})
+ let reject!:(error:Error)=>void;mocks.orderSave.mockImplementationOnce(()=>new Promise((_resolve,r)=>{reject=r}))
+ const input={customerId:'c1',lines:[]};editor.vm.$emit('save',input);editor.vm.$emit('save',input);await flushPromises()
+ expect(mocks.orderSave).toHaveBeenCalledTimes(1)
+ reject(new Error('网络中断，请重试'));await flushPromises();expect(editor.props('error')).toContain('网络中断')
+ const key=mocks.orderSave.mock.calls[0]![2];editor.vm.$emit('save',input);await flushPromises()
+ expect(mocks.orderSave.mock.calls[1]![2]).toBe(key);expect(w.text()).toContain('SYN-ORDER 已创建并确认');expect(w.findComponent({name:'CustomerOrderEditor'}).exists()).toBe(false)
+ expect(w.text()).not.toContain('已勾选');w.unmount()
+})
+
+it('clears selection when customer or search changes, denies stale selections and hides ordering without permission',async()=>{
+ mocks.list.mockResolvedValue(page([customer,{...customer,id:'c2',name:'另一客户',defaultCustomer:false}]))
+ const w=render('products');await flushPromises()
+ await w.get('[aria-label="全选本页可下单商品"]').setValue(true)
+ mocks.orderSelection.mockRejectedValue(new Error('部分商品已停用'))
+ await w.get('.customer-batch-order').trigger('click');await flushPromises()
+ expect(w.text()).toContain('部分商品已停用');expect(w.findComponent({name:'CustomerOrderEditor'}).exists()).toBe(false)
+ await w.get('select[aria-label="当前客户"]').setValue('c2');await flushPromises();expect(w.text()).not.toContain('已勾选')
+ await w.get('[aria-label="全选本页可下单商品"]').setValue(true)
+ await w.get('form.filter-bar').trigger('submit');await flushPromises();expect(w.text()).not.toContain('已勾选');w.unmount()
+ mocks.canAccess.mockImplementation((caps:string[])=>!caps.includes('orders.write'))
+ const reader=render('products');await flushPromises();expect(reader.find('.customer-batch-order').exists()).toBe(false);expect(reader.find('.tree-check input').exists()).toBe(false);reader.unmount()
 })

@@ -243,9 +243,12 @@ class CustomerService implements CustomerProductLookup {
             r.getLong("version"),r.getTimestamp("updated_at").toInstant(),r.getString("invoice_title"),r.getString("tax_number"),r.getString("registered_address"),r.getString("registered_phone"),r.getString("bank_name"),r.getString("bank_account"),r.getBoolean("default_customer"),CustomerInvoiceTitles.read(r),CustomerAddresses.read(r),r.getString("wechat_image_id"),r.getBoolean("export_enabled"),new ExportProfile(r.getString("export_company_name"),r.getString("export_company_prefix"),r.getString("export_company_address"),r.getString("export_company_phone"),r.getString("export_company_fax")));
     }
     private ProductView product(ResultSet r,int row) throws SQLException {
+        return product(r,catalog.skuSpecification(r.getString("product_id"),r.getString("variant_id")));
+    }
+    ProductView product(ResultSet r,String specification) throws SQLException {
         return new ProductView(r.getString("id"),r.getString("customer_id"),r.getString("customer_name"),Status.valueOf(r.getString("customer_status")),
             r.getString("product_id"),r.getString("variant_id"),r.getString("sku_code"),r.getString("product_name"),r.getBigDecimal("supply_price"),
             r.getString("price_unit"),r.getString("customer_product_code"),r.getString("requirements"),Status.valueOf(r.getString("status")),
-            r.getLong("version"),r.getTimestamp("updated_at").toInstant(),catalog.skuSpecification(r.getString("product_id"),r.getString("variant_id")),CustomsProfiles.decode(r.getString("customs_data"),r.getLong("version")));
+            r.getLong("version"),r.getTimestamp("updated_at").toInstant(),specification,CustomsProfiles.decode(r.getString("customs_data"),r.getLong("version")));
     }
 }

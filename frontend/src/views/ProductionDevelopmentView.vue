@@ -18,7 +18,7 @@ onMounted(load)
 <template>
   <section class="page-stack">
     <p class="muted">
-      生产端清单：仅展示已通过立项审核且未完成的项目（暂停、终止项目不展示），资料与新品开发同步。
+      生产端清单：展示待开发和开发中的项目（暂停、终止项目不展示），资料与新品开发同步。
     </p>
     <form
       class="filter-panel production-filters"
@@ -72,16 +72,16 @@ onMounted(load)
     </p>
     <TableViewport>
       <table class="data-table">
-        <thead><tr><th>开发项目 / 编号</th><th>审核状态</th><th>开发状态</th><th>当前阶段</th><th>负责人</th><th>计划完成日期</th><th>说明</th><th>操作</th></tr></thead>
+        <thead><tr><th>开发项目 / 编号</th><th>开发状态</th><th>当前阶段</th><th>负责人</th><th>计划完成日期</th><th>说明</th><th>操作</th></tr></thead>
         <tbody>
           <tr
             v-for="item in items"
             :key="item.id"
           >
             <td><strong>{{ item.productName }}</strong><small class="muted">{{ item.number }}</small></td>
-            <td><span class="approved">已通过</span></td>
+
             <td>{{ stateNames[item.developmentState ?? ''] ?? item.developmentState }}</td>
-            <td>{{ item.stage == null ? '待确认' : ['方案确认','供应与打样','样品验证','定型风险复核','定型与建档'][item.stage] }}</td>
+            <td>{{ item.stage == null ? '待确认' : ['设计方案','打样验收','定型交接'][item.stage] }}</td>
             <td>{{ item.owner || '待分配' }}</td><td>{{ item.expectedCompletionDate || '待安排' }}</td><td>{{ item.remark || '—' }}</td>
             <td>
               <RouterLink

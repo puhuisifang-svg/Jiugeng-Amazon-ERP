@@ -41,8 +41,7 @@ class CustomerOrderControllerTest {
         assertThat(order.path("lines").size()).isEqualTo(2);
         assertThat(order.path("lines").get(0).path("product").path("customerProductCode").asText()).isEqualTo("SYN-CUSTOMER-CODE");
         jdbc.update("UPDATE customer_product SET customer_product_code='CHANGED-CODE' WHERE id=?",cp);
-        send(token,BASE+"/"+id+"/invoice",Map.of()).andExpect(status().isConflict());
-        confirm(token,id);
+
         jdbc.update("UPDATE customer SET invoice_title='修改后的抬头' WHERE id=?",cp);
         var invoice=body(send(token,BASE+"/"+id+"/invoice",Map.of()).andExpect(status().isOk()));
         assertThat(invoice.path("snapshot").path("invoiceTitle").path("invoiceTitle").asText()).isEqualTo("合成抬头");
@@ -55,7 +54,7 @@ class CustomerOrderControllerTest {
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM customer_order_invoice WHERE order_id=?",Integer.class,id)).isEqualTo(1);
     }
     @Test void fractionalAllocationRoundTripAndDispatchNeverDoubleCount() throws Exception {
-        String token=login("ADMIN"),cp=fixture();var order=body(send(token,BASE,input(cp)).andExpect(status().isOk()));String id=order.path("id").asText();confirm(token,id);
+        String token=login("ADMIN"),cp=fixture();var order=body(send(token,BASE,input(cp)).andExpect(status().isOk()));String id=order.path("id").asText();
         jdbc.update("UPDATE customer_product SET customer_product_code='CHANGED-CODE' WHERE id=?",cp);
         String line=order.path("lines").get(0).path("id").asText();var request=arrange(line,"0.500");
         var allocation=body(arrange(token,id,request,"same-key").andExpect(status().isOk())).get(0);
@@ -77,7 +76,7 @@ class CustomerOrderControllerTest {
         arrange(token,id,arrange(line,"1"),"remainder").andExpect(status().isOk());
     }
     @Test void archiveReleasesQuantityAndRejectsOversizedMutation() throws Exception {
-        String token=login("ADMIN"),cp=fixture();var order=body(send(token,BASE,input(cp)).andExpect(status().isOk()));String id=order.path("id").asText();confirm(token,id);
+        String token=login("ADMIN"),cp=fixture();var order=body(send(token,BASE,input(cp)).andExpect(status().isOk()));String id=order.path("id").asText();
         String line=order.path("lines").get(0).path("id").asText();var a=body(arrange(token,id,arrange(line,"1.5"),"full").andExpect(status().isOk())).get(0);
         String pending=a.path("pendingId").asText();
         var shipment=Map.of("date",date(),"productId",cp,"variantId",cp,"customerProductId",cp,"quantity",2,"boxCount",1,"latestShipTime",date()+"T23:59:00");
@@ -99,14 +98,14 @@ class CustomerOrderControllerTest {
         mvc.perform(post(BASE).header("Authorization",token).header("Idempotency-Key",key).contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsString(input))).andExpect(status().isOk()).andExpect(jsonPath("$.id").value(first.path("id").asText()));
         input.put("remark","changed");
         mvc.perform(post(BASE).header("Authorization",token).header("Idempotency-Key",key).contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsString(input))).andExpect(status().isConflict());
-        mvc.perform(get(BASE).param("customerId",cp).param("status","DRAFT").param("shipping","UNSHIPPED").param("invoiceStatus","NOT_GENERATED").header("Authorization",token)).andExpect(status().isOk()).andExpect(jsonPath("$.totalCount").value(1));
+        mvc.perform(get(BASE).param("customerId",cp).param("status","CONFIRMED").param("shipping","UNSHIPPED").param("invoiceStatus","NOT_GENERATED").header("Authorization",token)).andExpect(status().isOk()).andExpect(jsonPath("$.totalCount").value(1));
         mvc.perform(get(BASE).param("customerId",cp).param("status","COMPLETED").header("Authorization",token)).andExpect(status().isOk()).andExpect(jsonPath("$.totalCount").value(0));
     }
     @Test void orderEditsPreserveTitleSnapshotAndRequireInvoiceRefresh() throws Exception {
-        String token=login("ADMIN"),cp=fixture();var order=body(send(token,BASE,input(cp)).andExpect(status().isOk()));String id=order.path("id").asText();confirm(token,id);
+        String token=login("ADMIN"),cp=fixture();var order=body(send(token,BASE,input(cp)).andExpect(status().isOk()));String id=order.path("id").asText();
         var invoice=body(send(token,BASE+"/"+id+"/invoice",Map.of()).andExpect(status().isOk()));
         jdbc.update("UPDATE customer SET name='新名称',invoice_title='新抬头' WHERE id=?",cp);
-        var edit=edit(order,1);edit.put("remark","更新备注");
+        var edit=edit(order,0);edit.put("remark","更新备注");
         var saved=body(mvc.perform(put(BASE+"/"+id).header("Authorization",token).contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsString(edit))).andExpect(status().isOk()));
         assertThat(saved.path("customerName").asText()).isEqualTo("合成客户");assertThat(saved.path("invoiceTitle").path("invoiceTitle").asText()).isEqualTo("合成抬头");
         String path=BASE+"/invoices/"+invoice.path("id").asText();
@@ -114,11 +113,11 @@ class CustomerOrderControllerTest {
         mvc.perform(put(path).header("Authorization",token).contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsString(issue))).andExpect(status().isConflict());
         issue.put("refreshFromOrder",true);
         mvc.perform(put(path).header("Authorization",token).contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsString(issue))).andExpect(status().isOk());
-        var changed=edit(saved,2);var lines=mapper.createArrayNode();for(var line:saved.path("lines")){var d=line.path("details").deepCopy();((com.fasterxml.jackson.databind.node.ObjectNode)d).put("id",line.path("id").asText()).put("quantity",2);lines.add(d);}changed.put("lines",lines);
+        var changed=edit(saved,1);var lines=mapper.createArrayNode();for(var line:saved.path("lines")){var d=line.path("details").deepCopy();((com.fasterxml.jackson.databind.node.ObjectNode)d).put("id",line.path("id").asText()).put("quantity",2);lines.add(d);}changed.put("lines",lines);
         mvc.perform(put(BASE+"/"+id).header("Authorization",token).contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsString(changed))).andExpect(status().isConflict());
     }
     @Test void shipmentEditsSynchronizeOrderPlanAndStatisticsStayOrderScoped() throws Exception {
-        String token=login("ADMIN"),cp=fixture();var order=body(send(token,BASE,input(cp)).andExpect(status().isOk()));String id=order.path("id").asText();confirm(token,id);
+        String token=login("ADMIN"),cp=fixture();var order=body(send(token,BASE,input(cp)).andExpect(status().isOk()));String id=order.path("id").asText();
         var a=body(arrange(token,id,arrange(order.path("lines").get(0).path("id").asText(),"1"),"plan").andExpect(status().isOk())).get(0);
         String pending=a.path("pendingId").asText();
         var shipment=Map.of("date",date(),"productId",cp,"variantId",cp,"customerProductId",cp,"quantity",1.25,"boxCount",3,"remark","新的包装备注","latestShipTime",date()+"T23:59:00");
@@ -137,12 +136,34 @@ class CustomerOrderControllerTest {
         String other=body(send(token,BASE,input(cp)).andExpect(status().isOk())).path("id").asText();
         mvc.perform(get(BASE+"/"+other+"/documents/ORDER/"+document.path("id").asText()).header("Authorization",token)).andExpect(status().isNotFound());
     }
+    @Test void createsConfirmedWithoutShippingDetailsAndRejectsObsoleteCommands() throws Exception {
+        String token=login("ADMIN"),cp=fixture();var input=input(cp);
+        input.put("recipient","");input.put("phone","");input.put("address","");
+        var order=body(send(token,BASE,input).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("CONFIRMED")));
+        String id=order.path("id").asText();
+        mvc.perform(put(BASE+"/"+id).header("Authorization",token).contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsString(edit(order,0))))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.details.address").value("")).andExpect(jsonPath("$.status").value("CONFIRMED"));
+        for(String action:List.of("CONFIRM","DELETE"))send(token,BASE+"/"+id+"/transition",Map.of("version",1,"action",action)).andExpect(status().isBadRequest());
+        var shipment=new HashMap<String,Object>(arrange(order.at("/lines/0/id").asText(),"1"));shipment.put("version",1);shipment.put("address","");
+        arrange(token,id,shipment,"empty-shipping-address").andExpect(status().isBadRequest());
+        send(token,BASE+"/"+id+"/invoice",Map.of()).andExpect(status().isOk());
+        assertThat(jdbc.queryForObject("SELECT deleted FROM customer_order WHERE id=?",Boolean.class,id)).isFalse();
+    }
+    @Test void creationRequiresInvoiceTitleAndCancellationKeepsTheOrder() throws Exception {
+        String token=login("ADMIN"),cp=fixture();var input=input(cp);input.put("invoiceTitle","");input.put("taxNumber","");
+        send(token,BASE,input).andExpect(status().isBadRequest());
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM customer_order WHERE customer_id=?",Integer.class,cp)).isZero();
+        input.put("invoiceRequired",false);
+        var order=body(send(token,BASE,input).andExpect(status().isOk()));String id=order.path("id").asText();
+        send(token,BASE+"/"+id+"/transition",Map.of("version",0,"action","CANCEL","reason","合成取消原因"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("CANCELLED"));
+        assertThat(jdbc.queryForObject("SELECT deleted FROM customer_order WHERE id=?",Boolean.class,id)).isFalse();
+    }
     Map<String,Object> edit(JsonNode order,long version) {
         Map<String,Object> value=mapper.convertValue(order.path("details"),new com.fasterxml.jackson.core.type.TypeReference<Map<String,Object>>(){});
         value.put("version",version);var lines=mapper.createArrayNode();for(var line:order.path("lines")){var d=(com.fasterxml.jackson.databind.node.ObjectNode)line.path("details").deepCopy();d.put("id",line.path("id").asText());lines.add(d);}value.put("lines",lines);return value;
     }
-    void confirm(String token,String id)throws Exception {send(token,BASE+"/"+id+"/transition",Map.of("version",0,"action","CONFIRM")).andExpect(status().isOk());}
-    Map<String,Object> arrange(String line,String qty) {return Map.of("version",1,"recipient","合成收货人","phone","13800138000","address","合成地址","items",List.of(Map.of("lineId",line,"quantity",qty,"boxCount",1,"plannedDate",date(),"latestDate",date(),"remark","")));}
+    Map<String,Object> arrange(String line,String qty) {return Map.of("version",0,"recipient","合成收货人","phone","13800138000","address","合成地址","items",List.of(Map.of("lineId",line,"quantity",qty,"boxCount",1,"plannedDate",date(),"latestDate",date(),"remark","")));}
     ResultActions arrange(String token,String id,Map<String,Object> value,String key)throws Exception {return mvc.perform(post(BASE+"/"+id+"/arrangements").header("Authorization",token).header("Idempotency-Key",key).contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsString(value)));}
     Map<String,Object> input(String cp) {
         var line=Map.of("customerProductId",cp,"name","合成商品","specification","合成规格","unit","米","quantity","1.5","netUnitPrice","10","taxRate","1","deliveryDate",date(),"remark","");

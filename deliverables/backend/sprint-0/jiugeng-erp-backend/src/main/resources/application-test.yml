@@ -10,5 +10,7 @@ spring:
 
 # ERP-101: tests invoke maintenance explicitly; never fetch fixture URLs on a timer.
 app:
+  development:
+    storage-dir: ${java.io.tmpdir}/jiugeng-development-test-files
   catalog:
     image-maintenance-enabled: false

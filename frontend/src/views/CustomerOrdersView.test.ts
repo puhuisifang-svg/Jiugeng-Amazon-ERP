@@ -15,6 +15,7 @@ describe('客户订单', () => {
     const w = mount(CustomerOrdersView); await flushPromises()
     expect(w.text()).toContain('SYN-CLIENT-ORDER'); expect(w.text()).not.toContain('SYN-ORDER');expect(w.get('.order-delivery-date').text()).toBe('2026-10-27'); expect(w.text()).toContain('合成SKU')
     expect(ordersApi.arrange).not.toHaveBeenCalled()
+    expect(w.findAll('option').map(o=>o.text())).not.toContain('草稿')
     w.unmount()
   })
   it('opens pending shipments with the source order and an add-dialog request without creating records',async()=>{
@@ -23,10 +24,10 @@ describe('客户订单', () => {
     expect(state.push).toHaveBeenCalledWith({path:'/dashboard-maintenance/pending-shipments',query:{orderId:'o1',arrange:'1'}})
     expect(ordersApi.arrange).not.toHaveBeenCalled();w.unmount()
   })
-  it('does not arrange drafts or fully allocated orders',async()=>{
-    vi.mocked(ordersApi.list).mockResolvedValue({items:[{...order,status:'DRAFT'},{...order,id:'o2',lines:order.lines.map(l=>({...l,allocatedQuantity:7.5}))}],totalCount:2,page:0,size:20})
+  it('does not arrange cancelled or fully allocated orders',async()=>{
+    vi.mocked(ordersApi.list).mockResolvedValue({items:[{...order,status:'CANCELLED'},{...order,id:'o2',lines:order.lines.map(l=>({...l,allocatedQuantity:7.5}))}],totalCount:2,page:0,size:20})
     const w=mount(CustomerOrdersView);await flushPromises()
-    const buttons=w.findAll('button').filter(b=>b.text()==='新增待发货');expect(buttons).toHaveLength(2)
+    const buttons=w.findAll('button').filter(b=>b.text()==='新增待发货');expect(buttons).toHaveLength(1)
     for(const button of buttons)expect(button.attributes('disabled')).toBeDefined()
     expect(ordersApi.arrange).not.toHaveBeenCalled();w.unmount()
   })
@@ -38,10 +39,10 @@ describe('客户订单', () => {
 })
 
 it('places order history after documents and supplies SKU references to the thumbnail',async()=>{
- state.route.params={id:'o1'};vi.mocked(ordersApi.get).mockResolvedValue({...order,status:'DRAFT',lines:order.lines.map(l=>({...l,product:{...l.product,productId:'p1',variantId:'v1'}}))})
+ state.route.params={id:'o1'};vi.mocked(ordersApi.get).mockResolvedValue({...order,lines:order.lines.map(l=>({...l,product:{...l.product,productId:'p1',variantId:'v1'}}))})
  const w=mount(CustomerOrdersView,{global:{stubs:{OrderDocuments:{template:'<div>合成订单附件</div>'},CustomerProductImage:true}}});await flushPromises()
  expect(w.text().indexOf('变更记录')).toBeGreaterThan(w.text().indexOf('合成订单附件'))
- expect(w.get('.order-delete-button').text()).toBe('删除草稿');expect(w.findComponent({name:'CustomerProductImage'}).props()).toMatchObject({productId:'p1',variantId:'v1'});w.unmount()
+ expect(w.text()).not.toContain('删除草稿');expect(w.text()).not.toContain('确认订单');expect(w.findComponent({name:'CustomerProductImage'}).props()).toMatchObject({productId:'p1',variantId:'v1'});w.unmount()
 })
 
 it('renders thumbnails for every order item using its SKU reference',async()=>{

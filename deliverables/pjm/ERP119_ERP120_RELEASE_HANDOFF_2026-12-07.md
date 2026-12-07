@@ -197,3 +197,5 @@ scripts/maintenance/erp117-retire-legacy-development.sql
 发布前置尚待现场闭合：主机backup.sh单独安装、实际新品目录权限与私有OSS备份覆盖、生产迁移基线、后续登录业务验收。PJM当前无原生CUA工具，本机辅助访问false，凭据库无可用管理身份；既有受限SSH只能发布，不能任意安装/查库。已请求恢复既有管理通道或一次性现场协助，不是再次请求发布授权。在前置证据收到前不合并触发Production，不操作线上池上限、不执行清理。
 
 待安装文件为scripts/production/backup.sh，SHA-256为0963efa569a3203de4c86780563d9eb11064cbc1b0b8cf653b60ec547d878fc6；安装前备份主机原文件，核对原属主/权限、bash语法和安装后摘要。它仅覆盖默认本地development目录，不自动覆盖自定义目录或OSS；必须按实际存储补齐备份覆盖。任何现场协助须先明确独占服务器操作槽，保留官网/Caddy/端口及池20配置。旧开发清理在备份及新模型激活后另行限定执行。
+
+PJM提交结果：115项已原子提交为 `2d5a1f7bcf44864e0e04a289a5e8590aa5ae974a`，[PR #42](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/pull/42) 承接全部累计范围。首次CI密钥扫描命中ReplenishmentControllerTest第103行隔离test profile临时账号的合成密码，已核实非生产凭据；仅在.gitleaksignore添加该历史提交/文件/规则/行号精确指纹，无整文件/规则豁免，无应用或测试行为修改，交由新CI复核。前置管理通道尚未闭合，未合并或部署。

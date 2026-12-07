@@ -1,3 +1,7 @@
 # Synthetic password used only by SupplierCloseoutTest against an isolated H2 test database.
 # Exact historical finding only; no file-wide or rule-wide exclusion.
 6198abeae0ac997add5d0675d9db383e710cccf3:deliverables/backend/sprint-0/jiugeng-erp-backend/src/test/java/com/jiugeng/erp/supplier/SupplierCloseoutTest.java:generic-api-key:18
+
+# Synthetic login password in ReplenishmentControllerTest (@ActiveProfiles("test"), temporary H2 users).
+# Exact historical finding only; no file-wide or rule-wide exclusion.
+2d5a1f7bcf44864e0e04a289a5e8590aa5ae974a:deliverables/backend/sprint-0/jiugeng-erp-backend/src/test/java/com/jiugeng/erp/customer/ReplenishmentControllerTest.java:generic-api-key:103

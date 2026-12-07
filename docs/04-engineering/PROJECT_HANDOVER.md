@@ -1,10 +1,30 @@
 # 九更 ERP 项目接手指南
 
-PJM接管更新（2026-12-07）：累计115文件已核对，生产备份/存储前置仍待管理通道现场确认；当前不自动合并或部署，见状态报告顶部与DEL-063末尾。原线上池20、本地隔离配置均保留。
+## DEL-063 实际应用发布成功（2026-12-07）
+
+[PR #42](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/pull/42) 已受保护合入，应用main及线上版本均为 `1fb378ccf4d7deecb7111f09420d407931e5bb86`；[main CI](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/actions/runs/47803853037) 和 [Production](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/actions/runs/47803853062) success。实际Deploy through restricted SSH command成功非skipped，10:54:42–11:04:13 UTC（18:54:42–19:04:13 CST）。83,018,256字节于11:03:33 UTC提交完成；11:04:13 UTC日志返回Database backup completed及Deployment verified。该时间为CI收到缓冲日志的时间，不冒称数据库备份独立现场精确时间。
+
+PJM独立无缓存参数读取ERP HTTPS及IP8081/version.json，均HTTP200且匹配应用SHA，ERP首页200。接收器成功条件包括后端health UP及4173版本匹配。现场V112–V114迁移表直查、登录后的图片/文件及FBA/采购验收已请求CUA只读协助，回执待补；当前只具备精确迁移构建及启动校验间接证据，未执行真实业务CRUD、生产OSS大文件压测。旧开发清理脚本未执行，不能称历史已清空。
+
+原包artifact `16052907921`（30天），SHA-256 `3e2f4969e49b7c14dc241dec45e6337003fc1dc9b50d0afd58ea45d5b3c73d12`。已下载至忽略目录 `.local/recovery/del063-47803853062/`，provenance、外层及全部内层哈希、安全解包版本均通过；日志 `/tmp/del063-production-47803853062.log`。生产工具测试中的模拟Transfer interrupted不是实际传输重试证据。主机与本地配置、官网分流未由PJM修改；本地持久服务和数据保留。
+
+下方记录保留实施和前置历史，当前事实以本节为准。后续仅文档归档不触发额外应用部署。
+
+## DEL-063 主机前置与发布启动记录（历史阶段，2026-12-07）
+
+累计115文件已提交，PR #42五项必需检查通过并受保护合入；应用目标main为 `1fb378ccf4d7deecb7111f09420d407931e5bb86`。Production [47803853062](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/actions/runs/47803853062) 已启动，尚未确认实际部署成功。下方未提交、待管理通道等描述为历史阶段，不代表当前状态。
+
+现场协助回执：2026-12-07 18:47:50–53 CST，云助手命令 `erp119120-install-verified-backup` 退出0，全局flock内备份并安装主机backup.sh。原文件留存 `/srv/jiugeng/recovery/erp119120-prerequisites-20261207T104750Z/backup.sh.previous`；新SHA-256 `0963efa569a3203de4c86780563d9eb11064cbc1b0b8cf653b60ec547d878fc6`，root:root 0755，语法及摘要通过。默认新品目录 `/srv/jiugeng/data/development` 已创建为jiugeng:jiugeng 0750，服务身份写入探针通过。
+
+实际provider=oss，但新版finish保留默认目录的UUID.bin原件及.jpg缩略图，expire不删除这些文件，因此本地目录备份覆盖新版新品文件；不宣称覆盖整个OSS。当前尚无新品文件。备份 `/srv/jiugeng/backups/mysql-20261207T104750Z.sql.gz`（4,643,843字节）及 `development-20261207T104752Z.tar.gz`（128字节空目录），gzip完整性及SHA-256检查通过。在线演练不替代正式receiver停写后的备份。
+
+现场迁移基线111 success=1，无112–114；jiugeng/caddy/mysql active、health UP、旧版本d352a9；磁盘33GB可用，无部署锁。Caddy摘要前后一致，池20和业务数据/config未改。以上为协助会话现场回执，PJM不冒称亲自数据库直查。服务及共享工作区槽已明确交回PJM。
+
+发布前固定检查：PJM必须核对主机备份脚本与待发提交hash一致、实际目录/provider与原件覆盖、目录权限、备份完整性及恢复位置、迁移基线、磁盘、部署进程和锁。缺管理工具时立即协调具备现有阿里云Safari CUA的Codex执行限定前置，并明确独占槽和回执；不得仅停留“无管理通道”，也不得扩展受限SSH权限。当前采用人工证据检查，未宣称自动预检已实现。正式部署仍保留停写备份、串行锁及健康/版本校验。
 
 ## 最新正式发布交接（2026-12-07）
 
-用户已授权将ERP117/118/119/120累计内容交PJM提交远端main并部署。先读[DEL-063交接](../../deliverables/pjm/ERP119_ERP120_RELEASE_HANDOFF_2026-12-07.md)：115项已归属变更仍未提交，完整门禁及UI检查结果、迁移/存储边界、精确基线和本地运行路径均在该文档。正式交接消息后写槽转PJM；下面“Codex持槽/待发布授权”是历史记录。不得以HEAD构建替代未提交累计树，不可重复应用已整合的d281813。线上状态由PJM核验实际部署与version.json，本地通过不代表已上线。
+用户已授权将ERP117/118/119/120累计内容交PJM提交远端main并部署。先读[DEL-063交接](../../deliverables/pjm/ERP119_ERP120_RELEASE_HANDOFF_2026-12-07.md)：115项累计变更已通过PR #42合入，完整门禁及UI检查结果、迁移/存储边界、精确基线和本地运行路径均在该文档。正式交接消息后写槽转PJM；下面“Codex持槽/待发布授权”是历史记录。不得以HEAD构建替代未提交累计树，不可重复应用已整合的d281813。线上状态由PJM核验实际部署与version.json，本地通过不代表已上线。
 
 ## ERP-120 最新运行包及图片导出（2026-12-07）
 

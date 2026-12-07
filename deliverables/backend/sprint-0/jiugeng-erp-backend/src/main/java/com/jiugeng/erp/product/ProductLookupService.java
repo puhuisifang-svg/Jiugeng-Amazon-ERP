@@ -29,6 +29,29 @@ class ProductLookupService implements ProductLookup {
             return v.itemDimensions()==null?"":v.itemDimensions();
         }).orElse("");
     }
+
+    @Override @Transactional(readOnly=true)
+    public java.util.List<CustomerPresentation> customerPresentations(java.util.List<String> ids) {
+        if (ids.isEmpty()) return java.util.List.of();
+        return jdbc.sql("""
+            SELECT v.*, p.status parent_status, p.deleted_at parent_deleted,
+                COALESCE(NULLIF(p.product_name,''),p.name_zh,p.name_en) parent_name,
+                p.main_image_asset_id parent_image_id
+            FROM product_variant v JOIN product p ON p.id=v.product_id WHERE v.id IN (:ids)
+            """).param("ids",ids).query((r,n)-> {
+                String spec=r.getString("specification");
+                if(spec==null||spec.isBlank()) {
+                    var length=r.getBigDecimal("item_length_cm");var width=r.getBigDecimal("item_width_cm");var height=r.getBigDecimal("item_height_cm");
+                    spec=length!=null&&width!=null&&height!=null?length.stripTrailingZeros().toPlainString()+" × "+width.stripTrailingZeros().toPlainString()+" × "+height.stripTrailingZeros().toPlainString()+" cm":r.getString("item_dimensions");
+                }
+                String state=r.getTimestamp("parent_deleted")!=null||r.getTimestamp("deleted_at")!=null?"DELETED":
+                    "ACTIVE".equals(r.getString("parent_status"))&&"ACTIVE".equals(r.getString("lifecycle_status"))?"ACTIVE":"DISABLED";
+                var spans=ProductNameStyleService.decode(r.getString("name_styles"),r.getString("variant_name"));
+                return new CustomerPresentation(r.getString("product_id"),r.getString("id"),r.getString("parent_name"),r.getString("parent_image_id"),
+                    r.getString("variant_name"),spec==null?"":spec,state,r.getString("main_image_asset_id"),r.getString("main_image_url"),
+                    new NamePresentation(r.getBoolean("name_highlighted"),spans==null?null:spans.stream().map(s->new NameSpan(s.start(),s.end(),s.color().name(),s.bold())).toList()));
+            }).list();
+    }
     @Override
     public NamePresentation namePresentation(String productId, String variantId, String snapshotName) {
         if (variantId == null) return null;

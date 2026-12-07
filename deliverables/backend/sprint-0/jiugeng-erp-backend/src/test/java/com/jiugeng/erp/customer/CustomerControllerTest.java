@@ -297,6 +297,54 @@ class CustomerControllerTest {
         mvc.perform(get("/api/v1/product-customs").param("customerId",a).header("Authorization",token)).andExpect(status().isOk()).andExpect(jsonPath("$.totalCount").value(0));
     }
 
+    @Test void groupedProductsPageByParentAndKeepCustomerFiltersAndDeletedRowsIsolated() throws Exception {
+        String token=login("ADMIN"),customer=createCustomer(token),other=createCustomer(token);
+        String[] first=sku(),second=sku();
+        String sibling=UUID.randomUUID().toString();
+        jdbc.update("INSERT INTO product_variant(id,product_id,sku_code,sku_code_normalized,variant_name,status,attribute_signature) VALUES(?,?,?,?,'合成SKU红色','ACTIVE',?)",sibling,first[0],sibling,sibling,sibling);
+        write(token,"/products",null,quote(customer,first,"2.50")).andExpect(status().isOk());
+        var red=quote(customer,new String[]{first[0],sibling},"3");red.put("status","DISABLED");
+        write(token,"/products",null,red).andExpect(status().isOk());
+        String removed=body(write(token,"/products",null,quote(other,first,"99")).andExpect(status().isOk())).path("id").asText();
+        jdbc.update("UPDATE customer_product SET deleted_at=CURRENT_TIMESTAMP WHERE id=?",removed);
+        write(token,"/products",null,quote(customer,second,"4")).andExpect(status().isOk());
+        String path="/api/v1/customers/products/groups";
+        var a=body(mvc.perform(get(path).param("customerId",customer).param("size","1").header("Authorization",token)).andExpect(status().isOk()).andExpect(jsonPath("$.totalCount").value(2)).andExpect(jsonPath("$.totalChildCount").value(3)));
+        var b=body(mvc.perform(get(path).param("customerId",customer).param("size","1").param("page","1").header("Authorization",token)).andExpect(status().isOk()));
+        assertThat(a.path("items").get(0).path("productId")).isNotEqualTo(b.path("items").get(0).path("productId"));
+        assertThat(a.path("items").get(0).path("items").size()+b.path("items").get(0).path("items").size()).isEqualTo(3);
+        mvc.perform(get(path).param("customerId",customer).param("q","红色").header("Authorization",token)).andExpect(status().isOk())
+            .andExpect(jsonPath("$.totalCount").value(1)).andExpect(jsonPath("$.items[0].parentName").value("合成父体"))
+            .andExpect(jsonPath("$.items[0].totalChildCount").value(2)).andExpect(jsonPath("$.items[0].items.length()").value(1))
+            .andExpect(jsonPath("$.items[0].items[0].product.customerId").value(customer));
+        mvc.perform(get(path).param("customerId",customer).param("q","红色").param("status","ACTIVE").header("Authorization",token)).andExpect(status().isOk()).andExpect(jsonPath("$.totalCount").value(0));
+        mvc.perform(get(path).param("customerId",other).header("Authorization",token)).andExpect(status().isOk()).andExpect(jsonPath("$.totalCount").value(0));
+        mvc.perform(get(path).header("Authorization",token)).andExpect(status().isBadRequest());
+        mvc.perform(get(path).param("customerId",customer).header("Authorization",login("SELECTION"))).andExpect(status().isForbidden());
+    }
+
+    @Test void orderSelectionRechecksCustomerSourceAvailabilityAndReadsLatestPricesWithoutWriting() throws Exception {
+        String token=login("ADMIN"),customer=createCustomer(token),other=createCustomer(token);String[] first=sku(),second=sku();
+        String a=body(write(token,"/products",null,quote(customer,first,"2.50")).andExpect(status().isOk())).path("id").asText();
+        var unpriced=quote(customer,second,"1");unpriced.put("supplyPrice",null);
+        String b=body(write(token,"/products",null,unpriced).andExpect(status().isOk())).path("id").asText();
+        var selection=Map.of("customerId",customer,"ids",List.of(b,a));
+        jdbc.update("UPDATE customer_product SET supply_price=7.25 WHERE id=?",a);
+        write(token,"/products/order-selection",null,selection).andExpect(status().isOk()).andExpect(jsonPath("$[0].id").value(b))
+            .andExpect(jsonPath("$[0].supplyPrice").isEmpty()).andExpect(jsonPath("$[1].supplyPrice").value(7.25));
+        assertThat(jdbc.queryForObject("SELECT version FROM customer_product WHERE id=?",Long.class,a)).isZero();
+        write(token,"/products/order-selection",null,Map.of("customerId",other,"ids",List.of(a))).andExpect(status().isConflict());
+        write(token,"/products/order-selection",null,Map.of("customerId",customer,"ids",List.of(a,a))).andExpect(status().isBadRequest());
+        write(token,"/products/order-selection",null,Map.of("customerId",customer,"ids",List.of())).andExpect(status().isBadRequest());
+        write(token,"/products/order-selection",null,Map.of("customerId",customer,"ids",Collections.nCopies(101,a))).andExpect(status().isBadRequest());
+        jdbc.update("UPDATE product_variant SET lifecycle_status='DISABLED' WHERE id=?",first[1]);
+        write(token,"/products/order-selection",null,selection).andExpect(status().isConflict());
+        jdbc.update("UPDATE product_variant SET lifecycle_status='ACTIVE' WHERE id=?",first[1]);
+        jdbc.update("UPDATE customer_product SET deleted_at=CURRENT_TIMESTAMP WHERE id=?",a);
+        write(token,"/products/order-selection",null,selection).andExpect(status().isConflict());
+        write(login("SELECTION"),"/products/order-selection",null,selection).andExpect(status().isForbidden());
+    }
+
     private String createCustomer(String token) throws Exception { return body(write(token,"",null,customer("合成客户"+UUID.randomUUID())).andExpect(status().isOk())).path("id").asText(); }
     private Map<String,Object> customer(String name) { return new HashMap<>(Map.of("name",name,"status","ACTIVE")); }
     private Map<String,Object> quote(String customer,String[] sku,String price) {

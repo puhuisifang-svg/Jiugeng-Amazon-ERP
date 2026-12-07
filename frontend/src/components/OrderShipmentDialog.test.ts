@@ -27,5 +27,5 @@ it('retains the original request and disables edits after an uncertain failure',
 })
 it('rejects unauthorized access and non-confirmed source orders',async()=>{
  state.allowed=false;const w=mount(OrderShipmentDialog,{props:{orderId:'o1'}});await flushPromises();expect(ordersApi.get).not.toHaveBeenCalled();expect(w.text()).toContain('没有安排订单发货的权限');w.unmount()
- state.allowed=true;vi.mocked(ordersApi.get).mockResolvedValue({...order,status:'DRAFT'});const draft=mount(OrderShipmentDialog,{props:{orderId:'o1'}});await flushPromises();expect(draft.text()).toContain('请先确认客户订单');expect(ordersApi.arrange).not.toHaveBeenCalled();draft.unmount()
+ state.allowed=true;vi.mocked(ordersApi.get).mockResolvedValue({...order,status:'CANCELLED'});const draft=mount(OrderShipmentDialog,{props:{orderId:'o1'}});await flushPromises();expect(draft.text()).toContain('当前订单状态不可安排发货');expect(ordersApi.arrange).not.toHaveBeenCalled();draft.unmount()
 })

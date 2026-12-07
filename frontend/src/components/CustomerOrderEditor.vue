@@ -12,7 +12,7 @@ import { onBeforeRouteLeave } from 'vue-router'
 import { customersApi, customerAddresses, type Customer, type CustomerProduct } from '@/api/customers'
 import type { CustomerOrder, OrderInput } from '@/api/orders'
 import { invoiceAmounts } from '@/ui/invoiceAmounts'
-const props = defineProps<{ initial?: CustomerOrder | undefined; busy: boolean; error: string }>()
+const props = defineProps<{ initial?: CustomerOrder | undefined; seed?: { customerId: string; products: CustomerProduct[] } | undefined; busy: boolean; error: string }>()
 const emit = defineEmits<{ save: [input: OrderInput]; close: [] }>()
 const modal=ref<HTMLDialogElement>();let returnFocus:HTMLElement|null=null
 onBeforeUnmount(()=>{modal.value?.close();returnFocus?.focus()})
@@ -56,13 +56,23 @@ function close() { if (props.busy) return; if (initialSnapshot.value !== JSON.st
 function submit() {
   if (props.busy || selecting.value) return
   if (!form.lines.length || form.lines.some(l => !invoiceAmounts(l.quantity, l.netUnitPrice, l.taxRate))) { localError.value = '请添加商品并检查数量、单价和税率。'; return }
+  if (form.invoiceRequired && !form.invoiceTitle?.trim()) { localError.value = '请选择发票抬头；无需开票可将“是否需要开票”改为“否”。'; return }
+  localError.value = ''
   emit('save', structuredClone({ ...form, lines: form.lines.map(l => ({ ...l })) }))
 }
 onBeforeRouteLeave(() => { if (props.busy) return false; if (initialSnapshot.value !== JSON.stringify(form)) { discard.value = true; return false } return true })
 onMounted(async () => {
   returnFocus=document.activeElement as HTMLElement;modal.value?.showModal()
   await searchCustomers()
-  if (!props.initial) {
+  if (!props.initial && props.seed) {
+    const seed=props.seed
+    if (!customers.value.some(c=>c.id===seed.customerId) || seed.products.some(p=>p.customerId!==seed.customerId || p.status!=='ACTIVE' || p.customerStatus!=='ACTIVE')) {
+      localError.value='所选客户或商品已不可用，请关闭后重新勾选。'; return
+    }
+    form.customerId=seed.customerId;await changeCustomer()
+    initialSnapshot.value=JSON.stringify(form)
+    addProducts(seed.products)
+  } else if (!props.initial) {
     try { const customer = await customersApi.defaultCustomer(); if (customer?.status === 'ACTIVE') { if (!customers.value.some(c => c.id === customer.id)) customers.value.push(customer); form.customerId = customer.id; await changeCustomer(); initialSnapshot.value = JSON.stringify(form) } } catch (e) { localError.value = String(e) }
   } else {
     chosen.value = customers.value.find(c => c.id === form.customerId)
@@ -111,6 +121,7 @@ onMounted(async () => {
           <label>客户 *<select
             v-model="form.customerId"
             v-single-select
+            :disabled="!!props.seed"
             required
             @change="changeCustomer"
           ><option value="">请选择客户</option><option
@@ -143,8 +154,9 @@ onMounted(async () => {
           <label v-if="form.invoiceRequired">发票抬头<select
             v-model="titleIndex"
             v-single-select
+            required
             @change="chooseTitle"
-          ><option value="">请选择（无抬头可先存草稿）</option><option
+          ><option value="">请选择发票抬头</option><option
             v-if="props.initial?.invoiceTitle.invoiceTitle"
             value="snapshot"
           >原订单抬头：{{ props.initial.invoiceTitle.invoiceTitle }}</option><option
@@ -153,7 +165,7 @@ onMounted(async () => {
             :value="String(i)"
           >{{ t.invoiceTitle }} · {{ t.taxNumber }}</option></select></label>
           <h3 class="order-section-title">
-            收货信息
+            收货信息（选填）
           </h3>
           <label class="form-wide">选择收货地址<select
             v-model="addressIndex"
@@ -178,6 +190,7 @@ onMounted(async () => {
           ></label><label class="shipping-address">收货地址<input
             v-model="form.address"
             maxlength="500"
+            placeholder="选填，可在安排发货时补充"
           ></label>
           <div class="order-line-toolbar">
             <h3>订单商品 <small>共 {{ form.lines.length }} 项</small></h3><button
@@ -316,7 +329,7 @@ onMounted(async () => {
           class="ui-button-primary"
           :disabled="props.busy || selecting"
         >
-          {{ props.busy ? '保存中…' : props.initial ? '保存修改' : '保存' }}
+          {{ props.busy ? '保存中…' : props.initial ? '保存修改' : '创建并确认订单' }}
         </button>
       </footer>
     </form>

@@ -1,5 +1,28 @@
 # 九更 ERP 项目接手指南
 
+PJM接管更新（2026-12-07）：累计115文件已核对，生产备份/存储前置仍待管理通道现场确认；当前不自动合并或部署，见状态报告顶部与DEL-063末尾。原线上池20、本地隔离配置均保留。
+
+## 最新正式发布交接（2026-12-07）
+
+用户已授权将ERP117/118/119/120累计内容交PJM提交远端main并部署。先读[DEL-063交接](../../deliverables/pjm/ERP119_ERP120_RELEASE_HANDOFF_2026-12-07.md)：115项已归属变更仍未提交，完整门禁及UI检查结果、迁移/存储边界、精确基线和本地运行路径均在该文档。正式交接消息后写槽转PJM；下面“Codex持槽/待发布授权”是历史记录。不得以HEAD构建替代未提交累计树，不可重复应用已整合的d281813。线上状态由PJM核验实际部署与version.json，本地通过不代表已上线。
+
+## ERP-120 最新运行包及图片导出（2026-12-07）
+
+当前后端运行 `.local/releases/backend/erp120-quantities-image-20261207/backend.jar`，覆盖下节较早的整合包路径；仍为原tmux/8080和前端5173，数据库迁移资源未变。备货计划区分建议数量与实际备货数量、保存箱数；图片导出入口在详情/列表更多操作，代码 `ReplenishmentImageExport.vue` / `ui/replenishmentImageExport.ts`，快照接口 `GET /api/v1/fba/replenishment-plans/{id}/image-data` 校验export权限。图片使用既有鉴权原图加载路径，Excel仍读取缓存。旧整合包及启动脚本备份保留，定向检查及待验边界见[ERP120记录](../../deliverables/pjm/ERP120_FBA_REPLENISHMENT_LOCAL_2026-12-07.md)。当前累计改动未提交/发布，Codex仍持写槽。
+
+## 当前本地统一运行入口（2026-12-07）
+
+用户/PJM已授权将ERP117/118源提交 `d28181314cb33963d69041639bd99ace775e7c8b` 整合入ERP119/120未提交工作树。原 `tmux jiugeng-mvp` 的backend8080现在运行 `.local/releases/backend/erp120-integrated-20261207/backend.jar`，frontend5173仍使用当前统一源码；V114已成功，本地数据与附件保留。入口 `/fba/replenishment-plans` 可供用户测试。旧包、完整MySQL备份、配置及整合前脏文件归档均留在忽略目录，位置和验证边界见[ERP120最新追加](../../deliverables/pjm/ERP120_FBA_REPLENISHMENT_LOCAL_2026-12-07.md)。工作树不是main/生产基线；不要因HEAD仍d352a9覆盖当前累计代码，写槽仍属Codex，需先协调。本节覆盖下面“持久环境不能直接切换”的早期限制；未经验证不能直接运行旧JAR配新迁移库。
+
+## ERP-120 备货计划入口（2026-12-07）
+
+用户授权在ERP119分支继续开发。前端入口 `/fba/replenishment-plans`，代码 `ReplenishmentPlansView` / `ReplenishmentEditor` / `ReplenishmentDetail`；后端位于customer模块 `Replenishment*`，API `/api/v1/fba/replenishment-plans`，新增V114及 `replenishment.read/write/delete/export` 权限。计算不写库存；读产品走公开批量边界，导出只读取已有图片缓存。本地实现尚未提交/发布；现有持久环境包含另一轮迁移，不能直接覆盖，详见[实施记录及集成限制](../../deliverables/pjm/ERP120_FBA_REPLENISHMENT_LOCAL_2026-12-07.md)。
+
+## ERP-119 鉴权连接池排障入口（2026-12-04）
+
+图片和文件列表同时出现约10秒500时，先核查Hikari超时及`IamRepository.findActiveSession`的调用栈；其RowMapper原先会嵌套借连接读取权限。本地已修为先完成会话查询再查权限，线上暂以池上限20缓解。恢复证据、版本、回退备份及测试边界见[ERP-119记录](../../deliverables/pjm/ERP119_AUTH_POOL_RECOVERY_LOCAL_2026-12-04.md)。这不是新代码上线声明；发布前须按记录完成门禁及PJM流程。
+
+
 | 字段 | 内容 |
 | --- | --- |
 | 项目 | 九更亚马逊 ERP |
@@ -8,6 +31,24 @@
 | 更新时间 | 2026-11-27 |
 | 审批人 | 待 PJM 复核；本文记录实现事实，不新增业务批准 |
 | 核实基线 | 见[当前状态报告](../08-project-management/STATUS_REPORT.md)；此指南不是实时线上状态 |
+
+## 最新交接：ERP-117 / ERP-118（2026-12-02）
+
+用户已要求main提交与上线；请先读[DEL-062累计发布交接](../../deliverables/pjm/ERP117_ERP118_RELEASE_HANDOFF_2026-12-02.md)。864前端、471后端通过/1外部条件跳过、20浏览器场景及受影响多尺寸检查通过。当前全部未提交，正式释放后PJM独占接管提交/合并/发布与线上核验；Codex不跟踪发布。V112/V113与前后端同发；生产文件备份脚本须单独核对同步，旧开发清理不自动执行。下方记录保留模块定位，开发阶段未授权表述以本节为准。
+
+## 当前追加任务：ERP-118 客户商品（2026-12-02）
+
+用户批准并入ERP-117未提交迭代，PJM分配ERP-118并继续授予Codex独占写入；同一分支，不提交/推送/发布。最新运行包为 `.local/releases/backend/erp118-confirm-orders-20261202/backend.jar`，健康UP，已备份本地库后应用V113；ERP-117实现完整保留。精确检查命令、证据与待验范围见[状态报告](../08-project-management/STATUS_REPORT.md)顶部。
+
+客户商品入口由 `CustomerManagementView` 使用 `CustomerProductGroupTable`，后端 `customer/CustomerProductGroups` 按当前客户/父体分页；公开 `ProductLookup.customerPresentations` 提供批量父体名称、图片、规格及源SKU状态，不读取其他模块内部类型。平铺 `/customers/products` 仍用于既有选择器。批量下单先经 `/customers/products/order-selection` 只读核验最多100个ID与客户归属，再通过共享 `CustomerOrderEditor.seed` 带入订单；最终保存仍由共享 `ordersApi.save` 执行。用户同轮追加取消客户订单草稿：`CustomerOrderService.save`创建直接CONFIRMED，收货资料选填，开票抬头/商品/金额/幂等保护保留；安排发货仍要求完整收货信息。V113将未删除DRAFT保留内容转CONFIRMED、递增版本；已删除和终态订单不变。旧CONFIRM/DELETE命令已关闭，取消/关闭仍保留历史。迁移后的旧单若缺开票抬头，需补齐后才能生成发票。
+
+## 当前本地迭代：ERP-117 新品开发（2026-11-29）
+
+先读 [DEL-061 本地实施记录](../../deliverables/pjm/ERP117_VISUAL_DEVELOPMENT_LOCAL_2026-11-29.md)。独占分支`feature/ERP-117-visual-development`，改动未提交，尚无本轮发布授权。前端`DevelopmentWorkbenchView`已替换为图片工作台和独立详情；后端`VisualDevelopment`/`DevelopmentFiles`/`DevelopmentExports`与V112拥有新模型。旧`DevelopmentWorkbench`/`DevelopmentController`仅保留停用配置，默认入口由`RetiredDevelopmentController`返回410，不可重新启用旧监听。
+
+候选用`DevelopmentLinked`公开事件回写新项目ID，不能再假定候选ID等于开发ID；首页/生产列表使用`DevelopmentWorklist`新投影。文件原件在私有文件目录/对象存储，数据库保存元数据。`EmployeeDirectory`、`ProductLookup`为跨模块查询入口。源稿人工关联预览；后台导出使用冻结交接快照。旧开发清理是独立维护脚本，不在Flyway中自动执行。
+
+本地备份、V112迁移和限定旧数据清理已完成；其他业务摘要一致。当前本地运行包、实际检查及待统一门禁见DEL-061；不能沿用下方ERP-116的旧JAR或“待交接”描述作为当前事实。
 
 ## 最新发布交接：ERP-116（2026-11-29）
 

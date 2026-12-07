@@ -33,6 +33,14 @@ export interface CustomerProduct extends CustomerProductInput {
   id: string; customerName: string; customerStatus: CustomerStatus; skuCode: string; productName: string
   version: number; updatedAt: string
 }
+export interface CustomerProductGroupItem {
+  product: CustomerProduct; sourceStatus: 'ACTIVE' | 'DISABLED' | 'DELETED'
+  imageId?: string | null; imageUrl?: string | null; namePresentation?: import('./dashboard').NamePresentation | null
+}
+export interface CustomerProductGroup {
+  productId: string; parentName: string; imageId?: string | null; totalChildCount: number; items: CustomerProductGroupItem[]
+}
+export interface CustomerProductGroupPage extends CustomerPage<CustomerProductGroup> { totalChildCount: number }
 export interface CustomsHistoryItem {
   id: string; customerName: string; productName: string; skuCode: string; status: CustomerStatus; updatedAt: string; customs: CustomsProfile
 }
@@ -44,6 +52,8 @@ function query(filters: Filters) {
   return params.toString()
 }
 export const customersApi = {
+  productGroups: (filters: Filters & { customerId: string }) => apiRequest<CustomerProductGroupPage>(`/v1/customers/products/groups?${query(filters)}`),
+  orderSelection: (customerId: string, ids: string[]) => apiRequest<CustomerProduct[]>('/v1/customers/products/order-selection', { method: 'POST', body: JSON.stringify({ customerId, ids }) }),
   customsHistory: (hsCode: string, excludeId = '', page = 0, size = 20) => apiRequest<CustomerPage<CustomsHistoryItem>>(`/v1/customers/products/customs-history?${new URLSearchParams({ hsCode, excludeId, page: String(page), size: String(size) })}`),
   get:(id:string)=>apiRequest<Customer>(`/v1/customers/${encodeURIComponent(id)}`),
   defaultCustomer: () => apiRequest<Customer | null>('/v1/customers/default'),

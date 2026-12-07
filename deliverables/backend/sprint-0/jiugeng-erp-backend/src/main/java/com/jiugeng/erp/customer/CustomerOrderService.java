@@ -79,7 +79,7 @@ class CustomerOrderService {
         if(!com.jiugeng.erp.ChinaPhone.contact(input.phone()))throw invalid(com.jiugeng.erp.ChinaPhone.MESSAGE);
         View before=null;
         if(id!=null) { lock(id);before=get(id);if(input.version()==null||before.version()!=input.version())throw conflict("订单已更新，请刷新");
-            if(!List.of("DRAFT","CONFIRMED").contains(before.status()))throw conflict("当前订单状态不可编辑");
+            if(!before.status().equals("CONFIRMED"))throw conflict("当前订单状态不可编辑");
             boolean linked=before.invoiceId()!=null||jdbc.sql("SELECT COUNT(*) FROM customer_order_allocation WHERE order_id=:id").param("id",id).query(Long.class).single()>0;
             if(linked&&!before.details().customerId().equals(input.customerId()))throw conflict("已关联发货或发票，不能更换客户");
             if(before.invoiceId()!=null&&before.details().invoiceRequired()!=input.invoiceRequired())throw conflict("已生成发票，不能改变开票要求");
@@ -104,7 +104,7 @@ class CustomerOrderService {
         else if(input.invoiceRequired()&&!text(input.invoiceTitle()).isEmpty())title=titles.get(input.customerId()).stream()
             .filter(t->t.invoiceTitle().equals(input.invoiceTitle())&&Objects.equals(text(t.taxNumber()),text(input.taxNumber())))
             .findFirst().orElseThrow(()->invalid("请选择当前客户的有效发票抬头"));
-        if(before!=null&&before.status().equals("CONFIRMED"))confirmable(input,title);
+        validateInvoiceTitle(input,title);
         String orderId=id==null?UUID.randomUUID().toString():id;
         var lines=new ArrayList<Line>();var ids=new HashSet<String>();
         for(var d:input.lines()) {
@@ -134,7 +134,7 @@ class CustomerOrderService {
         p.put("payload",json(input));p.put("title",json(title));p.put("net",net);p.put("tax",tax);p.put("total",net.add(tax));
         p.put("number","CO-"+LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).toString().replace("-","")+"-"+orderId.substring(0,8).toUpperCase(Locale.ROOT));
         try {
-            if(before==null)jdbc.sql("INSERT INTO customer_order(id,order_number,customer_id,customer_name,source,external_number,invoice_required,order_date,delivery_date,payload,invoice_title_snapshot,net_amount,tax_amount,total_amount) VALUES(:id,:number,:customer,:name,:source,:external,:required,:date,:delivery,:payload,:title,:net,:tax,:total)").params(p).update();
+            if(before==null)jdbc.sql("INSERT INTO customer_order(id,order_number,customer_id,customer_name,source,external_number,invoice_required,order_date,delivery_date,payload,invoice_title_snapshot,net_amount,tax_amount,total_amount,status) VALUES(:id,:number,:customer,:name,:source,:external,:required,:date,:delivery,:payload,:title,:net,:tax,:total,'CONFIRMED')").params(p).update();
             else jdbc.sql("UPDATE customer_order SET customer_id=:customer,customer_name=:name,source=:source,external_number=:external,invoice_required=:required,order_date=:date,delivery_date=:delivery,payload=:payload,invoice_title_snapshot=:title,net_amount=:net,tax_amount=:tax,total_amount=:total,version=version+1,updated_at=CURRENT_TIMESTAMP WHERE id=:id").params(p).update();
         } catch(org.springframework.dao.DuplicateKeyException e) { throw conflict("同一客户和来源的订单号已存在"); }
         if(before!=null)for(var old:before.lines())if(!ids.contains(old.id())) {
@@ -149,22 +149,19 @@ class CustomerOrderService {
             .param("actor",actor.userId()).param("key",key).param("hash",hash).param("id",orderId).update();}
         catch(org.springframework.dao.DuplicateKeyException e) {throw conflict("请求标识正在处理或已用于其他订单，请刷新后重试");}
         audit.record(new AuditTrail.BusinessOperation(actor.userId(),actor.loginName(),actor.displayName(),before==null?"ORDER_CREATE":"ORDER_UPDATE","CUSTOMER_ORDER",orderId,true,
-            before==null?null:Map.of("details",before.details(),"lines",before.lines()),Map.of("details",input,"lines",lines),"订单内容已保存"));return get(orderId);
+            before==null?null:Map.of("details",before.details(),"lines",before.lines()),Map.of("details",input,"lines",lines),before==null?"创建并确认订单":"订单内容已保存"));return get(orderId);
     }
     private Map<String,Object> financial(LineInput l) {return Map.of("customerProductId",l.customerProductId(),"name",l.name(),"specification",text(l.specification()),"unit",l.unit(),"quantity",l.quantity().stripTrailingZeros(),"netUnitPrice",l.netUnitPrice().stripTrailingZeros(),"taxRate",l.taxRate().stripTrailingZeros());}
-    private void confirmable(Input i,CustomerTypes.InvoiceTitle title) {
-        if(text(i.recipient()).isEmpty()||text(i.phone()).isEmpty()||text(i.address()).isEmpty())throw invalid("确认订单前请填写收货人、电话和地址");
+    private void validateInvoiceTitle(Input i,CustomerTypes.InvoiceTitle title) {
         if(i.invoiceRequired()&&text(title.invoiceTitle()).isEmpty())throw invalid("需开票订单必须选择发票抬头");
     }
     @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     View transition(String id,Transition input,AuthenticatedActor actor) {
         lock(id);var value=get(id);if(value.version()!=input.version())throw conflict("订单已更新，请刷新");
-        String status=value.status();boolean deleted=false;
+        String status=value.status();
         switch(input.action()) {
-            case "CONFIRM" -> {if(!status.equals("DRAFT"))throw conflict("仅草稿可确认");confirmable(value.details(),value.invoiceTitle());status="CONFIRMED";}
-            case "DELETE" -> {if(!status.equals("DRAFT"))throw conflict("仅草稿可删除");deleted=true;}
             case "CANCEL","CLOSE" -> {
-                if(!List.of("DRAFT","CONFIRMED").contains(status))throw conflict("当前状态不可取消或关闭");
+                if(!status.equals("CONFIRMED"))throw conflict("当前状态不可取消或关闭");
                 if(text(input.reason()).isEmpty())throw invalid("请填写原因");
                 if(jdbc.sql("SELECT COUNT(*) FROM customer_order_allocation WHERE order_id=:id AND state IN ('PENDING','TODAY')").param("id",id).query(Long.class).single()>0)throw conflict("请先删除未完成发货安排");
                 boolean performed=value.lines().stream().anyMatch(l->l.shippedQuantity().signum()>0)||value.invoiced();
@@ -174,15 +171,15 @@ class CustomerOrderService {
             }
             default -> throw invalid("操作无效");
         }
-        jdbc.sql("UPDATE customer_order SET status=:status,deleted=:deleted,version=version+1,updated_at=CURRENT_TIMESTAMP WHERE id=:id").param("status",status).param("deleted",deleted).param("id",id).update();
-        record(actor,id,"ORDER_"+input.action(),text(input.reason()));return deleted?value:get(id);
+        jdbc.sql("UPDATE customer_order SET status=:status,version=version+1,updated_at=CURRENT_TIMESTAMP WHERE id=:id").param("status",status).param("id",id).update();
+        record(actor,id,"ORDER_"+input.action(),text(input.reason()));return get(id);
     }
     @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     Invoice generateInvoice(String orderId,AuthenticatedActor actor) {
         lock(orderId);var order=get(orderId);
         if(order.invoiceId()!=null)return invoice(order.invoiceId());
         if(!order.status().equals("CONFIRMED")||!order.details().invoiceRequired())throw conflict("仅已确认且需开票订单可生成发票");
-        confirmable(order.details(),order.invoiceTitle());String id=UUID.randomUUID().toString();
+        validateInvoiceTitle(order.details(),order.invoiceTitle());String id=UUID.randomUUID().toString();
         jdbc.sql("INSERT INTO customer_order_invoice(id,order_id,snapshot) VALUES(:id,:order,:snapshot)").param("id",id).param("order",orderId).param("snapshot",json(order)).update();
         record(actor,orderId,"ORDER_INVOICE_CREATE","生成订单唯一多商品发票");return invoice(id);
     }

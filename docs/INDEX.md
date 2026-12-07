@@ -1,5 +1,18 @@
 # 项目文档总索引
 
+## 2026-12-07 FBA 备货计划
+
+[ERP-120 PRD](01-product/FBA_REPLENISHMENT_PLAN_PRD_v1.0.md) · [本地实施与验证记录](../deliverables/pjm/ERP120_FBA_REPLENISHMENT_LOCAL_2026-12-07.md)：按用户要求并入ERP119分支，本地实现及定向验证完成；未提交、未发布；已与PJM统一ERP117/118/119/120基线并更新本地持久服务，可测试。
+
+## 2026-12-04 事故恢复及本地修复
+
+[ERP-119 鉴权连接池恢复与本地修复](../deliverables/pjm/ERP119_AUTH_POOL_RECOVERY_LOCAL_2026-12-04.md)：线上临时扩池恢复，代码修复与34项定向回归完成，未提交/未发布。
+
+
+## 新品开发重设计评审（2026-11-29）
+
+[亚马逊新品开发视觉化PRD v2.0 / DEL-060](01-product/AMAZON_PRODUCT_DEVELOPMENT_VISUAL_PRD_v2.0_DRAFT.md)：ERP-117，图片卡片、产品图库、设计源稿及版本、样品实拍与验收、定型交接；包含旧开发数据清理边界。用户已授权开发；本地实现、迁移与限定清理证据见 [DEL-061 本地实施记录](../deliverables/pjm/ERP117_VISUAL_DEVELOPMENT_LOCAL_2026-11-29.md)。未提交/发布，完整验收待本轮交接。
+
 ## 本轮发布交接（2026-11-25）
 
 [ERP-104修复与官网需求归档 / DEL-055](../deliverables/pjm/ERP-104_RELEASE_HANDOFF_2026-11-25.md)：795项前端测试、6个相关浏览器场景通过；用户授权PJM提交main并部署。官网仅需求，页面和8081入口另待开发。
@@ -78,3 +91,7 @@
 - 同一主题存在多个版本时，以状态为 `Approved` 且版本号最高者为准。
 - 口头或聊天结论须进入决策日志或对应文档后，才视为正式项目决定。
 - 旧版本不得删除，应标记为 `Superseded` 并指向新版本。
+
+[ERP-117 / ERP-118累计发布交接 / DEL-062](../deliverables/pjm/ERP117_ERP118_RELEASE_HANDOFF_2026-12-02.md)：用户已授权main及部署，PJM接管；完整门禁、V112/V113及存储发布检查。
+
+[ERP-119 / ERP-120累计发布交接 / DEL-063](../deliverables/pjm/ERP119_ERP120_RELEASE_HANDOFF_2026-12-07.md)：保留ERP117/118，879前端/483后端通过、1外部条件跳过、20浏览器回归及备货/采购三视口检查；用户授权由PJM提交main并部署，尚未核实上线。

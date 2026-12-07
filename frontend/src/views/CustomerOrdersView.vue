@@ -30,7 +30,7 @@ const loading = ref(false), saving = ref(false), error = ref(''), success = ref(
 const page = ref(1), size = ref(20), total = ref(0), query = reactive({ q: '', status: '', source: '', from: '', to: '', deliveryFrom: '', deliveryTo: '', shipping: '', invoiceStatus: '' })
 const transition = ref<{ order: CustomerOrder; action: string }>(), reason = ref('')
 const logistics = ref<OrderAllocation>(), logisticsText = ref('')
-const labels: Record<string,string> = { DRAFT: '草稿', CONFIRMED: '已确认', COMPLETED: '已完成', CANCELLED: '已取消', CLOSED: '已关闭', PENDING: '待发货', TODAY: '今日发货', SHIPPED: '已发货', CONFIRM: '确认订单', CANCEL: '取消订单', CLOSE: '关闭订单', DELETE: '删除草稿' }
+const labels: Record<string,string> = { CONFIRMED: '已确认', COMPLETED: '已完成', CANCELLED: '已取消', CLOSED: '已关闭', PENDING: '待发货', TODAY: '今日发货', SHIPPED: '已发货', CANCEL: '取消订单', CLOSE: '关闭订单' }
 const message = (e: unknown) => e instanceof Error ? e.message : '请求失败，请重试。'
 let sequence = 0
 async function load() {
@@ -51,14 +51,14 @@ function search() { page.value = 1; void load() }
 function edit(order?: CustomerOrder) { editTarget.value = order; formError.value = ''; saveKey.value = createRequestId(); editing.value = true }
 async function save(input: OrderInput) {
   if (saving.value) return; saving.value = true; formError.value = ''
-  try { await ordersApi.save(editTarget.value?.id, input, saveKey.value); editing.value = false; success.value = '订单已保存。'; await load() }
+  try { await ordersApi.save(editTarget.value?.id, input, saveKey.value); editing.value = false; success.value = editTarget.value ? '订单修改已保存。' : '订单已创建并确认。'; await load() }
   catch (e) { formError.value = message(e) } finally { saving.value = false }
 }
 function ask(order: CustomerOrder, action: string) { transition.value = { order, action }; reason.value = ''; formError.value = '' }
 async function confirm() {
   if (!transition.value || saving.value) return; saving.value = true; formError.value = ''
   const { order, action } = transition.value
-  try { await ordersApi.transition(order.id, order.version, action, reason.value); transition.value = undefined; success.value = `${labels[action]}成功。`; if (action === 'DELETE' && route.params.id) await router.push('/orders/customers'); else await load() }
+  try { await ordersApi.transition(order.id, order.version, action, reason.value); transition.value = undefined; success.value = `${labels[action]}成功。`; await load() }
   catch (e) { formError.value = message(e) } finally { saving.value = false }
 }
 function arrange(order:CustomerOrder){void router.push({path:'/dashboard-maintenance/pending-shipments',query:{orderId:order.id,arrange:'1'}})}
@@ -90,7 +90,7 @@ const showMoreFilters=ref(false)
           v-model="query.status"
           v-single-select
         ><option value="">全部</option><option
-          v-for="s in ['DRAFT','CONFIRMED','COMPLETED','CANCELLED','CLOSED']"
+          v-for="s in ['CONFIRMED','COMPLETED','CANCELLED','CLOSED']"
           :key="s"
           :value="s"
         >{{ labels[s] }}</option></select></label>
@@ -236,9 +236,9 @@ const showMoreFilters=ref(false)
                   <RouterLink :to="`/orders/customers/${o.id}`">
                     详情
                   </RouterLink><button
-                    v-if="canArrange && ['DRAFT','CONFIRMED'].includes(o.status)"
-                    :disabled="saving || o.status !== 'CONFIRMED' || !o.lines.some(l=>Number(l.details.quantity)>Number(l.allocatedQuantity)+Number(l.shippedQuantity))"
-                    :title="o.status==='DRAFT' ? '请先在详情中确认订单' : '按订单剩余数量新增待发货'"
+                    v-if="canArrange && o.status === 'CONFIRMED'"
+                    :disabled="saving || !o.lines.some(l=>Number(l.details.quantity)>Number(l.allocatedQuantity)+Number(l.shippedQuantity))"
+                    title="按订单剩余数量新增待发货"
                     @click="arrange(o)"
                   >
                     新增待发货
@@ -266,17 +266,11 @@ const showMoreFilters=ref(false)
     <template v-else-if="detail">
       <div class="material-toolbar order-detail-toolbar">
         <strong>{{ detail.orderNumber }} · {{ labels[detail.status] }}</strong><button
-          v-if="writable && ['DRAFT','CONFIRMED'].includes(detail.status)"
+          v-if="writable && detail.status === 'CONFIRMED'"
           :disabled="saving"
           @click="edit(detail)"
         >
           编辑
-        </button><button
-          v-if="session.canAccess(['orders.transition']) && detail.status === 'DRAFT'"
-          class="business-primary"
-          @click="ask(detail,'CONFIRM')"
-        >
-          确认订单
         </button><button
           v-if="canArrange && detail.status === 'CONFIRMED'"
           @click="arrange(detail)"
@@ -294,7 +288,7 @@ const showMoreFilters=ref(false)
         >
           查看发票
         </RouterLink><button
-          v-if="session.canAccess(['orders.transition']) && ['DRAFT','CONFIRMED'].includes(detail.status)"
+          v-if="session.canAccess(['orders.transition']) && detail.status === 'CONFIRMED'"
           class="business-danger"
           @click="ask(detail,'CANCEL')"
         >
@@ -305,12 +299,6 @@ const showMoreFilters=ref(false)
           @click="ask(detail,'CLOSE')"
         >
           关闭剩余订单
-        </button><button
-          v-if="session.canAccess(['orders.transition']) && detail.status === 'DRAFT'"
-          class="order-delete-button"
-          @click="ask(detail,'DELETE')"
-        >
-          删除草稿
         </button>
       </div>
       <article class="panel order-information">
@@ -446,7 +434,7 @@ const showMoreFilters=ref(false)
         </button><button
           type="submit"
           form="business-order-transition"
-          :class="transition.action==='CONFIRM'?'ui-button-primary':'danger business-danger'"
+          class="danger business-danger"
           :disabled="saving"
         >
           确认
@@ -503,5 +491,5 @@ const showMoreFilters=ref(false)
 </style>
 
 <style scoped>
-.customer-orders .order-detail-toolbar button{min-height:32px;padding:0 12px;white-space:nowrap;border-radius:4px;flex:0 0 auto}#app .customer-orders .order-detail-toolbar .order-delete-button{background:#fff1f0;color:#b42318;border:1px solid #f0b5af}#app .customer-orders .order-detail-toolbar .order-delete-button:hover{background:#ffe3e0}
+.customer-orders .order-detail-toolbar button{min-height:32px;padding:0 12px;white-space:nowrap;border-radius:4px;flex:0 0 auto}
 </style>

@@ -36,7 +36,7 @@ import { purchaseApi, type PurchaseOrder, type PurchaseOrderInput, type Purchase
 import { session } from '@/state/session'
 
 const route = useRoute(); const router = useRouter()
-const detailId=ref(''),supplierDetailId=ref(''),shipmentId=ref(''),pickSupplier=ref(false),pickLine=ref<number>(),copyFrom=ref(''),initialForm=ref(''),conflict=ref<PurchaseOrder>(),pendingSave=ref<PurchaseSave|undefined>(readPurchasePending('save')),capable=ref(false),counts=ref<Record<string,number>>({}),rowExpanded=ref<Record<string,boolean>>({}),exportBusy=ref(false)
+const detailId=ref(''),supplierDetailId=ref(''),shipmentId=ref(''),pickSupplier=ref(false),pickLine=ref<number>(),copyFrom=ref(''),initialForm=ref(''),conflict=ref<PurchaseOrder>(),pendingSave=ref<PurchaseSave|undefined>(readPurchasePending('save')),capable=ref(false),counts=ref<Record<string,number>>({}),exportBusy=ref(false)
 const pickFilterSupplier=ref(false),filterSupplierNames=ref<Record<string,string>>({})
 function pickedFilterSupplier(value:SupplierDto){filters.supplier=value.id;filterSupplierNames.value[value.id]=value.name;pickFilterSupplier.value=false}
 const appliedFilters=ref(blankPurchaseFilters())
@@ -117,7 +117,6 @@ const filtered = computed(() => orders.value)
 const pageCount = computed(() => Math.max(1, Math.ceil(totalCount.value / size.value)))
 const visibleOrders = computed(() => orders.value)
 function filterValue(key:string,value:string){if(key==='status')return statusLabels[value as PurchaseStatus]??value;if(key==='delivery')return value==='overdue'?'已逾期未收齐':'未填写交期';if(key==='logistics')return '未填写物流';if(key==='supplier')return orders.value.find(o=>o.supplierId===value)?.supplierName||filterSupplierNames.value[value]||'指定供应商';return value}
-function displayLines(order:PurchaseOrder){return rowExpanded.value[order.id]?order.lines:order.lines.slice(0,2)}
 async function applyFilters(){filters.type=type.value;filters.status=status.value;filters.q=keyword.value;filters.delivery=delivery.value;page.value=1;selectedIds.value=[];appliedFilters.value={...filters};remember();await load()}
 async function exportSelection(image=false,all=false){if(exportBusy.value)return;exportBusy.value=true;error.value='';try{if(image)exportOrders.value=await management.selection({...appliedFilters.value},all?[]:selectedIds.value);else{const blob=await management.export({...appliedFilters.value},all?[]:selectedIds.value),url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download='采购明细.csv';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}}catch(e){error.value=message(e,'导出失败')}finally{exportBusy.value=false}}
 async function pickedSupplier(value:SupplierDto){if(form.supplierId&&form.supplierId!==value.id&&form.lines.some(l=>l.itemId)&&!await confirmAction('更换供应商将清空当前采购明细，是否继续？'))return;suppliers.value=[value];form.supplierId=value.id;form.supplierName=value.name;pickSupplier.value=false;await loadReferences()}
@@ -512,13 +511,13 @@ watch(pageCount, value => { if (page.value > value) page.value = value })
                 :key="order.id"
               >
                 <tr
-                  v-for="(line, lineIndex) in (displayLines(order).length ? displayLines(order) : [null])"
+                  v-for="(line, lineIndex) in (order.lines.length ? order.lines : [null])"
                   :key="line?.id || order.id"
                   :class="{'purchase-group-tinted':orderIndex%2===0}"
                 >
                   <td
                     v-if="lineIndex===0"
-                    :rowspan="Math.max(1,displayLines(order).length)"
+                    :rowspan="Math.max(1,order.lines.length)"
                   >
                     <input
                       v-model="selectedIds"
@@ -529,7 +528,7 @@ watch(pageCount, value => { if (page.value > value) page.value = value })
                   </td>
                   <td
                     v-if="lineIndex===0"
-                    :rowspan="Math.max(1,displayLines(order).length)"
+                    :rowspan="Math.max(1,order.lines.length)"
                   >
                     <button
                       type="button"
@@ -566,14 +565,6 @@ watch(pageCount, value => { if (page.value > value) page.value = value })
                         >{{ line.specification }}</span>
                       </div>
                     </div>
-                    <button
-                      v-if="order.lines.length>2 && lineIndex===displayLines(order).length-1"
-                      class="text-link"
-                      :aria-expanded="!!rowExpanded[order.id]"
-                      @click="rowExpanded[order.id]=!rowExpanded[order.id]"
-                    >
-                      {{ rowExpanded[order.id]?'收起':`展开全部 ${order.lines.length} 项` }}
-                    </button>
                   </td>
                   <td class="purchase-group-quantity">
                     {{ line ? `${line.orderedQuantity} ${line.unit}` : '—' }}
@@ -583,7 +574,7 @@ watch(pageCount, value => { if (page.value > value) page.value = value })
                   </td>
                   <td
                     v-if="lineIndex===0"
-                    :rowspan="Math.max(1,displayLines(order).length)"
+                    :rowspan="Math.max(1,order.lines.length)"
                     class="purchase-logistics-cell"
                   >
                     <div class="purchase-logistics-summary">
@@ -616,26 +607,26 @@ watch(pageCount, value => { if (page.value > value) page.value = value })
                   </td>
                   <td
                     v-if="lineIndex===0"
-                    :rowspan="Math.max(1,displayLines(order).length)"
+                    :rowspan="Math.max(1,order.lines.length)"
                   >
                     {{ order.currency }} {{ total(order) }}
                   </td>
                   <td
                     v-if="lineIndex===0"
-                    :rowspan="Math.max(1,displayLines(order).length)"
+                    :rowspan="Math.max(1,order.lines.length)"
                   >
                     {{ order.lines.filter(line => line.remainingQuantity === 0).length }} / {{ order.lines.length }} 项已收齐<small>{{ order.status === 'CANCELLED' ? '未收余量已关闭' : '分项数量见详情' }}</small>
                   </td>
                   <td
                     v-if="lineIndex===0"
-                    :rowspan="Math.max(1,displayLines(order).length)"
+                    :rowspan="Math.max(1,order.lines.length)"
                     :class="{ 'purchase-delivery-date': overdue(order) }"
                   >
                     {{ order.expectedDeliveryDate || '未约定' }}<small v-if="overdue(order)">逾期未收齐</small>
                   </td>
                   <td
                     v-if="lineIndex===0"
-                    :rowspan="Math.max(1,displayLines(order).length)"
+                    :rowspan="Math.max(1,order.lines.length)"
                   >
                     <span
                       class="purchase-status"
@@ -644,7 +635,7 @@ watch(pageCount, value => { if (page.value > value) page.value = value })
                   </td>
                   <td
                     v-if="lineIndex===0"
-                    :rowspan="Math.max(1,displayLines(order).length)"
+                    :rowspan="Math.max(1,order.lines.length)"
                     class="table-actions"
                   >
                     <button

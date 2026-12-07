@@ -42,6 +42,7 @@ class MysqlProfileSecretConfigurationTest {
 
         try (ConfigurableApplicationContext context = application.run(
                 "--spring.profiles.active=mysql",
+                "--ERP_DEVELOPMENT_STORAGE_DIR=" + secretDirectory.resolve("development"),
                 "--ERP_MYSQL_SECRET_DIR=" + secretDirectory + "/",
                 "--DATABASE_URL=jdbc:h2:mem:mysql-profile-configtree;MODE=MySQL;DB_CLOSE_DELAY=-1",
                 "--DATABASE_USERNAME=sa",

@@ -1,0 +1,77 @@
+package com.jiugeng.erp.development;
+
+import static org.assertj.core.api.Assertions.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+import com.fasterxml.jackson.databind.*;
+import com.fasterxml.jackson.databind.node.*;
+import java.util.*;
+import org.junit.jupiter.api.*;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.web.servlet.MockMvc;
+
+@SpringBootTest(properties="app.development.storage-dir=${java.io.tmpdir}/jiugeng-erp117-tests") @AutoConfigureMockMvc @ActiveProfiles("test")
+class VisualDevelopmentTest {
+ @Autowired MockMvc mvc;@Autowired ObjectMapper json;@Autowired JdbcTemplate jdbc;@Autowired VisualDevelopment work;
+ String token,userId;static final String BASE="/api/v1/development/projects";
+ @BeforeEach void setup()throws Exception{userId=UUID.randomUUID().toString();String login="visual-"+userId.substring(0,8),password="Synthetic-Visual-2026";jdbc.update("INSERT INTO iam_user(id,login_name,display_name,password_hash,role,status,must_change_password) VALUES(?,?,?,?,'ADMIN','ENABLED',FALSE)",userId,login,login,new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder().encode(password));jdbc.update("INSERT INTO iam_user_role(user_id,role_id) VALUES(?,'ADMIN')",userId);token="Bearer "+json.readTree(mvc.perform(post("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(Map.of("loginName",login,"password",password)))).andExpect(status().isOk()).andReturn().getResponse().getContentAsString()).path("token").asText();}
+ ObjectNode object(){return json.createObjectNode();}
+ String create()throws Exception{return json.readTree(mvc.perform(post(BASE).header("Authorization",token).contentType(MediaType.APPLICATION_JSON).content(object().put("title","合成开发项目").put("ownerId",userId).put("market","US").put("requestId",UUID.randomUUID().toString()).toString())).andExpect(status().isOk()).andReturn().getResponse().getContentAsString()).path("id").asText();}
+ JsonNode getProject(String id)throws Exception{return json.readTree(mvc.perform(get(BASE+"/"+id).header("Authorization",token)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString());}
+ ObjectNode command(String id,String action,ObjectNode data)throws Exception{return object().put("requestId",UUID.randomUUID().toString()).put("revision",getProject(id).path("project").path("revision").asLong()).put("action",action).set("data",data);}
+ JsonNode send(String id,ObjectNode command,int status)throws Exception {var response=mvc.perform(post(BASE+"/"+id+"/commands").header("Authorization",token).contentType(MediaType.APPLICATION_JSON).content(command.toString())).andExpect(status().is(status)).andReturn().getResponse();return json.readTree(response.getContentAsString());}
+ @Test void createAndCommandsAreIdempotentAndNoopDoesNotAudit()throws Exception{
+  String id=create();for(String sort:List.of("updated","due"))mvc.perform(get(BASE).param("sort",sort).header("Authorization",token)).andExpect(status().isOk());mvc.perform(get(BASE).param("state","PENDING").header("Authorization",token)).andExpect(status().isOk());var start=command(id,"START",object());send(id,start,200);send(id,start,200);assertThat(getProject(id).path("project").path("revision").asLong()).isEqualTo(2);
+  var reused=start.deepCopy();reused.put("action","PAUSE");send(id,reused,400);
+  var stale=command(id,"SAVE_PROJECT",object());stale.put("revision",1);send(id,stale,409);
+  var details=getProject(id);ObjectNode d=(ObjectNode)details.path("project").path("document").deepCopy();d.put("title","合成开发项目").put("ownerId",userId);send(id,command(id,"SAVE_PROJECT",d),200);assertThat(getProject(id).path("project").path("revision").asLong()).isEqualTo(2);
+  send(id,command(id,"COMPLETE",object()),400);
+ }
+ @Test void fileUploadResumeIsolationAndImmutableDesign()throws Exception{
+  String id=create(),other=create(),fid=UUID.randomUUID().toString();var image=new java.awt.image.BufferedImage(32,24,java.awt.image.BufferedImage.TYPE_INT_RGB);var bytes=new java.io.ByteArrayOutputStream();javax.imageio.ImageIO.write(image,"png",bytes);byte[] data=bytes.toByteArray();
+  var upload=object().put("id",fid).put("name","synthetic.png").put("size",data.length).put("category","DESIGN").put("styleId","");
+  mvc.perform(post(BASE+"/"+id+"/uploads").header("Authorization",token).contentType(MediaType.APPLICATION_JSON).content(upload.toString())).andExpect(status().isOk());
+  for(int i=0;i<2;i++)mvc.perform(put(BASE+"/"+id+"/uploads/"+fid).param("offset","0").header("Authorization",token).contentType(MediaType.APPLICATION_OCTET_STREAM).content(data)).andExpect(status().isOk());
+  mvc.perform(post(BASE+"/"+id+"/uploads/"+fid+"/complete").header("Authorization",token)).andExpect(status().isOk());
+  mvc.perform(get(BASE+"/"+other+"/files/"+fid+"/thumbnail").header("Authorization",token)).andExpect(status().isNotFound());
+  mvc.perform(get(BASE+"/"+id+"/files/"+fid+"/thumbnail")).andExpect(status().isUnauthorized());
+  mvc.perform(get(BASE+"/"+id+"/files/"+fid+"/thumbnail").header("Authorization",token)).andExpect(status().isOk()).andExpect(content().contentType("image/jpeg"));
+  ObjectNode d=object().put("name","测试方案").put("noSourceReason","标准现货结构");d.putArray("previewIds").add(fid);d.putArray("sourceIds");d.putArray("requirements").addObject().put("id","requirement-1").put("name","外观符合方案");
+  var saved=send(id,command(id,"SAVE_DESIGN",d),200);String designId=records(saved,"DESIGN").get(0).path("id").asText();
+  send(id,command(id,"SUBMIT_DESIGN",object().put("id",designId)),200);send(id,command(id,"CONFIRM_DESIGN",object().put("id",designId)),200);
+  send(id,command(id,"WITHDRAW_DESIGN",object().put("id",designId)),400);
+  mvc.perform(put(BASE+"/"+id+"/files/"+fid).header("Authorization",token).contentType(MediaType.APPLICATION_JSON).content(object().put("requestId",UUID.randomUUID().toString()).put("revision",getProject(id).path("project").path("revision").asLong()).put("remove",true).toString())).andExpect(status().isBadRequest());
+  var second=send(id,command(id,"SAVE_DESIGN",d),200);assertThat(records(second,"DESIGN")).hasSize(2);assertThat(second.path("readiness").toString()).contains("未完成的设计版本");
+ }
+ @Test void blocksForeignReferencesAndMissingSampleEvidence()throws Exception{
+  String id=create();ObjectNode design=object().put("name","草稿");design.putArray("previewIds").add(UUID.randomUUID().toString());send(id,command(id,"SAVE_DESIGN",design),400);
+  ObjectNode invalid=object().put("title","无负责人").put("ownerId",UUID.randomUUID().toString());send(id,command(id,"SAVE_PROJECT",invalid),400);
+  send(id,command(id,"SAVE_SAMPLE",object().put("supplier","供应商")),400);
+  send(id,command(id,"PAUSE",object().put("reason","暂缓")),200);send(id,command(id,"SAVE_PROJECT",invalid),400);send(id,command(id,"RESUME",object()),200);
+  mvc.perform(post("/api/v1/development/workbench").header("Authorization",token).contentType(MediaType.APPLICATION_JSON).content("{}")).andExpect(status().isGone());
+ }
+ @Test void acceptsEachStyleThenFreezesHandoverAndExports()throws Exception{
+  String id=create(),fid=UUID.randomUUID().toString();var image=new java.awt.image.BufferedImage(24,24,java.awt.image.BufferedImage.TYPE_INT_RGB);var out=new java.io.ByteArrayOutputStream();javax.imageio.ImageIO.write(image,"png",out);byte[] bytes=out.toByteArray();
+  mvc.perform(post(BASE+"/"+id+"/uploads").header("Authorization",token).contentType(MediaType.APPLICATION_JSON).content(object().put("id",fid).put("name","evidence.png").put("size",bytes.length).put("category","SAMPLE").put("styleId","").toString())).andExpect(status().isOk());
+  mvc.perform(put(BASE+"/"+id+"/uploads/"+fid).param("offset","0").header("Authorization",token).contentType(MediaType.APPLICATION_OCTET_STREAM).content(bytes)).andExpect(status().isOk());
+  mvc.perform(post(BASE+"/"+id+"/uploads/"+fid+"/complete").header("Authorization",token)).andExpect(status().isOk());
+  String style=getProject(id).path("project").path("document").path("styles").get(0).path("id").asText();
+  ObjectNode design=object().put("name","已验证设计").put("noSourceReason","标准现货规格");design.putArray("previewIds").add(fid);design.putArray("sourceIds");design.putArray("requirements").addObject().put("id","requirement-1").put("name","外观符合方案");
+  var saved=send(id,command(id,"SAVE_DESIGN",design),200);String version=records(saved,"DESIGN").get(0).path("id").asText();send(id,command(id,"SUBMIT_DESIGN",object().put("id",version)),200);send(id,command(id,"CONFIRM_DESIGN",object().put("id",version)),200);
+  ObjectNode result=object().put("styleId",style).put("conclusion","PASS").put("evidence","规格、外观与功能均符合要求").put("final",true);result.putArray("photoIds").add(fid);result.putArray("checks").addObject().put("requirementId","requirement-1").put("result","PASS").put("note","实物核验");
+  ObjectNode sample=object().put("supplier","合成供应商").put("status","RECEIVED").put("receivedDate","2026-11-29");sample.putArray("results").add(result);
+  var sampled=send(id,command(id,"SAVE_SAMPLE",sample),200);String round=records(sampled,"SAMPLE").get(0).path("id").asText();ObjectNode review=object().put("id",round);review.putArray("results").add(result);var missing=review.deepCopy();((ObjectNode)missing.path("results").get(0)).remove("checks");send(id,command(id,"REVIEW_SAMPLE",missing),400);var failed=review.deepCopy();((ObjectNode)failed.path("results").get(0).path("checks").get(0)).put("result","FAIL");send(id,command(id,"REVIEW_SAMPLE",failed),400);var accepted=send(id,command(id,"REVIEW_SAMPLE",review),200);assertThat(accepted.path("readiness").size()).isZero();assertThat(accepted.path("project").path("stage").asText()).isEqualTo("HANDOVER");
+  send(id,command(id,"REVIEW_SAMPLE",review),400);
+  String product=UUID.randomUUID().toString(),sku=UUID.randomUUID().toString();jdbc.update("INSERT INTO product(id,product_code,product_code_normalized,name_zh,product_name,status,created_by,updated_by) VALUES(?,?,?,?,?,'ACTIVE','test','test')",product,product,product,"合成产品","合成产品");jdbc.update("INSERT INTO product_variant(id,product_id,sku_code,sku_code_normalized,variant_name,status,attribute_signature) VALUES(?,?,?,?,?,'ACTIVE',?)",sku,product,sku,sku,"合成款式",sku);
+  ObjectNode handover=object().put("receiverId",userId).put("productId",product);handover.putArray("mappings").addObject().put("styleId",style).put("skuId",sku);var complete=command(id,"COMPLETE",handover);var completed=send(id,complete,200);send(id,complete,200);assertThat(records(completed,"HANDOVER")).hasSize(1);send(id,command(id,"SAVE_DESIGN",design),400);
+  String job=json.readTree(mvc.perform(post(BASE+"/"+id+"/exports").header("Authorization",token)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString()).path("id").asText();
+  for(int i=0;i<40;i++){Thread.sleep(250);var state=json.readTree(mvc.perform(get(BASE+"/"+id+"/exports/"+job).header("Authorization",token)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString()).path("state").asText();if(!state.equals("QUEUED")){assertThat(state).isEqualTo("READY");break;}}
+  byte[] zip=mvc.perform(get(BASE+"/"+id+"/exports/"+job+"/download").header("Authorization",token)).andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray();try(var input=new java.util.zip.ZipInputStream(new java.io.ByteArrayInputStream(zip))){List<String> names=new ArrayList<>();java.util.zip.ZipEntry entry;while((entry=input.getNextEntry())!=null)names.add(entry.getName());assertThat(names).contains("交接摘要.pdf","交接资料.json");assertThat(names.stream().anyMatch(n->n.endsWith("evidence.png"))).isTrue();}
+ }
+ List<JsonNode> records(JsonNode detail,String kind){List<JsonNode> result=new ArrayList<>();detail.path("records").forEach(e->{if(e.path("kind").asText().equals(kind))result.add(e);});return result;}
+}

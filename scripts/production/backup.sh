@@ -11,4 +11,13 @@ mysqldump --single-transaction --quick --no-tablespaces --routines --triggers --
 gzip -t "$file.partial"
 mv "$file.partial" "$file"
 sha256sum "$file" > "$file.sha256"
+# Development originals are immutable and stored outside release directories.
+# Snapshot them after SQL: later extra files are harmless; referenced originals are not overwritten.
+if [[ -d "$root/data/development" ]]; then
+  files="$root/backups/development-$(date -u +%Y%m%dT%H%M%SZ).tar.gz"
+  tar --exclude='*.part' --exclude='*.fetch-*' --exclude='*.zip' -czf "$files.partial" -C "$root/data" development
+  gzip -t "$files.partial"
+  mv "$files.partial" "$files"
+  sha256sum "$files" > "$files.sha256"
+fi
 echo "Database backup completed"

@@ -19,7 +19,7 @@ let payload:Parameters<typeof ordersApi.arrange>[1]|undefined
 async function load(){loading.value=true;formError.value='';try{
  if(!session.canAccess(['orders.read','customers.write','dashboard.shipments.manage']))throw Error('没有安排订单发货的权限。')
  const fresh=await ordersApi.get(props.orderId)
- if(fresh.status!=='CONFIRMED')throw Error('请先确认客户订单，再新增待发货。')
+ if(fresh.status!=='CONFIRMED')throw Error('当前订单状态不可安排发货。')
  arranging.value=fresh;recipient.value=fresh.details.recipient;phone.value=fresh.details.phone;address.value=fresh.details.address
  arrangeItems.value=fresh.lines.map(l=>{const available=Math.max(0,Number(l.details.quantity)-Number(l.allocatedQuantity)-Number(l.shippedQuantity));return {lineId:l.id,selected:available>0,name:l.details.name,unit:l.details.unit,available,quantity:available,boxCount:1,plannedDate:l.details.deliveryDate||fresh.details.deliveryDate,latestDate:l.details.deliveryDate||fresh.details.deliveryDate,remark:l.details.remark}})
 }catch(e){formError.value=e instanceof Error?e.message:'订单加载失败，请重试'}finally{loading.value=false}}

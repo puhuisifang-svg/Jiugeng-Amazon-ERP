@@ -87,3 +87,5 @@
 - PJM 核验后才能进入 Sprint 汇总。
 
 | DEL-063 | 2026-12-07 | Codex → PJM | ERP119/120累计发布交接（保留ERP117/118） | v1.0 | In Review | 用户授权main提交及部署，PJM接管 | [交接](../deliverables/pjm/ERP119_ERP120_RELEASE_HANDOFF_2026-12-07.md)；完整门禁、115项文件清单、V112/V113/V114与存储要求，未提交/未部署 |
+
+| DEL-064 | 2026-12-07 | Codex → PJM | ERP-121发布预检、结果校验与短信通知 | v1.0 | In Review | PJM | [交接](../deliverables/pjm/ERP121_RELEASE_RELIABILITY_2026-12-07.md)；36项工具测试、主机预检通过；未提交/待发布、短信未发送 |

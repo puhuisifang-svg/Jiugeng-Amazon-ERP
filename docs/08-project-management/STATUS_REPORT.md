@@ -1,3 +1,9 @@
+## ERP-121 发布可靠性与短信通知（2026-12-07）
+
+用户已授权测试后交PJM合入main并部署。分支 `feature/ERP-121-release-preflight-notification`，基线 `f5fcb59ed9276b25cfa4758d6955671c77a43f0b`；当前未提交。自动预检、真实版本联合校验、同SHA避免重复激活、成功短信及异常隔离已实现。36项发布工具测试、actionlint/shellcheck/语法检查通过；未改应用代码，完整应用门禁由Production运行。
+
+经PJM逐次只读复核，主机工具已锁内备份安装，实际受限SSH预检11项全通过、9工具摘要匹配、101 SQL＋13 Java＝114迁移完全匹配。原线上应用SHA未变，未重启业务服务。专用短信角色及root-only配置已就绪，IMDSv2临时凭据校验成功；尚未发送短信。**这不是ERP-121已合并/部署声明**。最终提交及发布仍由PJM；正式交接后释放独占槽。详见[ERP-121交接](../../deliverables/pjm/ERP121_RELEASE_RELIABILITY_2026-12-07.md)及[生产流程](../../infra/production/README.md#erp-121-preflight-verification-and-notification)。以下历史状态不覆盖本节。
+
 ## DEL-063 实际应用发布成功（2026-12-07）
 
 [PR #42](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/pull/42) 已受保护合入，应用main及线上版本均为 `1fb378ccf4d7deecb7111f09420d407931e5bb86`；[main CI](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/actions/runs/47803853037) 和 [Production](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/actions/runs/47803853062) success。实际Deploy through restricted SSH command成功非skipped，10:54:42–11:04:13 UTC（18:54:42–19:04:13 CST）。83,018,256字节于11:03:33 UTC提交完成；11:04:13 UTC日志返回Database backup completed及Deployment verified。该时间为CI收到缓冲日志的时间，不冒称数据库备份独立现场精确时间。

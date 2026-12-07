@@ -66,6 +66,7 @@ jobs:
           DEPLOY_HOST: ${{ secrets.PRODUCTION_SSH_HOST }}
           DEPLOY_KEY: ${{ secrets.PRODUCTION_SSH_KEY }}
           KNOWN_HOSTS: ${{ secrets.PRODUCTION_KNOWN_HOSTS }}
+          PRODUCTION_PUBLIC_URLS: ${{ vars.PRODUCTION_PUBLIC_URLS }}
         run: |
           set -euo pipefail
           umask 077
@@ -75,5 +76,17 @@ jobs:
           printf '%s\n' "$KNOWN_HOSTS" > "$RUNNER_TEMP/erp-ssh/known_hosts"
           export DEPLOY_KEY_FILE="$RUNNER_TEMP/erp-ssh/key"
           export DEPLOY_KNOWN_HOSTS_FILE="$RUNNER_TEMP/erp-ssh/known_hosts"
-          python3 scripts/production/upload_release.py retained-release/release.tar.gz "$REVISION"
+          if ! python3 scripts/production/upload_release.py retained-release/release.tar.gz "$REVISION"; then
+            echo "Transfer/activation did not acknowledge success; checking actual release without replay."
+          fi
+          python3 scripts/production/release_control.py verify "$REVISION" --archive retained-release/release.tar.gz --report release-reports/result.json
+          python3 scripts/production/release_control.py notify "$REVISION" --report release-reports/result.json
           echo "Recovered tested revision: $REVISION from run $SOURCE_RUN" >> "$GITHUB_STEP_SUMMARY"
+      - name: Retain release check receipts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: release-checks-${{ github.run_id }}-${{ github.run_attempt }}
+          path: release-reports/
+          if-no-files-found: warn
+          retention-days: 30

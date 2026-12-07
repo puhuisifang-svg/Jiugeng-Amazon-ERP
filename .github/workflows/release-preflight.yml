@@ -1,0 +1,43 @@
+name: Release preflight
+on:
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: Reviewed same-repository candidate full SHA (no candidate code is executed)
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: production-preflight
+  cancel-in-progress: false
+jobs:
+  check:
+    if: github.ref == 'refs/heads/main'
+    environment: production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+      - name: Read candidate requirements as data only
+        env:
+          REVISION: ${{ inputs.revision }}
+        run: python3 scripts/production/candidate_contract.py "$REVISION" candidate-requirements.json
+      - name: Check host without activation
+        env:
+          REVISION: ${{ inputs.revision }}
+          DEPLOY_HOST: ${{ secrets.PRODUCTION_SSH_HOST }}
+          DEPLOY_KEY: ${{ secrets.PRODUCTION_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.PRODUCTION_KNOWN_HOSTS }}
+          PRODUCTION_PUBLIC_URLS: ${{ vars.PRODUCTION_PUBLIC_URLS }}
+        run: scripts/production/check-host.sh "$REVISION" --contract candidate-requirements.json
+      - name: Retain pre-merge receipt
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: preflight-${{ inputs.revision }}-${{ github.run_id }}
+          path: release-reports/
+          if-no-files-found: warn
+          retention-days: 30

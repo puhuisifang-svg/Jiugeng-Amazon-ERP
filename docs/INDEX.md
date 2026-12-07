@@ -1,5 +1,9 @@
 # 项目文档总索引
 
+## 2026-12-07 发布预检与短信通知
+
+[ERP-121实施交接](../deliverables/pjm/ERP121_RELEASE_RELIABILITY_2026-12-07.md) · [生产流程](../infra/production/README.md#erp-121-preflight-verification-and-notification)：主机预检与短信配置就绪，未提交/待PJM发布；短信仅在新版本验证成功后发送。
+
 ## 2026-12-07 FBA 备货计划
 
 [ERP-120 PRD](01-product/FBA_REPLENISHMENT_PLAN_PRD_v1.0.md) · [本地实施与验证记录](../deliverables/pjm/ERP120_FBA_REPLENISHMENT_LOCAL_2026-12-07.md)：按用户要求并入ERP119分支，本地实现及定向验证完成；未提交、未发布；已与PJM统一ERP117/118/119/120基线并更新本地持久服务，可测试。

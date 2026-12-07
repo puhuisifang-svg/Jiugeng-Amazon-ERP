@@ -23,7 +23,7 @@ class WatchNoveltyTarget implements CollectionTarget {
     public CollectionAdapter.Target prepare(String id){
         var event=repository.event(id).orElseThrow(()->new ResponseStatusException(HttpStatus.NOT_FOUND,"上架记录不存在"));
         repository.lockStore(event.storeId());var store=repository.store(event.storeId()).orElseThrow();
-        boolean eligible=jdbc.sql("SELECT COUNT(*) FROM watch_store s JOIN watch_run r ON r.store_id=s.id WHERE s.id=:store AND s.removed=FALSE AND r.id=:run AND r.adapter_name='amazon-public-us'").param("store",store.id()).param("run",event.sourceRunId()).query(Long.class).single()>0;
+        boolean eligible=jdbc.sql("SELECT COUNT(*) FROM watch_store s JOIN watch_run r ON r.store_id=s.id WHERE s.id=:store AND s.removed=FALSE AND r.id=:run AND r.adapter_name IN ('amazon-public-us','apify-amazon-us')").param("store",store.id()).param("run",event.sourceRunId()).query(Long.class).single()>0;
         if(!eligible||!store.status().equals("ACTIVE"))throw new ResponseStatusException(HttpStatus.CONFLICT,"仅对监控中的公开网页上架记录补采日期");
         return new CollectionAdapter.Target(kind(),id,event.asin(),store.version());
     }

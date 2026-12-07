@@ -29,6 +29,16 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           fetch-depth: 0
+      - name: Record exact recovery target
+        run: |
+          python3 - <<'PY'
+          import json, os, re
+          from pathlib import Path
+          revision = os.environ['REVISION']
+          assert re.fullmatch('[0-9a-f]{40}', revision)
+          Path('release-reports').mkdir(exist_ok=True)
+          Path('release-reports/target.json').write_text(json.dumps({'revision': revision})+'\n')
+          PY
       - name: Verify source and download the exact tested package
         env:
           GH_TOKEN: ${{ github.token }}

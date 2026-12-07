@@ -1,5 +1,29 @@
 # 九更 ERP 项目接手指南
 
+## ERP-122/123/124/125 发布接管入口（2026-12-07）
+
+用户已授权正式交接并发布，统一应用门禁完成；所有累计修改未提交，准确状态、文件清单和操作责任见[发布交接](../../deliverables/pjm/ERP122_125_RELEASE_HANDOFF_2026-12-07.md)。本记录写入时Codex收尾持槽，正式交接消息后释放给PJM；后续会话必须重新核对，不凭本段自动占槽。PJM独立提交/受保护合并/部署，最终回执包含实际deploy、双入口SHA及短信。Codex不轮询线上发布。
+
+当前本地Apify已禁用，后端重启health UP，原结果保留；生产启用前必须安全供应凭据、完成V115及共享供应商预算切换。2026-12-07 UTC已预留US$1.0000；同日不能从生产空台账重新获得额度。步骤及幂等预算结转SQL见[生产配置说明](../../infra/production/README.md#erp-124125-external-provider-configuration-and-cutover)。禁止同时启用两个环境的独立US$1额度，不充值。下方条目保留阶段历史，不覆盖本节。
+
+## ERP-124/125 当前本地集成（2026-12-07）
+
+当前迭代继续在 `feature/ERP-122-shipment-supplier-ui`，由 Codex 持有 PJM 授予的独占写槽，全部未提交。新增物流接口位于 `purchase/PurchaseTrackingController` / `Kuaidi100Tracking`，共用前端物流弹窗；监控来源位于 `collection/ApifyAdapter` / `ApifyRuns`，V115 持久化付费运行与预算预留。外部接口均在事务外调用，凭据仅服务端受保护配置。用户授权本地自动采集每日最多 US$1，不充值。
+
+本地后端已覆盖下节旧 ERP-122 路径，使用 `.local/releases/backend/erp124-125-integrations-20261207/backend.jar`，mysql/8080、前端5173不变；V115 前已有数据库备份。快递100和 Apify 配置、受限令牌有效期、真实联调结果、22/27项定向验证及局限见[实施记录](../../deliverables/pjm/ERP124_125_INTEGRATIONS_LOCAL_2026-12-07.md)。店铺采集是最新窗口，不能推断全量/下架；本地预算不足不能解释成抓取系统故障。生产配置和发布尚未执行，待用户明确交接后由 PJM 负责。
+
+## ERP-123 当前发布工具改动（2026-12-07，仅本地）
+
+PJM 已确认与 ERP-122 同轮，由 Codex 独占写槽，基线及本地服务沿用下节。SSH 连接复用/按 ACK 续传在 `release_control.py` / `upload_release.py`；并行产物绑定在 `build_parts.py`；独立终态回执在 `release-result.yml` / `release_result.py`。52 项定向测试通过，9 个主机工具无变化，无服务器升级动作。当前全部未提交、未部署；远端真实运行和性能待下一次授权发布。
+
+先读[ERP-123 实施与待验边界](../../deliverables/pjm/ERP123_RELEASE_EFFICIENCY_LOCAL_2026-12-07.md)和[生产恢复/最终回执规则](../../infra/production/README.md#erp-123-upload-efficiency-and-final-receipts)。PJM 负责每次发布最终结果；远程等待不占本地写槽，后续归档另行协调。跨工作流成品复用未实现；只重跑失败 job 不可混用前一 attempt 的组件。
+
+## ERP-122 当前本地运行与写槽（2026-12-07）
+
+PJM 已将本地独占写槽交给 Codex；分支 `feature/ERP-122-shipment-supplier-ui`，基线 `2871502fea906b59d71ba9cee87737d9aaa142bc`，本轮未提交、仅本地开发。供应商/待发货管理按创建时间倒序，首页待发货新增确认转入今日发货；接口仍为 `dashboardApi.transferToToday`，新增可传入原幂等键以安全重试。细节、精确检查命令及待验边界见[ERP-122 状态](../08-project-management/STATUS_REPORT.md#erp-122-local)。
+
+本地后端现为 `.local/releases/backend/erp122-shipment-supplier-20261207/backend.jar`，覆盖下方旧运行路径；原 tmux/8080、前端5173、mysql profile 不变，114项迁移资源与旧包完全一致。旧包与启动脚本保留，health UP、前端HTTP200。PJM 的 ERP-121 后续远程发布核验不占本地槽；下面 ERP-121 未提交/待发布文字属于前次交接阶段，本轮不代替 PJM 更新其线上结论。
+
 ## ERP-121 发布可靠性与短信通知（2026-12-07）
 
 用户已授权测试后交PJM合入main并部署。分支 `feature/ERP-121-release-preflight-notification`，基线 `f5fcb59ed9276b25cfa4758d6955671c77a43f0b`；当前未提交。自动预检、真实版本联合校验、同SHA避免重复激活、成功短信及异常隔离已实现。36项发布工具测试、actionlint/shellcheck/语法检查通过；未改应用代码，完整应用门禁由Production运行。

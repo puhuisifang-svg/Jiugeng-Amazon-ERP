@@ -14,20 +14,18 @@ on:
       - ".github/workflows/ci.yml"
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: production
   cancel-in-progress: false
 jobs:
-  release:
+  preflight:
     if: github.ref == 'refs/heads/main' && vars.PRODUCTION_DEPLOY_ENABLED == 'true'
     environment: production
-    # Keep the browser smoke environment aligned with the frontend CI job.
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 0
       - name: Read-only server preflight before build or recovery
         env:
           DEPLOY_HOST: ${{ secrets.PRODUCTION_SSH_HOST }}
@@ -35,26 +33,54 @@ jobs:
           KNOWN_HOSTS: ${{ secrets.PRODUCTION_KNOWN_HOSTS }}
           PRODUCTION_PUBLIC_URLS: ${{ vars.PRODUCTION_PUBLIC_URLS }}
         run: scripts/production/check-host.sh "$GITHUB_SHA"
-      - uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Retain preflight receipt
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: release-preflight-${{ github.run_id }}-${{ github.run_attempt }}
+          path: release-reports/
+          if-no-files-found: warn
+          retention-days: 30
+
+  backend:
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
         with:
           distribution: temurin
           java-version: '21'
+          cache: maven
+          cache-dependency-path: deliverables/backend/sprint-0/jiugeng-erp-backend/pom.xml
+      - name: Backend quality gates
+        working-directory: deliverables/backend/sprint-0/jiugeng-erp-backend
+        run: ./mvnw --batch-mode --no-transfer-progress clean verify
+      - name: Bind tested backend to this run
+        run: python3 scripts/production/build_parts.py capture . build-parts/backend "$GITHUB_SHA" --component backend
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: backend-${{ github.sha }}-${{ github.run_attempt }}
+          path: build-parts/backend/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+
+  frontend:
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
         with:
           version: 12.4.1
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '24'
-      - name: Verify application and deployment tools
-        run: |
-          set -euo pipefail
-          python3 -m unittest discover -s scripts/production -p 'test_*.py'
-          for script in scripts/production/*.sh; do bash -n "$script"; done
-          cd deliverables/backend/sprint-0/jiugeng-erp-backend
-          ./mvnw --batch-mode --no-transfer-progress clean verify
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
       - name: Frontend quality gates
         working-directory: frontend
         run: |
@@ -65,12 +91,60 @@ jobs:
         run: |
           pnpm exec playwright install --with-deps chromium
           pnpm exec playwright test
+      - name: Bind tested frontend to this run
+        run: python3 scripts/production/build_parts.py capture . build-parts/frontend "$GITHUB_SHA" --component frontend
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: frontend-${{ github.sha }}-${{ github.run_attempt }}
+          path: build-parts/frontend/
+          if-no-files-found: error
+          include-hidden-files: true
+          retention-days: 3
+
+  checks:
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Verify deployment tools
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s scripts/production -p 'test_*.py'
+          for script in scripts/production/*.sh; do bash -n "$script"; done
       - name: Import contract gate
         working-directory: deliverables/backend/sprint-0/import-contract/tests
         run: |
           npm ci --ignore-scripts
           npm test
           python3 validate_contract.py
+
+  release:
+    needs: [preflight, backend, frontend, checks]
+    if: github.ref == 'refs/heads/main' && vars.PRODUCTION_DEPLOY_ENABLED == 'true'
+    environment: production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+      - name: Download only this run's tested outputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "backend-$GITHUB_SHA-$GITHUB_RUN_ATTEMPT" --dir build-parts/backend
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "frontend-$GITHUB_SHA-$GITHUB_RUN_ATTEMPT" --dir build-parts/frontend
+          python3 scripts/production/build_parts.py assemble . build-parts "$GITHUB_SHA"
       - name: Package tested revision
         run: |
           python3 scripts/production/release.py build . release.tar.gz "$GITHUB_SHA"

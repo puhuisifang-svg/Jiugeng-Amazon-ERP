@@ -11,6 +11,11 @@ public interface CollectionAdapter {
     boolean approved();
     /** Must enforce approved host, quota, concurrency, timeout and pagination contract before reporting COMPLETE. */
     Observation collect(Target target) throws CollectionFailure;
+    default Observation collect(Target target,String jobId) { return collect(target); }
+    /** An existing remote run is pending; polling must not count as another paid attempt. */
+    final class CollectionPending extends RuntimeException {
+        public CollectionPending(){super("Apify正在采集，稍后自动更新");}
+    }
     record Target(String kind,String id,String key,long version) {}
     record Observation(Instant observedAt,String quality,boolean pagesComplete,JsonNode fields) {}
     final class CollectionFailure extends RuntimeException {

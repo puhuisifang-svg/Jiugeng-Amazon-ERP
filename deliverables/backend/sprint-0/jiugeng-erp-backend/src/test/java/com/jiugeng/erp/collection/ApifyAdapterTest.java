@@ -1,0 +1,36 @@
+package com.jiugeng.erp.collection;
+import static org.assertj.core.api.Assertions.*;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.time.Instant;
+import org.junit.jupiter.api.Test;
+
+class ApifyAdapterTest {
+    final ObjectMapper json=new ObjectMapper();final Instant at=Instant.parse("2026-12-01T00:00:00Z");
+    @Test void mapsObservedFieldsWithoutInventingMissingPriceOrAvailability() throws Exception {
+        var items=json.readTree("[{\"asin\":\"B0TEST0001\",\"statusMessage\":\"FOUND\",\"title\":\"Synthetic item\",\"imageUrls\":[\"https://example.com/image.jpg\"],\"rating\":4.5,\"reviewCount\":20,\"productDetails\":{\"Date First Available\":\"November 1, 2026\"}}]");
+        var result=ApifyAdapter.productObservation(json,"B0TEST0001",items,at);
+        assertThat(result.quality()).isEqualTo("PARTIAL");assertThat(result.fields().has("price")).isFalse();assertThat(result.fields().has("availability")).isFalse();
+        assertThat(result.fields().path("ratingCount").asText()).isEqualTo("20");assertThat(result.fields().path("listedAt").asText()).contains("2026");
+    }
+    @Test void handlesUsDollarSymbolAndAboutProductLabelsWithoutInventingZeroReviews() throws Exception {
+        var item=json.createObjectNode().put("asin","B0TEST0001").put("statusMessage","FOUND").put("title","Synthetic").put("currency","$").put("price",12.99).put("rating",0).put("reviewCount",0);
+        item.putArray("aboutProduct").addObject().put("label","Brand").put("value","Synthetic brand");
+        var result=ApifyAdapter.productObservation(json,"B0TEST0001",json.createArrayNode().add(item),at);
+        assertThat(result.fields().path("price").decimalValue()).isEqualByComparingTo("12.99");
+        assertThat(result.fields().path("brand").asText()).isEqualTo("Synthetic brand");
+        assertThat(result.fields().has("rating")).isFalse();assertThat(result.fields().has("ratingCount")).isFalse();
+    }
+    @Test void blockedAndWrongAsinNeverReplaceBaseline() throws Exception {
+        var blocked=json.readTree("[{\"asin\":\"B0TEST0001\",\"statusMessage\":\"BLOCKED\"}]");
+        assertThatThrownBy(()->ApifyAdapter.productObservation(json,"B0TEST0001",blocked,at)).isInstanceOf(CollectionAdapter.CollectionFailure.class);
+        assertThatThrownBy(()->ApifyAdapter.productObservation(json,"B0TEST0002",blocked,at)).hasMessageContaining("不一致");
+    }
+    @Test void sellerResultsAreDeduplicatedAndNeverProveDelisting() throws Exception {
+        var items=json.readTree("[{\"seller_id\":\"SYNTHETIC\",\"asin\":\"B0TEST0001\",\"product_title\":\"Synthetic\",\"product_price\":\"$12.99\",\"currency\":\"USD\"}]");
+        var result=ApifyAdapter.storeObservation(json,"SYNTHETIC",items,at);
+        assertThat(result.fields().path("inventoryComplete").asBoolean()).isFalse();
+        assertThat(result.fields().path("coverage").asText()).isEqualTo("APIFY_NEWEST_WINDOW");
+        assertThat(result.fields().path("products").get(0).path("price").decimalValue()).isEqualByComparingTo("12.99");
+        assertThatThrownBy(()->ApifyAdapter.storeObservation(json,"ANOTHER",items,at)).hasMessageContaining("来源不符");
+    }
+}

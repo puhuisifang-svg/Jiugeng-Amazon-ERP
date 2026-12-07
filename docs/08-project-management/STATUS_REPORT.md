@@ -1,3 +1,60 @@
+## ERP-122/125 配置兼容修正（2026-12-08，PJM接管）
+
+PJM依据用户再次明确要求接管本轮累计发布。原交接建议的 `SPRING_CONFIG_ADDITIONAL_LOCATION` 被现有存储备份预检拒绝；已改生产说明和示例为供应商专用 `ERP_*` 环境变量，不放宽主机规则、不修改应用配置摘要。新增 `ProviderEnvironmentTest` 实际实例化两家供应商组件，验证凭据、开关及全部预算/分页值（使用非默认值避免假通过），禁用开关也验证通过；无网络请求。命令：后端 `JAVA_HOME=/opt/homebrew/opt/openjdk@21 ./mvnw -q -Dtest=ProviderEnvironmentTest test`，退出0。
+
+现有前后端完整门禁证据继续有效（本轮未修改应用实现）；新增测试纳入远端CI。主机规则回归增补供应商环境放行及外部Spring配置拒绝。生产配置尚未供应：本会话无浏览器/CUA工具、无共享管理终端，现有SSH只有受限发布通道，旧root bootstrap私钥不存在。不得将本地绑定成功冒称生产配置已生效。生产管理员通道恢复前不合并触发部署，不绕过预检。候选提交/PR及预检进度另记。
+
+<a id="erp-122-125-release-handoff"></a>
+
+## ERP-122/123/124/125 正式发布交接（2026-12-07）
+
+用户已明确授权提交远端 main 并部署。分支 `feature/ERP-122-shipment-supplier-ui`，基线 `2871502fea906b59d71ba9cee87737d9aaa142bc`，累计修改全部未提交；PJM 已确认范围，正式交接后接管提交、合并、部署及最终回执，Codex 不跟踪线上发布。
+
+统一检查：后端 `./mvnw clean verify` 497项/0失败0错误/1既有OSS探针跳过；前端 `pnpm quality` 184文件887项及lint/类型/构建通过；Playwright 20/20（含物流弹窗1280/800/360）。复用未变化发布工具52项、actionlint/shell语法通过结果。SVG格式告警已修复，全量前端随后重跑通过。完整命令、文件清单、范围及限制见[正式交接](../../deliverables/pjm/ERP122_125_RELEASE_HANDOFF_2026-12-07.md)。
+
+本地Apify已禁用并重启后端health UP，以避免本地/线上共用账户重复预算；原结果、数据库和附件保留。2026-12-07 UTC已预留US$1.0000，生产同日启用前须按运维说明承接预算；跨UTC日且本地保持关闭则不需结转旧日。生产私有配置、V115备份和预算切换由PJM负责，免费用尽停止且不充值。未合并/未部署/未业务验收，不能将本条当上线声明。下方旧段落的“未获发布授权/统一门禁待执行/本地继续抓取”均为历史阶段。
+
+<a id="erp-124-125-local"></a>
+
+## ERP-124/125 物流查询与 Apify 监控（2026-12-07，本地）
+
+PJM 已指派两项任务并允许与 ERP-122/123 累计迭代同分支继续，Codex 独占写槽；基线 `2871502fea906b59d71ba9cee87737d9aaa142bc`，全部未提交。采购列表运单号点击物流弹窗、首页备注后物流列已实现并通过本地浏览器验证；快递100真实请求返回暂无轨迹，成功时间线尚缺真实样本。上新/产品监控接入 Apify，受限专用令牌及本地配置已就绪，真实商品/店铺抓取和本地队列入库通过；用户确认本地每日 US$1、不充值，已将联调预留计入台账。预算保护、运行号复用、部分更新保留旧值、店铺窗口不判断下架、跨来源商品去重已实现。
+
+22 项后端、27 项前端定向测试、类型检查和 eslint 通过；全量应用门禁及视口矩阵待用户迭代交接。V115 前本地数据库已备份，新 JAR 健康检查 UP；原数据/附件和此前22个改动文件保留。当前31个店铺无法在 US$1/日预算下保证全部每日更新，额度不足有明确提示。未提交/推送/合并/部署；生产供应商配置须由 PJM 在未来授权发布时单独配置。完整文件归属、命令、运行包摘要及待验边界见[ERP-124/125 实施记录](../../deliverables/pjm/ERP124_125_INTEGRATIONS_LOCAL_2026-12-07.md)。
+
+<a id="erp-123-local"></a>
+
+## ERP-123 发布效率与结果闭环（2026-12-07，本地实现）
+
+PJM 已确认 ERP-123 并入 ERP-122 本轮，Codex 独占写槽；保留此前 11 个脏文件，仍在 `feature/ERP-122-shipment-supplier-ui` / `2871502fea906b59d71ba9cee87737d9aaa142bc`。本轮没有提交/发布授权，全部未提交。实现：上传复用 SSH、正常只查一次偏移并保留断线续传；Production Maven/pnpm 缓存及三组独立门禁并行，同 SHA/run/attempt 逐文件校验后组装；独立完成回执区分流程结论、实际部署、双入口版本和短信状态。PJM 已接受所有终态补最终结果、远程等待不占本地写槽，归档另行协调。
+
+52 项发布工具测试、actionlint、shell 语法、文档路径及 diff 检查通过；9 个主机工具与 HEAD 一致，无服务器安装或重启需求。尚未跑远端流程或实测吞吐，不承诺具体提速。跨 PR/main CI 构建包复用暂缓，完整门禁保留。完整文件/命令/边界见[ERP-123 本地实施记录](../../deliverables/pjm/ERP123_RELEASE_EFFICIENCY_LOCAL_2026-12-07.md)。ERP-122 累计应用全量门禁及 UI 验收仍待用户请求正式交接时执行。
+
+<a id="erp-122-local"></a>
+
+## ERP-122 供应商与待发货排序、首页今日发货（2026-12-07，本地待统一验收）
+
+用户追加按钮样式调整（同轮）：首页“今日发货”最终按用户追加要求对齐待接收“确认收货”样式：32px绿色底白字、5px/10px内边距、4px圆角、13px文字，保留16px发货图标（替代上轮浅蓝样式），保持紧凑间距、清晰悬停/键盘焦点/禁用状态。修复行操作 td 误用 `.shipment-home-actions`（全局 display:flex 工具栏类），改独立单元格类恢复表格垂直居中。只改样式/装饰，不改转入逻辑；Vite 当前源码热更新，未重启后端。`git diff --check`通过；本次未追加测试或重跑完整门禁，视觉验收留待用户本地确认及迭代交接。下方13项定向结果覆盖此前未改变的业务逻辑。
+
+PJM 已明确授予 Codex 本地独占写槽，并承诺 ERP-121 后续仅远程核验、不编辑/切分支/测试/重启共享环境。当前分支 `feature/ERP-122-shipment-supplier-ui`，基线 `2871502fea906b59d71ba9cee87737d9aaa142bc`；本轮全部未提交，未获本轮发布授权。后续会话必须重新核对写槽与工作区，不能把本段当作永久授权。
+
+- 供应商列表和待发货管理改为后端 `created_at DESC,id` 排序，最新创建在前、同时间以 ID 稳定排序，跨页及筛选保持该顺序；更新旧记录不改变创建顺序。首页待发货原日期优先排序保持不变。
+- 首页待发货增加白底蓝字“今日发货”行操作，沿用 `dashboard.shipments.manage` 权限及既有 transfer-to-today 接口；历史未绑定客户商品的记录禁用并提示补选。确认框显示品名、客户、数量、箱数、备注，按原数据转入今天的安排，不确认出库。
+- 提交期间锁定按钮与关闭；失败保留原请求内容和幂等键重试；成功提示并立即移除待发货缓存行。随后列表刷新失败仍保留成功反馈，避免误认为需要再次执行。确认框打开/提交期间暂停首页自动刷新。
+
+涉及文件：后端 `dashboard/DashboardRepository.java`、`supplier/SupplierRepository.java` 及各自 `ControllerTest`；前端 `views/DashboardView.vue`、`components/DashboardShipmentRow.vue`、`api/dashboard.ts`、`views/ShipmentDispatch.test.ts`。没有数据库迁移、权限模型或库存逻辑变更。文档同步本状态、接手指南及交付物总账；最终 `git status --short` 仅本轮改动，无其他任务文件。
+
+局部验证（2026-12-07；尚未到用户要求交接的完整门禁节点）：
+
+- `frontend`：`pnpm exec vitest run src/views/ShipmentDispatch.test.ts`，11/11 通过，覆盖新增确认/取消、连点、同键重试、刷新失败保留成功、权限与旧记录保护，以及原发货/统计回归。首次运行缺少 jsdom 原生 dialog 桩，补齐后通过。
+- `frontend`：`pnpm exec eslint src/views/DashboardView.vue src/components/DashboardShipmentRow.vue src/views/ShipmentDispatch.test.ts src/api/dashboard.ts --max-warnings=0`，通过；`pnpm typecheck`，通过。首次类型检查发现请求键默认值被推断成 UUID 模板类型，明确为 string 后通过。
+- `deliverables/backend/sprint-0/jiugeng-erp-backend`：`./mvnw -q '-Dtest=SupplierControllerTest#supplierPagesUseCreationTimeDescendingRatherThanNameOrUpdateTime,DashboardControllerTest#pendingManagementPagesUseCreationTimeDescendingRatherThanPlannedDateOrUpdateTime' package`，2/2 通过且 JAR 打包成功。测试用逆序名称/计划日期、反向更新时间及每页一条验证服务端排序；首次供应商测试缺少合法联系字段，补合成微信号后通过。
+- 仓库根目录：`git diff --check`，通过；新增文档路径检查通过。完整 `pnpm quality` / `./mvnw clean verify`、浏览器多视口及业务验收待用户要求交接时统一执行，未宣称全量验证完成。
+
+本地运行：原 tmux `jiugeng-mvp` 后端 8080 已切至 `.local/releases/backend/erp122-shipment-supplier-20261207/backend.jar`，SHA-256 `5caefe2d1ca8f0edc02aea452149d7db4311332a6e024f3bd11df00cb85975df`；进程命令核实 mysql profile 与该路径。新旧 JAR 的 114 项迁移资源名称及内容摘要完全一致，不新增迁移；旧 ERP120 JAR 保留，旧启动脚本备份在新包目录 `run-backend.previous.sh`，原运行配置、数据库和附件保留。
+
+`curl --noproxy '*' --max-time 3 -fsS http://127.0.0.1:8080/actuator/health` 返回 `{"status":"UP"}`；前端 `http://127.0.0.1:5173` 返回 HTTP 200、Vite 使用当前源码。首次 Python urllib 轮询未取得成功，随后上述绕过代理的 curl 与实际进程核验通过；不把初次探针超时当作服务启动失败。本轮未提交/推送/合并/发布，PJM 尚未独立验收。
+
 ## ERP-121 发布可靠性与短信通知（2026-12-07）
 
 用户已授权测试后交PJM合入main并部署。分支 `feature/ERP-121-release-preflight-notification`，基线 `f5fcb59ed9276b25cfa4758d6955671c77a43f0b`；当前未提交。自动预检、真实版本联合校验、同SHA避免重复激活、成功短信及异常隔离已实现。36项发布工具测试、actionlint/shellcheck/语法检查通过；未改应用代码，完整应用门禁由Production运行。

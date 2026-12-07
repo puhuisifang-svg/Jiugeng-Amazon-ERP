@@ -36,13 +36,14 @@ public class CollectionService {
     });}
     /** Business action: enqueue a bounded public-page read; never performs network I/O in the request. */
     public void enqueue(String kind,String targetId){
-        if(adapter(AmazonPublicAdapter.SOURCE,kind).isEmpty())return;
+        String preferred=adapter(ApifyAdapter.SOURCE,kind).isPresent()?ApifyAdapter.SOURCE:AmazonPublicAdapter.SOURCE;
+        if(adapter(preferred,kind).isEmpty())return;
         tx.executeWithoutResult(s->{lock();var target=port(kind).prepare(targetId);
             var existing=schedules().stream().filter(v->v.kind().equals(kind)&&v.targetId().equals(targetId)).findFirst();
-            if(existing.isEmpty()){configure(kind,targetId,AmazonPublicAdapter.SOURCE,true,null);return;}
+            if(existing.isEmpty()){configure(kind,targetId,preferred,true,null);return;}
             var schedule=existing.get();
             jdbc.sql("UPDATE collection_job SET status='CANCELLED',reason='目标设置已更新' WHERE schedule_id=:id AND target_version<>:version AND status IN ('QUEUED','RUNNING','RETRY')").param("id",schedule.id()).param("version",target.version()).update();
-            if(!schedule.provider().equals(AmazonPublicAdapter.SOURCE)||!schedule.enabled()){configure(kind,targetId,AmazonPublicAdapter.SOURCE,true,schedule.version());return;}
+            if(!schedule.provider().equals(preferred)||!schedule.enabled()){configure(kind,targetId,preferred,true,schedule.version());return;}
             if(jdbc.sql("SELECT COUNT(*) FROM collection_job WHERE schedule_id=:id AND status IN ('QUEUED','RUNNING','RETRY')").param("id",schedule.id()).query(Long.class).single()==0)
                 jdbc.sql("UPDATE collection_schedule SET manual_requested=TRUE WHERE id=:id").param("id",schedule.id()).update();
         });
@@ -76,6 +77,10 @@ public class CollectionService {
     /** Called periodically; network collection happens outside transactions. Leases are fenced at result commit. */
     public void tick(){
         tx.executeWithoutResult(s->{lock();Instant now=Instant.now();
+            for(Schedule old:schedules())if(old.enabled()&&old.provider().equals(AmazonPublicAdapter.SOURCE)&&adapter(ApifyAdapter.SOURCE,old.kind()).isPresent()) {
+                jdbc.sql("UPDATE collection_schedule SET provider=:provider,version=version+1 WHERE id=:id").param("provider",ApifyAdapter.SOURCE).param("id",old.id()).update();
+                jdbc.sql("UPDATE collection_job SET status='CANCELLED',reason='已切换至Apify采集' WHERE schedule_id=:id AND status IN ('QUEUED','RETRY','RUNNING')").param("id",old.id()).update();
+            }
             jdbc.sql("UPDATE collection_job SET status=CASE WHEN attempts>=4 THEN 'FAILED' ELSE 'RETRY' END,reason='执行租约过期',available_at=:now,lease_token=NULL WHERE status='RUNNING' AND lease_until<:now").param("now",Timestamp.from(now)).update();
             for(Schedule schedule:schedules()){
                 if(!schedule.enabled()||(Instant.parse(schedule.nextAt()).isAfter(now)&&!schedule.manualRequested())||adapter(schedule.provider(),schedule.kind()).isEmpty())continue;
@@ -105,20 +110,27 @@ public class CollectionService {
         });
         if(claim==null)return;
         try{
-            var observation=adapter(claim.schedule().provider(),claim.schedule().kind()).orElseThrow().collect(claim.target());
+            var observation=adapter(claim.schedule().provider(),claim.schedule().kind()).orElseThrow().collect(claim.target(),claim.job().id());
             tx.executeWithoutResult(s->{lock();if(!owns(claim))return;
                 Schedule current=schedules().stream().filter(v->v.id().equals(claim.schedule().id())).findFirst().orElseThrow();
                 CollectionAdapter.Target target;
                 try{target=port(current.kind()).prepare(current.targetId());}catch(ResponseStatusException e){cancel(claim.job().id());return;}
                 if(adapter(current.provider(),current.kind()).isEmpty()||!current.enabled()||current.version()!=claim.job().scheduleVersion()||target.version()!=claim.job().targetVersion()){cancel(claim.job().id());return;}
                 if(observation==null||observation.observedAt()==null||observation.observedAt().isAfter(Instant.now().plusSeconds(60))||observation.observedAt().isBefore(Instant.parse("2000-01-01T00:00:00Z")))throw error(400,"来源观测时间无效");
-                boolean partialProduct=Set.of("PRODUCT","WATCH_NOVELTY","CANDIDATE").contains(current.kind())&&current.provider().equals(AmazonPublicAdapter.SOURCE)&&"PARTIAL".equals(observation.quality());
+                boolean partialProduct=Set.of("PRODUCT","WATCH_NOVELTY","CANDIDATE").contains(current.kind())&&Set.of(AmazonPublicAdapter.SOURCE,ApifyAdapter.SOURCE).contains(current.provider())&&"PARTIAL".equals(observation.quality());
                 if((!"COMPLETE".equals(observation.quality())&&!partialProduct)||!observation.pagesComplete()){finish(claim,"PARTIAL","分页或字段不完整，保留原基线");notify(claim,"采集不完整，保留原基线");return;}
                 String message=port(current.kind()).apply(target,current.provider(),claim.job().id(),observation);
                 boolean incompleteMonitor=partialProduct&&current.kind().equals("PRODUCT");
-                finish(claim,incompleteMonitor?"PARTIAL":"SUCCEEDED",incompleteMonitor?"部分字段未观测，保留其历史值；已更新本次可见字段":"");if(message!=null&&!message.isBlank())notify(claim,message);
+                String windowReason=current.kind().equals("STORE")&&current.provider().equals(ApifyAdapter.SOURCE)?"已更新本次可见商品；按最新商品窗口采集，非店铺全量，不据此判断下架":"";
+                finish(claim,incompleteMonitor?"PARTIAL":"SUCCEEDED",incompleteMonitor?"部分字段未观测，保留其历史值；已更新本次可见字段":windowReason);if(message!=null&&!message.isBlank())notify(claim,message);
             });
         }catch(Exception e){tx.executeWithoutResult(s->{lock();if(!owns(claim))return;
+            if(e instanceof CollectionAdapter.CollectionPending) {
+                finish(claim,"RETRY",e.getMessage());
+                jdbc.sql("UPDATE collection_job SET attempts=GREATEST(0,attempts-1),available_at=:at WHERE id=:id")
+                    .param("at",Timestamp.from(Instant.now().plusSeconds(20))).param("id",claim.job().id()).update();
+                return;
+            }
             boolean retry=e instanceof CollectionAdapter.CollectionFailure f&&f.retryable()&&claim.job().attempts()<3;
             long delay=retry?new long[]{60,300,1800}[Math.min(claim.job().attempts(),2)]:0;
             if(e instanceof CollectionAdapter.CollectionFailure f)delay=Math.max(delay,Math.min(Math.max(0,f.retryAfterSeconds()),86400));

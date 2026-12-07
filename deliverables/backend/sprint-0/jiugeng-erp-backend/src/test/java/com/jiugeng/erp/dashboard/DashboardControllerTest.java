@@ -43,6 +43,30 @@ import org.springframework.test.web.servlet.MockMvc;
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 class DashboardControllerTest {
+    @Test
+    void pendingManagementPagesUseCreationTimeDescendingRatherThanPlannedDateOrUpdateTime() throws Exception {
+        String product = createProduct("SYN-SORT", "Synthetic shipment sort"), token = bearer(user("pending-sort", "PRODUCT_MATERIAL"));
+        LocalDate today = LocalDate.now(ZoneId.of("Asia/Shanghai"));
+        String[] ids = new String[3];
+        for (int i = 0; i < 3; i++) {
+            String body = mvc.perform(post("/api/v1/dashboard-maintenance/pending-shipments")
+                    .header("Authorization", token).header("Idempotency-Key", "sort-pending-" + i)
+                    .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(
+                            shipment(today.plusDays(i+1), product, 5, 2, today.plusDays(5).atTime(23,59)))))
+                    .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+            ids[i] = json.readTree(body).path("id").asText();
+            jdbc.update("UPDATE dashboard_pending_shipment SET created_at=?,updated_at=? WHERE id=?",
+                    java.sql.Timestamp.valueOf("2026-01-0" + (i+1) + " 12:00:00"),
+                    java.sql.Timestamp.valueOf("2026-02-0" + (3-i) + " 12:00:00"), ids[i]);
+        }
+        for (int page = 0; page < 3; page++) {
+            mvc.perform(get("/api/v1/dashboard-maintenance/pending-shipments").header("Authorization", token)
+                    .param("keyword", "Synthetic shipment sort").param("page", String.valueOf(page)).param("size", "1"))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(3))
+                    .andExpect(jsonPath("$.items[0].id").value(ids[2-page]));
+        }
+    }
+
     @Test void activeVisualDevelopmentAppearsAndPausedProjectsDisappear() throws Exception {
         String token=bearer(user("home-development-admin","ADMIN"));
         String owner=jdbc.queryForObject("SELECT id FROM iam_user WHERE login_name='home-development-admin'",String.class);

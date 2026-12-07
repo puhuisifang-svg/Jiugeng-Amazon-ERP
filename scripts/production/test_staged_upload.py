@@ -100,6 +100,64 @@ class StagedUploadTest(unittest.TestCase):
             upload(path, self.base[0], connection, sleep=lambda _: None)
         self.assertEqual(activations, 1)
 
+    def test_successful_chunks_use_committed_ack_without_repeated_status_queries(self):
+        from staged_upload import CHUNK_SIZE
+        self.data = b'x' * (2 * CHUNK_SIZE + 9)
+        path = Path(self.work.name) / 'release'; path.write_bytes(self.data)
+        self.base = ['a' * 40, hashlib.sha256(self.data).hexdigest(), str(len(self.data))]
+        calls, metrics = [], {}
+        def connection(args, data, activation=False):
+            calls.append(args[0])
+            return self.invoke(args, data, activation)
+        upload(path, self.base[0], connection, metrics=metrics)
+        self.assertEqual(calls, ['stage-current', 'stage-status', 'stage-chunk',
+                                 'stage-chunk', 'stage-chunk', 'stage-activate'])
+        self.assertEqual(metrics['statusQueries'], 1)
+        self.assertEqual(metrics['acknowledgedBytes'], len(self.data))
+        self.assertTrue(metrics['activationAcknowledged'])
+
+    def test_transport_failure_before_or_after_commit_rechecks_offset(self):
+        from staged_upload import CHUNK_SIZE
+        for committed in (False, True):
+            with self.subTest(committed=committed):
+                self.data = b'x' * (CHUNK_SIZE + 19)
+                self.root = Path(self.work.name) / ('staging-' + str(committed))
+                self.base = ['a' * 40, hashlib.sha256(self.data).hexdigest(), str(len(self.data))]
+                path = Path(self.work.name) / 'release'; path.write_bytes(self.data)
+                calls, metrics = [], {}
+                failed = False
+                def connection(args, data, activation=False):
+                    nonlocal failed
+                    calls.append(args[0])
+                    if args[0] == 'stage-chunk' and not failed:
+                        failed = True
+                        if committed:
+                            self.invoke(args, data, activation)
+                        raise subprocess.TimeoutExpired('ssh', 300)
+                    return self.invoke(args, data, activation)
+                upload(path, self.base[0], connection, sleep=lambda _: None, metrics=metrics)
+                self.assertEqual(calls[:4], ['stage-current','stage-status','stage-chunk','stage-status'])
+                self.assertEqual(calls.count('stage-status'), 2)
+                self.assertEqual(calls.count('stage-activate'), 1)
+                self.assertEqual(metrics['retries'], 1)
+
+    def test_invalid_ack_and_exhausted_retries_never_activate(self):
+        path = Path(self.work.name) / 'release'; path.write_bytes(self.data)
+        for failure in ('invalid_ack', 'retry_limit', 'invalid_offset'):
+            calls = []
+            def connection(args, data, activation=False):
+                calls.append(args[0])
+                if args[0] == 'stage-current': return 'c' * 40
+                if args[0] == 'stage-status':
+                    return '-1' if failure == 'invalid_offset' else '0'
+                if failure == 'invalid_ack': return '99999'
+                raise subprocess.CalledProcessError(255, 'ssh')
+            with self.subTest(failure=failure), self.assertRaises((ValueError, subprocess.CalledProcessError)):
+                upload(path, self.base[0], connection, sleep=lambda _: None)
+            self.assertNotIn('stage-activate', calls)
+            if failure == 'retry_limit':
+                self.assertEqual(calls.count('stage-chunk'), 5)
+
     def test_same_upload_is_locked_during_activation(self):
         self.invoke(['stage-status', *self.base])
         self.chunk(0, self.data)

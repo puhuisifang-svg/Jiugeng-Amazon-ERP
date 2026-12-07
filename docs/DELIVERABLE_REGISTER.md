@@ -89,3 +89,11 @@
 | DEL-063 | 2026-12-07 | Codex → PJM | ERP119/120累计发布交接（保留ERP117/118） | v1.0 | In Review | 用户授权main提交及部署，PJM接管 | [交接](../deliverables/pjm/ERP119_ERP120_RELEASE_HANDOFF_2026-12-07.md)；完整门禁、115项文件清单、V112/V113/V114与存储要求，未提交/未部署 |
 
 | DEL-064 | 2026-12-07 | Codex → PJM | ERP-121发布预检、结果校验与短信通知 | v1.0 | In Review | PJM | [交接](../deliverables/pjm/ERP121_RELEASE_RELIABILITY_2026-12-07.md)；36项工具测试、主机预检通过；未提交/待发布、短信未发送 |
+
+| DEL-065 | 2026-12-07 | Codex | ERP-122供应商/待发货排序及首页今日发货 | v0.1 | In Review | PJM待复核 | [本地实施记录](08-project-management/STATUS_REPORT.md#erp-122-local)；11项前端/2项后端定向检查通过、本地服务已更新，未提交/发布，完整门禁待迭代交接 |
+
+| DEL-066 | 2026-12-07 | Codex | ERP-123发布效率与结果闭环 | v0.1 | In Review | PJM待复核 | [本地实施记录](../deliverables/pjm/ERP123_RELEASE_EFFICIENCY_LOCAL_2026-12-07.md)；52项工具测试及流程语法通过，未提交/发布，真实吞吐待测 |
+
+| DEL-067 | 2026-12-07 | Codex | ERP-124采购物流与ERP-125 Apify监控 | v0.1 | In Review | PJM待复核 | [本地实施与联调记录](../deliverables/pjm/ERP124_125_INTEGRATIONS_LOCAL_2026-12-07.md)；22项后端/27项前端定向测试、真实API及本地入库通过；未提交/发布，累计全量门禁待交接 |
+
+| DEL-068 | 2026-12-07 | Codex → PJM | ERP-122/123/124/125累计发布交接 | v1.0 | In Review | PJM待复核/发布 | [正式交接](../deliverables/pjm/ERP122_125_RELEASE_HANDOFF_2026-12-07.md)；后端497项含1既有跳过、前端887项、浏览器20项通过，工具52项复用；本地Apify关闭、生产配置/预算切换要求；未提交/部署 |

@@ -14,7 +14,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 @SpringBootTest @ActiveProfiles("test")
 class CollectionServiceTest {
-    @Autowired CollectionService service;@Autowired JdbcTemplate jdbc;@Autowired SyntheticAdapter adapter;@Autowired ObjectMapper json;
+    @Autowired ApifyRuns apifyRuns;@Autowired CollectionService service;@Autowired JdbcTemplate jdbc;@Autowired SyntheticAdapter adapter;@Autowired ObjectMapper json;
     String store; boolean inventoryComplete=true;
     @TestConfiguration static class Config {@Bean SyntheticAdapter syntheticAdapter(){return new SyntheticAdapter();}}
     static class SyntheticAdapter implements CollectionAdapter {
@@ -26,6 +26,23 @@ class CollectionServiceTest {
         jdbc.update("DELETE FROM collection_notice");jdbc.update("DELETE FROM collection_job");jdbc.update("DELETE FROM collection_schedule");
         inventoryComplete=true;adapter.source="synthetic-contract-test";adapter.authorized=true;adapter.failure=null;adapter.during=()->{};
         store=UUID.randomUUID().toString();jdbc.update("INSERT INTO watch_store(id,store_key,store_key_normalized,store_name,source_url,created_by) VALUES(?,?,?,'Synthetic store','https://example.com/store','test')",store,store,store);
+    }
+    @Test void apifyPendingPollDoesNotSpendAnAttemptOrCreateAnotherJob() throws Exception {
+        adapter.source="apify-amazon-us";service.enqueue("STORE",store);
+        adapter.failure=new CollectionAdapter.CollectionPending();
+        service.tick();var job=service.jobs().get(0);
+        assertThat(job.status()).isEqualTo("RETRY");assertThat(job.attempts()).isZero();
+        service.enqueue("STORE",store);assertThat(service.jobs()).hasSize(1);
+        assertThat(service.schedules().get(0).provider()).isEqualTo("apify-amazon-us");
+    }
+    @Test void apifyRunReservationSurvivesRetryAndLimitsDailyExposure() {
+        jdbc.update("DELETE FROM collection_external_run");
+        String job=UUID.randomUUID().toString();var limit=new java.math.BigDecimal("0.50");
+        assertThat(apifyRuns.reserve(job,"synthetic-actor",limit,limit).fresh()).isTrue();
+        assertThat(apifyRuns.reserve(job,"synthetic-actor",limit,limit).fresh()).isFalse();
+        apifyRuns.started(job,"SyntheticRun");assertThat(apifyRuns.reserve(job,"synthetic-actor",limit,limit).id()).isEqualTo("SyntheticRun");
+        assertThatThrownBy(()->apifyRuns.reserve(UUID.randomUUID().toString(),"synthetic-actor",limit,limit)).hasMessageContaining("保护上限");
+        jdbc.update("DELETE FROM collection_external_run");
     }
     private void observe(String date,boolean complete,String... asins)throws Exception{
         var fields=json.createObjectNode();var products=fields.putArray("products");for(String asin:asins)products.addObject().put("asin",asin).put("title","Synthetic "+asin);

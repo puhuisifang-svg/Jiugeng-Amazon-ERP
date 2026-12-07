@@ -1,6 +1,6 @@
 import { mount, flushPromises } from '@vue/test-utils'
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
-const state = vi.hoisted(() => ({ manage: true, shipped: false, count: 1, route: { query: {} as Record<string,string> } }))
+const state = vi.hoisted(() => ({ manage: true, shipped: false, transferred: false, count: 1, route: { query: {} as Record<string,string> } }))
 vi.mock('vue-router', async importOriginal => ({ ...await importOriginal<typeof import('vue-router')>(), useRoute: () => state.route }))
 vi.mock('@/ui/shipmentExport', () => ({ createShipmentImage: vi.fn(async () => ({ blob: new Blob(['png']), missingImages: 0 })) }))
 vi.mock('@/config/runtime', () => ({ runtimeConfig: { authMode: 'password' } }))
@@ -9,10 +9,10 @@ vi.mock('@/api/domain', () => ({ domainApi: { product: vi.fn(async () => ({ id: 
 vi.mock('@/api/dashboard', () => ({ dashboardApi: {
   home: vi.fn(async (kind: string) => {
     const item = { id: 't1', productId: 'p1', variantId: 'v1', customerProduct: { id: 'v1', customerId: 'c1', customerName: '合成客户', productId: 'p1', variantId: 'v1', customerProductCode: 'CP-1', requirements: '' }, productName: '测试产品', productCode: 'P1', quantity: 5, boxCount: 2, remark: '小心轻放', version: 4,
-      shipDate: '2026-10-16', plannedShipDate: '2026-10-17', latestShipAt: '2026-10-20T15:59:00Z' }
-    const items = kind === 'pending-products' || (state.shipped && kind === 'today-shipments') ? [] : Array.from({ length: state.count }, (_, i) => ({ ...item, id: `t${i + 1}` }))
+      status: 'PENDING', shipDate: '2026-10-16', plannedShipDate: '2026-10-17', latestShipAt: '2026-10-20T15:59:00Z' }
+    const items = kind === 'pending-products' || (state.transferred && kind === 'pending-shipments') || (state.shipped && kind === 'today-shipments') ? [] : Array.from({ length: state.count }, (_, i) => ({ ...item, id: `t${i + 1}` }))
     return { items, totalCount: items.length, truncated: false, businessDate: '2026-10-16' }
-  }), documents: vi.fn(async () => []), dispatch: vi.fn(), statistics: vi.fn(),
+  }), documents: vi.fn(async () => []), dispatch: vi.fn(), transferToToday: vi.fn(), statistics: vi.fn(),
 } }))
 import { dashboardApi } from '@/api/dashboard'
 import { createShipmentImage } from '@/ui/shipmentExport'
@@ -20,8 +20,71 @@ import DashboardView from './DashboardView.vue'
 import ShipmentStatisticsView from './ShipmentStatisticsView.vue'
 const wrappers: ReturnType<typeof mount>[] = []
 function home() { const wrapper = mount(DashboardView, { global: { stubs: { RouterLink: true } } }); wrappers.push(wrapper); return wrapper }
-beforeEach(() => { state.manage = true; state.shipped = false; state.count = 1; state.route.query = {}; vi.clearAllMocks() })
+beforeEach(() => { HTMLDialogElement.prototype.showModal = function () { this.open = true }; HTMLDialogElement.prototype.close = function () { this.open = false }; state.manage = true; state.shipped = false; state.transferred = false; state.count = 1; state.route.query = {}; vi.clearAllMocks() })
 afterEach(() => wrappers.splice(0).forEach(w => w.unmount()))
+describe('homepage transfer to today', () => {
+  async function pendingHome() {
+    const wrapper = home(); await flushPromises()
+    await wrapper.get('#tab-pending-shipments').trigger('click'); await flushPromises()
+    return wrapper
+  }
+  it('confirms the original quantities and remark, prevents double submission and reports success', async () => {
+    let resolve!: (value: never) => void
+    vi.mocked(dashboardApi.transferToToday).mockImplementation(() => new Promise(done => { resolve = done }))
+    const wrapper = await pendingHome()
+    await wrapper.get('.home-transfer-button').trigger('click')
+    expect(dashboardApi.transferToToday).not.toHaveBeenCalled()
+    expect(wrapper.get('dialog').text()).toContain('小心轻放')
+    await wrapper.get('#home-transfer-form').trigger('submit')
+    await wrapper.get('#home-transfer-form').trigger('submit')
+    expect(dashboardApi.transferToToday).toHaveBeenCalledTimes(1)
+    expect(dashboardApi.transferToToday).toHaveBeenCalledWith('t1', expect.objectContaining({ quantity: 5, boxCount: 2, remark: '小心轻放', version: 4 }), expect.any(String))
+    expect(wrapper.get('button[form="home-transfer-form"]').attributes('disabled')).toBeDefined()
+    state.transferred = true; resolve({ id: 'today-new', shipDate: '2026-10-16' } as never); await flushPromises()
+    expect(wrapper.find('dialog').exists()).toBe(false)
+    expect(wrapper.find('.home-transfer-button').exists()).toBe(false)
+    expect(wrapper.text()).toContain('已转入今日发货')
+    expect(dashboardApi.dispatch).not.toHaveBeenCalled()
+  })
+  it('cancels without writes and retains the original payload and key when retrying a failed request', async () => {
+    vi.mocked(dashboardApi.transferToToday).mockRejectedValue(new Error('offline'))
+    const wrapper = await pendingHome()
+    await wrapper.get('.home-transfer-button').trigger('click')
+    await wrapper.get('dialog [aria-label="关闭"]').trigger('click')
+    expect(dashboardApi.transferToToday).not.toHaveBeenCalled()
+    await wrapper.get('.home-transfer-button').trigger('click')
+    await wrapper.get('#home-transfer-form').trigger('submit'); await flushPromises()
+    expect(wrapper.get('dialog [role="alert"]').text()).toContain('转入结果暂未确认')
+    await wrapper.get('#home-transfer-form').trigger('submit'); await flushPromises()
+    const calls = vi.mocked(dashboardApi.transferToToday).mock.calls
+    expect(calls).toHaveLength(2); expect(calls[1]).toEqual(calls[0])
+    expect(wrapper.find('.home-transfer-button').exists()).toBe(true)
+  })
+  it('preserves successful transfer feedback and removes the row even when list refresh fails', async () => {
+    const wrapper = await pendingHome()
+    vi.mocked(dashboardApi.transferToToday).mockResolvedValueOnce({ id: 'today-new', shipDate: '2026-10-16' } as never)
+    vi.mocked(dashboardApi.home).mockRejectedValueOnce(new Error('refresh offline'))
+    await wrapper.get('.home-transfer-button').trigger('click')
+    await wrapper.get('#home-transfer-form').trigger('submit'); await flushPromises()
+    expect(wrapper.find('dialog').exists()).toBe(false)
+    expect(wrapper.find('.home-transfer-button').exists()).toBe(false)
+    expect(wrapper.text()).toContain('已转入今日发货')
+    expect(wrapper.text()).toContain('工作台数据加载失败')
+    expect(dashboardApi.transferToToday).toHaveBeenCalledTimes(1)
+  })
+  it('hides transfer actions from readers and disables unbound legacy rows', async () => {
+    state.manage = false
+    const reader = await pendingHome()
+    expect(reader.find('.home-transfer-button').exists()).toBe(false)
+    state.manage = true
+    vi.mocked(dashboardApi.home).mockResolvedValueOnce({ items: [], totalCount: 0 } as never)
+      .mockResolvedValueOnce({ items: [{ id: 'legacy', productId: 'p1', productName: '历史产品', status: 'PENDING', quantity: 2, boxCount: 1 }], totalCount: 1 } as never)
+    const manager = await pendingHome()
+    expect(manager.get('.home-transfer-button').attributes('disabled')).toBeDefined()
+    expect(manager.get('.home-transfer-button').attributes('title')).toContain('补选客户商品')
+    expect(dashboardApi.transferToToday).not.toHaveBeenCalled()
+  })
+})
 describe('shipment confirmation', () => {
   it('does not select unbound legacy rows for dispatch or export', async () => {
     vi.mocked(dashboardApi.home).mockResolvedValueOnce({ items: [{ id: 'legacy', productId: 'p1', productName: '旧父体', quantity: 2, boxCount: 1 }], totalCount: 1 } as never)

@@ -18,7 +18,7 @@ const decisions:Record<string,string>={PENDING:'等待首次采集',BASELINE:'�
 const groups=[{title:'商品资料',fields:['brand','listedAt','dimensions','weight']},{title:'类目排名',fields:['smallCategoryRank','largeCategoryRank']}]
 const time=(value:string|null)=>value?beijingDateTime(value):'—'
 const value=(item:unknown)=>item===undefined?'未观测':item===null?'未知':Array.isArray(item)?item.join('\n')||'明确为空':item==='AVAILABLE'?'可售':item==='UNAVAILABLE'?'不可售':String(item)
-const source=(name:string|null)=>name==='EXTERNAL:amazon-public-us'?'亚马逊前台':name==='MANUAL'?'人工观测':name==='SYNTHETIC'?'合成演示':name?.startsWith('EXTERNAL:')?'外部观测':'暂无数据'
+const source=(name:string|null)=>name==='EXTERNAL:apify-amazon-us'?'Apify · 亚马逊':name==='EXTERNAL:amazon-public-us'?'亚马逊前台':name==='MANUAL'?'人工观测':name==='SYNTHETIC'?'合成演示':name?.startsWith('EXTERNAL:')?'外部观测':'暂无数据'
 const fields=computed(()=>props.target.fields as Record<string,unknown>)
 const metrics=computed(()=>[
  {label:'价格',text:props.target.fields.price==null?value(props.target.fields.price):`${props.target.fields.currency||'USD'} ${props.target.fields.price.toFixed(2)}`},

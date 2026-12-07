@@ -1,5 +1,7 @@
 """Preflight and externally verified release receipts, without business data."""
 import argparse
+from contextlib import contextmanager
+from functools import partial
 import json
 import os
 from pathlib import Path
@@ -7,6 +9,7 @@ import re
 import subprocess
 import sys
 import tarfile
+import tempfile
 import time
 import urllib.parse
 import urllib.request
@@ -15,12 +18,38 @@ import uuid
 from deploy_contract import assess, requirements, validate_contract
 
 
-def invoke(args, data=None, activation=False):
+def ssh_command(control_path=None):
     ssh = ['ssh', '-T', '-o', 'BatchMode=yes', '-o', 'IdentitiesOnly=yes',
            '-o', 'StrictHostKeyChecking=yes', '-o', 'ConnectTimeout=15',
            '-o', 'ServerAliveInterval=20', '-o', 'ServerAliveCountMax=3',
            '-o', 'UserKnownHostsFile=' + os.environ['DEPLOY_KNOWN_HOSTS_FILE'],
-           '-i', os.environ['DEPLOY_KEY_FILE'], 'erp-deploy@' + os.environ['DEPLOY_HOST']]
+           '-i', os.environ['DEPLOY_KEY_FILE']]
+    if control_path is not None:
+        ssh += ['-o', 'ControlMaster=auto', '-o', 'ControlPersist=60',
+                '-o', 'ControlPath=' + str(control_path)]
+    return [*ssh, 'erp-deploy@' + os.environ['DEPLOY_HOST']]
+
+
+@contextmanager
+def shared_connection():
+    # A private, short-lived socket; never share authentication across CI jobs.
+    with tempfile.TemporaryDirectory(prefix='erp-ssh-') as directory:
+        control_path = Path(directory) / 'control'
+        try:
+            yield partial(invoke, control_path=control_path)
+        finally:
+            if control_path.exists():
+                command = ssh_command(control_path)
+                try:
+                    subprocess.run([*command[:-1], '-O', 'exit', command[-1]],
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                   timeout=10, check=False)
+                except (OSError, subprocess.TimeoutExpired):
+                    pass  # Preserve the original result; idle master expires in 60 seconds.
+
+
+def invoke(args, data=None, activation=False, *, control_path=None):
+    ssh = ssh_command(control_path)
     result = subprocess.run([*ssh, ' '.join(args)], input=data or b'', stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE, timeout=900 if activation else 300)
     if result.returncode:

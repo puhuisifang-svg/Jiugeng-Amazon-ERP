@@ -19,7 +19,7 @@ class WatchNoveltyController {
     // Only discovery events need detail reads; first baseline products never enter this queue.
     @Scheduled(fixedDelayString="${erp.collection.poll-ms:5000}",initialDelay=35000)
     void discover(){
-        var ids=jdbc.sql("SELECT e.id FROM watch_new_product_event e JOIN watch_run r ON r.id=e.detected_run_id JOIN watch_store s ON s.id=e.store_id WHERE r.adapter_name='amazon-public-us' AND s.removed=FALSE AND s.status='ACTIVE' AND NOT EXISTS(SELECT 1 FROM collection_schedule c WHERE c.kind='WATCH_NOVELTY' AND c.target_id=e.id) ORDER BY e.first_detected_at DESC LIMIT 20").query(String.class).list();
+        var ids=jdbc.sql("SELECT e.id FROM watch_new_product_event e JOIN watch_run r ON r.id=e.detected_run_id JOIN watch_store s ON s.id=e.store_id WHERE r.adapter_name IN ('amazon-public-us','apify-amazon-us') AND s.removed=FALSE AND s.status='ACTIVE' AND NOT EXISTS(SELECT 1 FROM collection_schedule c WHERE c.kind='WATCH_NOVELTY' AND c.target_id=e.id) ORDER BY e.first_detected_at DESC LIMIT 20").query(String.class).list();
         for(String id:ids){try{collection.enqueue("WATCH_NOVELTY",id);}catch(org.springframework.web.server.ResponseStatusException ignored){/* A concurrent pause/removal fences the queue. */}}
     }
     @PostMapping("/{id}/novelty/collect") @PreAuthorize("hasAuthority('watch.collect')")

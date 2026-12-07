@@ -2,10 +2,11 @@
 import '@/styles/purchaseManagement.css'
 import {computed,onMounted,onBeforeUnmount,ref,watch} from 'vue'
 import {RouterLink,onBeforeRouteLeave} from 'vue-router'
-import {purchaseManagementApi as api,blankPurchaseFilters} from '@/api/purchaseManagement'
+import {purchaseManagementApi as api,blankPurchaseFilters,purchaseWaybills,type ShipmentSummary} from '@/api/purchaseManagement'
 import type {PurchaseOrder} from '@/api/purchases'
 import {session} from '@/state/session'
 import {confirmAction} from '@/state/uiConfirmation'
+import PurchaseTrackingDialog from './PurchaseTrackingDialog.vue'
 import PurchaseReceiveFlow from './PurchaseReceiveFlow.vue'
 import PurchaseItemImage from './PurchaseItemImage.vue'
 import SuccessToast from './SuccessToast.vue'
@@ -16,8 +17,9 @@ const props=defineProps<{visible:boolean}>(),emit=defineEmits<{count:[number];bu
 const success=ref(''),toastKey=ref(0)
 const orders=ref<PurchaseOrder[]>([]),loading=ref(false),error=ref(''),query=ref(''),applied=ref(''),page=ref(1),size=ref(10),total=ref(0),target=ref(''),flow=ref<InstanceType<typeof PurchaseReceiveFlow>>()
 const canRead=computed(()=>session.canAccess(['purchases.read'])),canReceive=computed(()=>session.canAccess(['purchases.receive']))
+const shipments=ref<Record<string,ShipmentSummary[]>>({}),tracking=ref<{orderId:string;shipment:ShipmentSummary}>(),logisticsError=ref('')
 let seq=0
-async function reload(){if(!canRead.value)return;const n=++seq;loading.value=true;error.value='';try{const r=await api.page({...blankPurchaseFilters(),type:'',status:'OPEN',q:applied.value},page.value-1,size.value);if(n===seq){orders.value=r.items;total.value=r.total;emit('count',r.total)}}catch(e){if(n===seq)error.value=(e instanceof Error?e.message:'读取失败')+(orders.value.length?'；保留上次读取结果':'')}finally{if(n===seq)loading.value=false}}
+async function reload(){if(!canRead.value)return;const n=++seq;loading.value=true;error.value='';try{const r=await api.page({...blankPurchaseFilters(),type:'',status:'OPEN',q:applied.value},page.value-1,size.value);if(n===seq){orders.value=r.items;total.value=r.total;emit('count',r.total);shipments.value={};logisticsError.value='';try{const rows=await api.shipmentSummaries(r.items.map(o=>o.id));if(n===seq)shipments.value=rows}catch{if(n===seq)logisticsError.value='物流资料读取失败，请重新搜索后重试'}}}catch(e){if(n===seq)error.value=(e instanceof Error?e.message:'读取失败')+(orders.value.length?'；保留上次读取结果':'')}finally{if(n===seq)loading.value=false}}
 function received(){void reload()}
 function completed(message:string){target.value='';success.value=message;toastKey.value++}
 watch([page,size],reload);watch(()=>props.visible,visible=>{if(visible)void reload()});watch(()=>!!flow.value?.busy,v=>emit('busy',v))
@@ -58,8 +60,8 @@ onMounted(reload);onBeforeUnmount(()=>seq++);defineExpose({reload})
         正在读取…
       </p><TableViewport v-else>
         <table class="data-table dashboard-purchase-table purchase-grouped-table">
-          <colgroup><col class="dashboard-purchase-order"><col><col class="dashboard-purchase-remark"><col class="dashboard-purchase-date"><col class="dashboard-purchase-status"><col class="dashboard-purchase-action"></colgroup>
-          <thead><tr><th>采购日期 / 供应商</th><th>商品摘要</th><th>备注</th><th>预计到货</th><th>状态</th><th>操作</th></tr></thead><tbody>
+          <colgroup><col class="dashboard-purchase-order"><col><col class="dashboard-purchase-remark"><col class="dashboard-purchase-logistics"><col class="dashboard-purchase-date"><col class="dashboard-purchase-status"><col class="dashboard-purchase-action"></colgroup>
+          <thead><tr><th>采购日期 / 供应商</th><th>商品摘要</th><th>备注</th><th>物流</th><th>预计到货</th><th>状态</th><th>操作</th></tr></thead><tbody>
             <template
               v-for="(order, orderIndex) in orders"
               :key="order.id"
@@ -98,6 +100,28 @@ onMounted(reload);onBeforeUnmount(()=>seq++);defineExpose({reload})
                 </td><td
                   v-if="lineIndex===0"
                   :rowspan="Math.max(1,order.lines.length)"
+                  class="purchase-logistics-cell"
+                >
+                  <div
+                    v-for="waybill in purchaseWaybills(order,shipments[order.id])"
+                    :key="waybill.id"
+                    class="purchase-waybill-row"
+                  >
+                    <span>{{ waybill.carrier || '运单' }}</span>
+                    <button
+                      v-if="waybill.trackingNumber"
+                      type="button"
+                      class="text-link purchase-tracking-link"
+                      @click="tracking={orderId:order.id,shipment:waybill}"
+                    >
+                      {{ waybill.trackingNumber }}
+                    </button>
+                    <small v-else>图片运单</small>
+                  </div>
+                  <small v-if="!purchaseWaybills(order,shipments[order.id]).length">{{ logisticsError || '尚未登记运单' }}</small>
+                </td><td
+                  v-if="lineIndex===0"
+                  :rowspan="Math.max(1,order.lines.length)"
                   class="dashboard-purchase-due"
                 >
                   {{ order.expectedDeliveryDate||'未约定' }}
@@ -123,7 +147,7 @@ onMounted(reload);onBeforeUnmount(()=>seq++);defineExpose({reload})
                 </td>
               </tr>
             </template><tr v-if="!orders.length">
-              <td colspan="6">
+              <td colspan="7">
                 {{ applied?'没有匹配的采购单':'暂无待接收采购单' }}
               </td>
             </tr>
@@ -135,7 +159,12 @@ onMounted(reload);onBeforeUnmount(()=>seq++);defineExpose({reload})
         :total="total"
         :disabled="loading"
       />
-    </template><PurchaseReceiveFlow
+    </template><PurchaseTrackingDialog
+      v-if="tracking"
+      :order-id="tracking.orderId"
+      :shipment="tracking.shipment"
+      @close="tracking=undefined"
+    /><PurchaseReceiveFlow
       v-if="target"
       :id="target"
       ref="flow"

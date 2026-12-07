@@ -161,9 +161,9 @@ class MonitoringService {
         conflict(target.version()==input.version(),"记录已更新，请刷新后重新提交");
         String decision=input.quality();
         var changes=mapper.createArrayNode(); boolean promote=false;
-        boolean partialPublic=external&&input.source().equals("EXTERNAL:amazon-public-us")&&input.quality().equals("PARTIAL");
+        boolean partialPublic=external&&Set.of("EXTERNAL:amazon-public-us","EXTERNAL:apify-amazon-us").contains(input.source())&&input.quality().equals("PARTIAL");
         ObjectNode promotedFields=(ObjectNode)fields.deepCopy();
-        if(partialPublic && Objects.equals(target.source(),input.source())) {
+        if(partialPublic && (Objects.equals(target.source(),input.source()) || input.source().equals("EXTERNAL:apify-amazon-us"))) {
             promotedFields=(ObjectNode)target.fields().deepCopy();
             promotedFields.setAll((ObjectNode)fields);
         }

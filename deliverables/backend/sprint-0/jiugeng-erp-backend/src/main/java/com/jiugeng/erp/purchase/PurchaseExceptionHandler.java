@@ -6,7 +6,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
-@RestControllerAdvice(assignableTypes = {PurchaseController.class,PurchaseManagementController.class})
+@RestControllerAdvice(assignableTypes = {PurchaseController.class,PurchaseManagementController.class,PurchaseTrackingController.class})
 class PurchaseExceptionHandler {
     @ExceptionHandler(com.jiugeng.erp.catalogmedia.CatalogImageGateway.AttachmentException.class)
     ResponseEntity<Map<String,Object>> image(com.jiugeng.erp.catalogmedia.CatalogImageGateway.AttachmentException e){return ResponseEntity.status(e.status()).body(Map.of("message",e.getMessage(),"code",e.code()));}

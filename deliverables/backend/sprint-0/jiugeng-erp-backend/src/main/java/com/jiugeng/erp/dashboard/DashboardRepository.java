@@ -161,7 +161,7 @@ class DashboardRepository {
         if(status==null)query.sql.append(" AND status<>'ARCHIVED'");
         filterOrder(query,orderId);
         long total = count(query, "dashboard_pending_shipment");
-        query.sql.append(" ORDER BY planned_ship_date,latest_ship_at,product_code_snapshot,id LIMIT :limit OFFSET :offset");
+        query.sql.append(" ORDER BY created_at DESC,id LIMIT :limit OFFSET :offset");
         query.params.put("limit", size); query.params.put("offset", page * size);
         return Page.of(jdbc.sql(query.sql.toString()).params(query.params).query(this::mapPendingShipment).list(), page, size, total);
     }

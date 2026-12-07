@@ -1,5 +1,6 @@
 """Resumable SSH upload client; SSH identity/known-hosts stay in environment paths."""
 import hashlib
+import json
 import os
 import re
 from pathlib import Path
@@ -17,6 +18,9 @@ def upload(path, revision, invoke, *, sleep=time.sleep):
     expected = invoke(['stage-current'], None).strip()
     if not re.fullmatch('[0-9a-f]{40}', expected):
         raise ValueError('Invalid current server revision')
+    if expected == revision:
+        print('Target already active; skip transfer/activation and verify results', flush=True)
+        return
     failures = 0
     with path.open('rb') as source:
         while True:
@@ -46,17 +50,15 @@ def upload(path, revision, invoke, *, sleep=time.sleep):
 
 
 def main():
-    ssh = ['ssh', '-T', '-o', 'BatchMode=yes', '-o', 'IdentitiesOnly=yes',
-           '-o', 'StrictHostKeyChecking=yes', '-o', 'ConnectTimeout=15',
-           '-o', 'ServerAliveInterval=20', '-o', 'ServerAliveCountMax=3',
-           '-o', 'UserKnownHostsFile=' + os.environ['DEPLOY_KNOWN_HOSTS_FILE'],
-           '-i', os.environ['DEPLOY_KEY_FILE'], 'erp-deploy@' + os.environ['DEPLOY_HOST']]
-    def invoke(args, data, activation=False):
-        result = subprocess.run([*ssh, ' '.join(args)], input=data or b'',
-                                stdout=subprocess.PIPE, check=True,
-                                timeout=900 if activation else 240)
-        return result.stdout.decode()
-    upload(Path(sys.argv[1]), sys.argv[2], invoke)
+    from release_control import invoke, archive_contract, preflight, write_report, validate_origins
+    validate_origins(json.loads(os.environ['PRODUCTION_PUBLIC_URLS']))
+    path, revision = Path(sys.argv[1]), sys.argv[2]
+    report = preflight(archive_contract(path, revision), revision=revision)
+    write_report(Path('release-reports/before-upload.json'), report)
+    if not report['ok']:
+        raise SystemExit(1)
+    upload(path, revision, invoke)
+
 
 
 if __name__ == '__main__':

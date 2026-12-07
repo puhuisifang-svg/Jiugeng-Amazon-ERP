@@ -9,6 +9,8 @@ import shutil
 import tarfile
 import tempfile
 
+from deploy_contract import requirements
+
 MAX_BYTES = 512 * 1024 * 1024
 
 def sha(path):
@@ -28,7 +30,7 @@ def build(repo, revision, output):
         shutil.copytree(repo/'deliverables/pm/excel_templates', root/'import-templates')
         (root/'frontend/version.json').write_text(json.dumps({'revision': revision})+'\n')
         files = {str(p.relative_to(root)): sha(p) for p in sorted(root.rglob('*')) if p.is_file()}
-        (root/'manifest.json').write_text(json.dumps({'revision': revision, 'files': files}, indent=2)+'\n')
+        (root/'manifest.json').write_text(json.dumps({'revision': revision, 'files': files, 'requirements': requirements(repo)}, indent=2)+'\n')
         output.parent.mkdir(parents=True, exist_ok=True)
         with tarfile.open(output, 'w:gz') as archive:
             for p in sorted(root.rglob('*')):

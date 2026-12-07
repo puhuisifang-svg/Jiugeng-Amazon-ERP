@@ -20,6 +20,82 @@ Environment secrets: `PRODUCTION_SSH_HOST`, `PRODUCTION_SSH_KEY`, and
 The environment must restrict deployment branches to main, with no required
 reviewers or wait timer. Keep the main branch PR and required-check protections.
 
+## ERP-121 preflight, verification and notification
+
+Release ownership remains with PJM. Before merging a release candidate, run the
+**Release preflight** workflow from trusted `main`, with the reviewed candidate's
+full SHA. It reads candidate Git objects as data (including SQL and Java Flyway
+migration names); it never executes candidate code. Keep its successful receipt
+with the PR and rerun if candidate requirements or host state change. This is a
+PJM merge requirement, not an automatically installed branch-protection check.
+For the first bootstrap release only, use the reviewed local CLI against the exact
+committed candidate and retain its receipt; the new workflow is not yet on main.
+
+Production and Retry production deployment run preflight before build/recovery,
+then again immediately before activation under the deployment lock. Checks cover:
+
+- Exact hashes/ownership of all nine host tools listed in `deploy_contract.py`.
+- Deployment gate, free disk (3 GiB), lock, services, health and running revision.
+- SQL and development-file backup age (36 hours), SHA-256 and gzip integrity.
+- Actual application storage sources, directory ownership/access and backup coverage.
+- All applied SQL **and Java** migration identities contained in the candidate;
+  after activation the target and applied sets must be identical and successful.
+
+`host_checks.py` pins the reviewed packaged application configuration hashes and
+rejects unknown external Spring/JVM/configtree overrides. When changing application
+configuration, review effective storage and backup coverage, update these hashes
+and tests, and install the reviewed host tools before merging. Do not weaken checks
+to make a release pass. The file backup covers local development originals; it is
+not a full OSS backup. Migration checks compare identities/success, while Flyway's
+normal startup validation remains responsible for migration checksum validation.
+
+Install changed tools through the administrator channel using
+`scripts/production/install_host_tools.py PAYLOAD_JSON PAYLOAD_SHA256`. Payload has
+`requirements` and a `files` map of the nine names to Base64 content. Independently
+verify installer and `deploy_contract.py` hashes in root-only staging, confirm no
+active deployment/staging operation, then run the installer. It takes the global
+lock, validates content and syntax, backs up old files under
+`/srv/jiugeng/recovery/erp121-tools-*`, installs fixed root-owned paths, and restores
+old files on installation failure. It does not restart the application. Recheck
+`stage-preflight` through restricted SSH afterward; never grant a generic SSH shell.
+
+Production environment variable `PRODUCTION_PUBLIC_URLS` is a JSON array containing
+exactly the two independently verified ERP public origins (HTTPS domain and temporary
+IP entry). Values belong in protected environment configuration. Release success
+requires current backend/frontend SHA, health, migration checks and both external
+`/version.json` responses matching the target; requests prohibit redirects and use
+cache-busting/no-cache headers. Upload/activation ambiguity triggers verification,
+not blind replay. A same-SHA retry skips upload/activation. Existing stopped-write
+backup, locking, resumable transfer and full application gates remain in place.
+
+Preflight/result/SMS receipts are retained as workflow artifacts for 30 days. A
+failure must name the blocked check; a green build or finished upload is not proof
+of a published release. Old artifacts lacking requirements must be rebuilt through
+the tested Production workflow; do not bypass the manifest contract.
+
+### Success SMS
+
+Store `/etc/jiugeng/release-sms.json` as root-owned mode 0600, non-symlink:
+
+```json
+{"enabled":true,"phone":"<approved recipient>","sign":"<approved sign>","template":"<approved static template>","instanceRole":"<dedicated ECS role>"}
+```
+
+The dedicated ECS role uses only `dysms:SendSms`, restricted to the host source IP.
+It obtains temporary credentials through IMDSv2; no long-lived keys are stored.
+The approved static template announces a verified release, without business data.
+Do not invoke `stage-notify` to test an old revision. The workflow calls it only
+following successful verification of the newly published revision.
+
+A per-SHA root-only ledger under `/srv/jiugeng/notifications` records `pending`
+**before** calling the provider. Existing entries are never automatically resent,
+including ambiguous timeouts; check provider records before any operator recovery.
+`accepted` means provider acceptance, not handset delivery. SMS rejection, timeout,
+or receipt-write failure is reported separately and never changes a verified
+successful deployment to failure. Account balance, template policy, carrier limits
+and network availability can still affect delivery. This design reduces repeatable
+release failures; it does not promise that all future releases cannot fail.
+
 ## Image cache proxy configuration (ERP-101)
 
 The API handles in the checked-in Caddy templates use `?Cache-Control "no-store"`

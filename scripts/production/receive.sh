@@ -2,6 +2,12 @@
 # Root-owned, sudo permitted only for the dedicated deployment account.
 set -Eeuo pipefail
 umask 022
+if [[ $EUID == 0 && $# == 1 && $1 == stage-preflight ]]; then
+ exec python3 /usr/local/lib/jiugeng/host_checks.py
+fi
+if [[ $EUID == 0 && $# == 2 && $1 == stage-notify && $2 =~ ^[0-9a-f]{40}$ ]]; then
+ exec python3 /usr/local/lib/jiugeng/release_sms.py "$2"
+fi
 if [[ $EUID == 0 && ${1:-} == stage-* ]]; then
  exec python3 /usr/local/lib/jiugeng/staged_upload.py "$@"
 fi
@@ -49,6 +55,7 @@ fi
 printf '%s  %s\n' "$digest" "$tmp/release.tar.gz" | sha256sum -c -
 python3 /usr/local/lib/jiugeng/release.py unpack "$tmp/release.tar.gz" "$tmp/unpacked" "$sha"
 [[ ! -e "$root/releases/$sha" ]] || { echo 'Version already exists; use a new build or explicit recovery'; exit 1; }
+python3 /usr/local/lib/jiugeng/host_checks.py activation "$tmp/unpacked/manifest.json"
 old=$(readlink -f "$root/current" || true)
 activated=false
 unexpected_failure() {

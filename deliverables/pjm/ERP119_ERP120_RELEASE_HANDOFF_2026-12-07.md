@@ -216,7 +216,7 @@ PJM提交结果：115项已原子提交为 `2d5a1f7bcf44864e0e04a289a5e8590aa5ae
 
 [PR #42](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/pull/42) 已受保护合入，应用main及线上版本均为 `1fb378ccf4d7deecb7111f09420d407931e5bb86`；[main CI](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/actions/runs/47803853037) 和 [Production](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/actions/runs/47803853062) success。实际Deploy through restricted SSH command成功非skipped，10:54:42–11:04:13 UTC（18:54:42–19:04:13 CST）。83,018,256字节于11:03:33 UTC提交完成；11:04:13 UTC日志返回Database backup completed及Deployment verified。该时间为CI收到缓冲日志的时间，不冒称数据库备份独立现场精确时间。
 
-PJM独立无缓存参数读取ERP HTTPS及IP8081/version.json，均HTTP200且匹配应用SHA，ERP首页200。接收器成功条件包括后端health UP及4173版本匹配。现场V112–V114迁移表直查、登录后的图片/文件及FBA/采购验收已请求CUA只读协助，回执待补；当前只具备精确迁移构建及启动校验间接证据，未执行真实业务CRUD、生产OSS大文件压测。旧开发清理脚本未执行，不能称历史已清空。
+PJM独立无缓存参数读取ERP HTTPS及IP8081/version.json，均HTTP200且匹配应用SHA，ERP首页200。接收器成功条件包括后端health UP及4173版本匹配。协助会话已独立确认同一Production实际deploy成功、完整上传及数据库备份完成日志，并复核HTTPS/IP8081版本均匹配。随后原生CUA读取返回cgWindowNotFound，已请求恢复窗口但尚无回执；因此上线后Flyway112–114、备份timer和主机错误计数尚无独立直查，不得写成已验证。登录后的图片/文件及FBA/采购业务验收亦未补齐。当前迁移仅具备精确构建和服务启动校验间接证据，未执行真实业务CRUD、生产OSS大文件压测。此边界不否定已完成的实际发布与双入口验证。旧开发清理脚本未执行，不能称历史已清空。
 
 原包artifact `16052907921`（30天），SHA-256 `3e2f4969e49b7c14dc241dec45e6337003fc1dc9b50d0afd58ea45d5b3c73d12`。已下载至忽略目录 `.local/recovery/del063-47803853062/`，provenance、外层及全部内层哈希、安全解包版本均通过；日志 `/tmp/del063-production-47803853062.log`。生产工具测试中的模拟Transfer interrupted不是实际传输重试证据。主机与本地配置、官网分流未由PJM修改；本地持久服务和数据保留。
 

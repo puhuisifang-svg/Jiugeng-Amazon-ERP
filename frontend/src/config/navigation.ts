@@ -5,7 +5,6 @@ export const navigationDomains = [
   { title: '发货', icon: '↗', groups: ['发货管理'] },
   { title: 'FBA', icon: '箱', groups: ['FBA管理'] },
   { title: '客户', icon: '客', groups: ['客户管理'] },
-  { title: '订单', icon: '单', groups: ['订单管理'] },
   { title: '合规', icon: '✓', groups: ['报关管理'] },
   { title: '财务', icon: '¥', groups: ['财务管理'] },
   { title: '选品', icon: '☆', groups: ['选品管理'] },

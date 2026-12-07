@@ -19,9 +19,9 @@ describe('DashboardView in formal mode', () => {
     const wrapper=mount(DashboardView);await flushPromises()
     expect(wrapper.get('#tab-pending-purchases').text()).toContain('采购待接收 1')
     await wrapper.get('#tab-pending-products').trigger('click');await flushPromises()
-    expect(wrapper.text()).toContain('样品待开发 1');expect(wrapper.text()).toContain('开发负责人');expect(wrapper.text()).toContain('样品验证');expect(wrapper.text()).toContain('待安排');expect(wrapper.text()).not.toContain('历史手工待办');expect(wrapper.text()).not.toContain('0 套');expect(wrapper.find('.overdue-badge').exists()).toBe(false)
+    expect(wrapper.text()).toContain('新品待开发 1');expect(wrapper.text()).toContain('开发负责人');expect(wrapper.text()).toContain('定型交接');expect(wrapper.text()).toContain('待安排');expect(wrapper.text()).not.toContain('历史手工待办');expect(wrapper.text()).not.toContain('0 套');expect(wrapper.find('.overdue-badge').exists()).toBe(false)
     const destinations=wrapper.findAllComponents({name:'RouterLink'}).map(link=>link.props('to'))
-    expect(destinations).toContain('/product-development/dev-1');expect(destinations).toContain('/dashboard-maintenance/pending-products');wrapper.unmount()
+    expect(destinations).toContain('/product-development/dev-1');expect(destinations).toContain('/product-development');wrapper.unmount()
   })
 
   it('loads three worklists, shows full totals, SET quantities as 套, and truncated guidance', async () => {

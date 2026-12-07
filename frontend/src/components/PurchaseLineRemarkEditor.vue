@@ -2,7 +2,7 @@
 import {nextTick,onMounted,ref} from 'vue'
 import {useAnchoredPopover} from '@/composables/useAnchoredPopover'
 import UnsavedChangesDialog from './UnsavedChangesDialog.vue'
-const props=defineProps<{value:string;anchor?:HTMLElement|undefined}>()
+const props=defineProps<{value:string;anchor?:HTMLElement|undefined;placeholder?:string}>()
 const emit=defineEmits<{save:[value:string];close:[]}>()
 const dialog=ref<HTMLDialogElement>(),draft=ref(props.value),unsaved=ref(false)
 const {position,reposition}=useAnchoredPopover(dialog,()=>props.anchor)
@@ -34,7 +34,7 @@ function save(){dialog.value?.close();props.anchor?.focus();emit('save',draft.va
         v-model="draft"
         aria-label="商品备注"
         maxlength="1000"
-        placeholder="填写此商品的包装要求、采购说明等"
+        :placeholder="placeholder || '填写此商品的包装要求、采购说明等'"
       />
       <small>{{ draft.length }} / 1000</small>
       <footer>

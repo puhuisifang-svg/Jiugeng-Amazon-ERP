@@ -17,3 +17,23 @@ it('shows purchase date and item notes and keeps success visible after receiving
  flow.vm.$emit('updated','收货成功，已登记本次 1 项商品。');flow.vm.$emit('completed','收货成功，已登记本次 1 项商品。');await flushPromises()
  expect(w.findComponent({name:'PurchaseReceiveFlow'}).exists()).toBe(false);expect(w.get('.success-toast').text()).toContain('收货成功');w.unmount()
 })
+
+
+it('shows all pending purchase items and places the order note after the last item',async()=>{
+ const lines=Array.from({length:4},(_,i)=>({id:`line-${i}`,itemName:`合成商品${i+1}`,remark:`备注${i+1}`,orderedQuantity:10+i,receivedQuantity:i,unit:'件'}))
+ h.page.mockResolvedValue({items:[{id:'o1',supplierName:'合成供应商',status:'SUBMITTED',remark:'整单说明',lines},{id:'o2',status:'SUBMITTED',lines:[]}],total:2})
+ const w=mount(DashboardPurchaseReceipts,{props:{visible:true},global:{stubs:{PurchaseItemImage:true}}});await flushPromises()
+ const rows=w.findAll('tbody tr')
+ expect(rows).toHaveLength(5)
+ lines.forEach((line,i)=>{
+  expect(rows[i]!.get('.purchase-group-product').text()).toContain(line.itemName)
+  expect(rows[i]!.get('.purchase-group-note').text()).toContain(line.remark)
+ })
+ expect(rows[0]!.findAll('[rowspan]').every(cell=>cell.attributes('rowspan')==='4')).toBe(true)
+ expect(rows[4]!.get('[rowspan]').attributes('rowspan')).toBe('1')
+ expect(rows[1]!.find('.dashboard-purchase-order-note').exists()).toBe(false)
+ expect(rows[3]!.get('.dashboard-purchase-order-note').text()).toContain('整单说明')
+ expect(w.text()).not.toContain('进入收货查看全部')
+ expect(w.findAll('button').filter(b=>b.text()==='确认收货')).toHaveLength(2)
+ w.unmount()
+})

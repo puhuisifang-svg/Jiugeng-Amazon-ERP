@@ -50,9 +50,9 @@ class DashboardController {
     @GetMapping("/dashboard/pending-shipments") @PreAuthorize("hasAuthority('dashboard.read')")
     HomeSlice<PendingShipment> homePendingShipments(Authentication auth){return service.homePendingShipments();}
     @GetMapping("/dashboard/pending-products") @PreAuthorize("hasAuthority('dashboard.read')")
-    HomeSlice<HomePendingProduct> homePendingProducts(Authentication auth){return service.homePendingProducts();}
+    HomeSlice<HomePendingProduct> homePendingProducts(Authentication auth){if(auth.getAuthorities().stream().noneMatch(a->a.getAuthority().equals("development.read")))return HomeSlice.of(java.util.List.of(),0,java.time.LocalDate.now(),java.time.Instant.now());return service.homePendingProducts();}
 
-    @GetMapping("/dashboard/production-products") @PreAuthorize("hasAuthority('dashboard.pending-products.manage')")
+    @GetMapping("/dashboard/production-products") @PreAuthorize("hasAuthority('development.read')")
     Page<HomePendingProduct> productionProducts(@RequestParam(defaultValue="") @Size(max=128) String keyword,
             @RequestParam(required=false) @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam(required=false) @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate to,

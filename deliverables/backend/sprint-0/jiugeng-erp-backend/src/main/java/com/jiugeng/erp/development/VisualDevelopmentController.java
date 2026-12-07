@@ -1,0 +1,45 @@
+package com.jiugeng.erp.development;
+
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.jiugeng.erp.iam.AuthenticatedActor;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.util.*;
+import org.springframework.context.annotation.Profile;
+import org.springframework.core.io.FileSystemResource;
+import org.springframework.http.*;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
+
+@RestController @Profile("!mock") @RequestMapping("/api/v1/development/projects")
+class VisualDevelopmentController {
+    final VisualDevelopment work;final DevelopmentFiles files;final DevelopmentExports exports;
+    VisualDevelopmentController(VisualDevelopment work,DevelopmentFiles files,DevelopmentExports exports){this.work=work;this.files=files;this.exports=exports;}
+    @ExceptionHandler(ResponseStatusException.class) ResponseEntity<Map<String,String>> error(ResponseStatusException e){return ResponseEntity.status(e.getStatusCode()).body(Map.of("message",Objects.requireNonNullElse(e.getReason(),"操作失败")));}
+    @ExceptionHandler(IOException.class) ResponseEntity<Map<String,String>> io(){return ResponseEntity.status(503).body(Map.of("message","文件暂时不可用，请保留当前内容后重试"));}
+    @GetMapping @PreAuthorize("hasAuthority('development.read')")
+    Map<String,Object> list(@RequestParam(defaultValue="")String q,@RequestParam(defaultValue="")String state,@RequestParam(defaultValue="")String owner,@RequestParam(defaultValue="")String market,@RequestParam(defaultValue="")String stage,@RequestParam(defaultValue="updated")String sort,@RequestParam(defaultValue="0")int page,@RequestParam(defaultValue="20")int size){return work.list(q,state,owner,market,stage,sort,page,size);}
+    @GetMapping("/employees") @PreAuthorize("hasAuthority('development.read')") Object employees(){return work.directory().active();}
+    @GetMapping("/candidate/{id}") @PreAuthorize("hasAuthority('development.read')") Object candidate(@PathVariable String id){return Map.of("id",work.projectForCandidate(id).orElse(""));}
+    @GetMapping("/{id}") @PreAuthorize("hasAuthority('development.read')") Object get(@PathVariable String id){return work.detail(id);}
+    @PostMapping @PreAuthorize("hasAuthority('development.write')") @Transactional
+    Object create(@RequestBody ObjectNode input,@AuthenticationPrincipal AuthenticatedActor actor){return Map.of("id",work.create(input,VisualDevelopment.text(input,"requestId"),actor,null));}
+    @PostMapping("/{id}/commands") @PreAuthorize("hasAuthority('development.write')")
+    Object command(@PathVariable String id,@RequestBody VisualDevelopment.Command c,@AuthenticationPrincipal AuthenticatedActor actor,Authentication auth){return work.command(id,c,actor,auth.getAuthorities().stream().anyMatch(a->a.getAuthority().equals("development.review")));}
+    @PostMapping("/{id}/uploads") @PreAuthorize("hasAuthority('development.write')") Object begin(@PathVariable String id,@RequestBody DevelopmentFiles.Upload input,@AuthenticationPrincipal AuthenticatedActor actor)throws IOException{return files.begin(id,input,actor);}
+    @GetMapping("/{id}/uploads/{file}") @PreAuthorize("hasAuthority('development.write')") Object upload(@PathVariable String id,@PathVariable String file,@AuthenticationPrincipal AuthenticatedActor actor){work.project(id,false);var f=files.file(id,file);VisualDevelopment.check(f.actorId().equals(actor.userId()),"只能恢复自己的上传");return f;}
+    @PutMapping(value="/{id}/uploads/{file}",consumes="application/octet-stream") @PreAuthorize("hasAuthority('development.write')") Object chunk(@PathVariable String id,@PathVariable String file,@RequestParam long offset,jakarta.servlet.http.HttpServletRequest request,@AuthenticationPrincipal AuthenticatedActor actor)throws IOException{byte[] bytes=request.getInputStream().readNBytes(4*1024*1024+1);return files.chunk(id,file,offset,bytes,actor);}
+    @PostMapping("/{id}/uploads/{file}/complete") @PreAuthorize("hasAuthority('development.write')") Object finish(@PathVariable String id,@PathVariable String file,@AuthenticationPrincipal AuthenticatedActor actor)throws IOException{return files.finish(id,file,actor);}
+    @PutMapping("/{id}/files/{file}") @PreAuthorize("hasAuthority('development.write')") Object metadata(@PathVariable String id,@PathVariable String file,@RequestBody ObjectNode input,@AuthenticationPrincipal AuthenticatedActor actor){files.metadata(id,file,input,actor);return work.detail(id);}
+    @GetMapping("/{id}/files/{file}/thumbnail") @PreAuthorize("hasAuthority('development.read')") ResponseEntity<FileSystemResource> thumb(@PathVariable String id,@PathVariable String file)throws IOException{return binary(files.ready(id,file,true),"image/jpeg","preview.jpg",false);}
+    @GetMapping("/{id}/files/{file}/preview") @PreAuthorize("hasAuthority('development.read')") ResponseEntity<FileSystemResource> preview(@PathVariable String id,@PathVariable String file)throws IOException{var f=files.file(id,file);VisualDevelopment.check(f.mediaType().startsWith("image/")||f.mediaType().equals("application/pdf"),"源稿请下载后使用设计软件打开");return binary(files.ready(id,file,false),f.mediaType(),f.name(),false);}
+    @GetMapping("/{id}/files/{file}/download") @PreAuthorize("hasAuthority('development.download')") ResponseEntity<FileSystemResource> download(@PathVariable String id,@PathVariable String file)throws IOException{var f=files.file(id,file);return binary(files.ready(id,file,false),"application/octet-stream",f.name(),true);}
+    @PostMapping("/{id}/exports") @PreAuthorize("hasAuthority('development.export')") Object export(@PathVariable String id,@AuthenticationPrincipal AuthenticatedActor actor)throws IOException{return Map.of("id",exports.queue(id,actor));}
+    @GetMapping("/{id}/exports/{job}") @PreAuthorize("hasAuthority('development.export')") Object exportState(@PathVariable String id,@PathVariable String job){work.project(id,false);return work.entry(id,job,"EXPORT");}
+    @GetMapping("/{id}/exports/{job}/download") @PreAuthorize("hasAuthority('development.export')") ResponseEntity<FileSystemResource> exportFile(@PathVariable String id,@PathVariable String job)throws IOException{work.project(id,false);var e=work.entry(id,job,"EXPORT");VisualDevelopment.check(e.state().equals("READY"),"交接包尚未生成");return binary(files.path(job,".zip"),"application/zip","新品开发交接包.zip",true);}
+    static ResponseEntity<FileSystemResource> binary(java.nio.file.Path path,String type,String name,boolean attachment)throws IOException{return ResponseEntity.ok().contentLength(Files.size(path)).contentType(MediaType.parseMediaType(type)).header("Cache-Control","private, no-store").header("X-Content-Type-Options","nosniff").header("Content-Security-Policy","sandbox").header("Content-Disposition",(attachment?ContentDisposition.attachment():ContentDisposition.inline()).filename(name,java.nio.charset.StandardCharsets.UTF_8).build().toString()).body(new FileSystemResource(path));}
+}

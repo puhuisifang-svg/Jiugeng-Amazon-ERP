@@ -18,6 +18,9 @@ import org.springframework.stereotype.Repository;
 
 @Repository
 class IamRepository {
+    private record SessionUser(String id, String loginName, String displayName, Role role,
+            boolean mustChangePassword) {}
+
     private final JdbcClient jdbc;
     private final RoleRepository roles;
 
@@ -120,12 +123,14 @@ class IamRepository {
                 FROM iam_session s JOIN iam_user u ON u.id = s.user_id
                 WHERE s.token_hash = :tokenHash AND s.revoked_at IS NULL AND s.expires_at > :now
                   AND u.status = 'ENABLED' AND u.locked_at IS NULL AND u.deleted_at IS NULL
-                """).param("tokenHash", tokenHash).param("now", now).query((rs, rowNum) -> {
-                    Role role = Role.valueOf(rs.getString("role"));
-                    return new SessionPrincipal(rs.getString("id"), rs.getString("login_name"),
-                            rs.getString("display_name"), role, rs.getBoolean("must_change_password"),
-                            roles.capabilities(rs.getString("id")), tokenHash);
-                }).optional();
+                """).param("tokenHash", tokenHash).param("now", now).query((rs, rowNum) ->
+                    new SessionUser(rs.getString("id"), rs.getString("login_name"),
+                            rs.getString("display_name"), Role.valueOf(rs.getString("role")),
+                            rs.getBoolean("must_change_password")))
+                // Finish and release the session query before borrowing a connection for permissions.
+                // Authentication runs outside a transaction; nested RowMapper queries can exhaust the pool.
+                .optional().map(user -> new SessionPrincipal(user.id(), user.loginName(), user.displayName(),
+                        user.role(), user.mustChangePassword(), roles.capabilities(user.id()), tokenHash));
     }
 
     void revokeSession(String tokenHash) {

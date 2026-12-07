@@ -90,7 +90,7 @@ onMounted(load)
       <RouterLink
         v-if="detail.candidate.status === 'APPROVED' && runtimeConfig.authMode !== 'mock'"
         class="primary-link"
-        :to="`/product-development/${detail.candidate.id}`"
+        :to="`/product-development/${detail.candidate.id}?source=candidate`"
       >
         进入新品开发
       </RouterLink>

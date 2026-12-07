@@ -36,7 +36,6 @@ class DevelopmentService {
         this.jdbc=jdbc; this.mapper=mapper; this.audit=audit; this.history=history; this.products=products;
     }
 
-    @EventListener
     @Transactional(propagation=Propagation.MANDATORY)
     public void approved(CandidateApproved event) {
         if (jdbc.sql("SELECT COUNT(*) FROM product_development WHERE candidate_id=:id")

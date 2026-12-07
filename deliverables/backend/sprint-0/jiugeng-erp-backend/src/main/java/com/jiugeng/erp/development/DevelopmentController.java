@@ -8,7 +8,7 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
-@Profile("!mock")
+@Profile("legacy-development-disabled")
 @RequestMapping("/api/v1/product-development")
 class DevelopmentController {
     private final DevelopmentService service;

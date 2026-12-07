@@ -65,13 +65,13 @@ onMounted(reload);onBeforeUnmount(()=>seq++);defineExpose({reload})
               :key="order.id"
             >
               <tr
-                v-for="(line,lineIndex) in (order.lines.length ? order.lines.slice(0,2) : [null])"
+                v-for="(line,lineIndex) in (order.lines.length ? order.lines : [null])"
                 :key="line?.id || order.id"
                 :class="{'purchase-group-tinted':orderIndex%2===0}"
               >
                 <td
                   v-if="lineIndex===0"
-                  :rowspan="Math.max(1,Math.min(2,order.lines.length))"
+                  :rowspan="Math.max(1,order.lines.length)"
                 >
                   <RouterLink :to="`/purchases/orders/${order.id}`">
                     {{ beijingDate(order.createdAt) }}
@@ -88,22 +88,22 @@ onMounted(reload);onBeforeUnmount(()=>seq++);defineExpose({reload})
                     /><div class="dashboard-purchase-product-copy">
                       <span class="dashboard-purchase-product-name">{{ line.itemName }}</span><small>已收 <strong>{{ line.receivedQuantity }}</strong> / {{ line.orderedQuantity }} {{ line.unit }}</small>
                     </div>
-                  </div><small v-if="order.lines.length>2 && lineIndex===1">共 {{ order.lines.length }} 项，进入收货查看全部</small>
+                  </div>
                 </td><td class="purchase-group-note">
                   <span>{{ line?.remark || '—' }}</span>
                   <small
-                    v-if="order.remark && lineIndex===Math.max(0,Math.min(2,order.lines.length)-1)"
+                    v-if="order.remark && lineIndex===Math.max(0,order.lines.length-1)"
                     class="dashboard-purchase-order-note"
                   >整单：{{ order.remark }}</small>
                 </td><td
                   v-if="lineIndex===0"
-                  :rowspan="Math.max(1,Math.min(2,order.lines.length))"
+                  :rowspan="Math.max(1,order.lines.length)"
                   class="dashboard-purchase-due"
                 >
                   {{ order.expectedDeliveryDate||'未约定' }}
                 </td><td
                   v-if="lineIndex===0"
-                  :rowspan="Math.max(1,Math.min(2,order.lines.length))"
+                  :rowspan="Math.max(1,order.lines.length)"
                 >
                   <span
                     class="purchase-status"
@@ -111,7 +111,7 @@ onMounted(reload);onBeforeUnmount(()=>seq++);defineExpose({reload})
                   >{{ order.status==='PARTIALLY_RECEIVED'?'部分收货':'待收货' }}</span>
                 </td><td
                   v-if="lineIndex===0"
-                  :rowspan="Math.max(1,Math.min(2,order.lines.length))"
+                  :rowspan="Math.max(1,order.lines.length)"
                 >
                   <button
                     v-if="canReceive"

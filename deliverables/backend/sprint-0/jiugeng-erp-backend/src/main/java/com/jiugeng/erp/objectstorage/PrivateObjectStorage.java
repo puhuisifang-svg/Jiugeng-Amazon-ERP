@@ -68,6 +68,26 @@ public class PrivateObjectStorage implements AutoCloseable {
         }
     }
 
+    /** Streaming path for private development source files (maximum 200 MiB). */
+    public void putFile(String category, String id, java.nio.file.Path file) throws IOException {
+        String objectKey=key(category,id); long size=java.nio.file.Files.size(file);
+        if(size<1 || size>200L*1024*1024)throw new IOException("Invalid object size");
+        if(!enabled())return;
+        ObjectMetadata metadata=new ObjectMetadata();metadata.setContentLength(size);
+        metadata.setContentType("application/octet-stream");metadata.setHeader("x-oss-object-acl","private");
+        try(var stream=java.nio.file.Files.newInputStream(file)){client.putObject(bucket,objectKey,stream,metadata);}
+        catch(RuntimeException error){throw new IOException("Object storage upload failed");}
+    }
+    public boolean copyTo(String category,String id,java.nio.file.Path destination) throws IOException {
+        String objectKey=key(category,id);if(!enabled())return false;
+        try(var object=client.getObject(bucket,objectKey);var out=java.nio.file.Files.newOutputStream(destination)) {
+            long size=object.getObjectMetadata().getContentLength();if(size<0||size>200L*1024*1024)throw new IOException("Stored object too large");
+            var in=object.getObjectContent();byte[] buffer=new byte[65536];long count=0;int n;
+            while((n=in.read(buffer))!=-1){count+=n;if(count>200L*1024*1024)throw new IOException("Stored object too large");out.write(buffer,0,n);}return true;
+        }catch(OSSException error){if("NoSuchKey".equals(error.getErrorCode()))return false;throw new IOException("Object storage download failed");}
+        catch(RuntimeException error){throw new IOException("Object storage download failed");}
+    }
+
     public void delete(String category, String id) throws IOException {
         String key = key(category, id);
         if (!enabled()) return;

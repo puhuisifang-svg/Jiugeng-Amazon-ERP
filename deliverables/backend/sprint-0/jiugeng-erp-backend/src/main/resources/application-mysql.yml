@@ -18,3 +18,7 @@ spring:
     locations: classpath:db/migration
     clean-disabled: true
     validate-on-migrate: true
+
+app:
+  development:
+    storage-dir: ${ERP_DEVELOPMENT_STORAGE_DIR:/srv/jiugeng/data/development}

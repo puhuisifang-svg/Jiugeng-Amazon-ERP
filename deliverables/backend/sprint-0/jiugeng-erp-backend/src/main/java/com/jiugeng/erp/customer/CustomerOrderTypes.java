@@ -33,6 +33,6 @@ final class CustomerOrderTypes {
         LocalDate invoiceDate, long version) {}
     record InvoiceUpdate(@NotNull Long version, boolean invoiced, @Size(max=100) String invoiceNumber,
         LocalDate invoiceDate, boolean refreshFromOrder) {}
-    record Transition(@NotNull Long version, @NotBlank @Pattern(regexp="CONFIRM|CANCEL|CLOSE|DELETE") String action,
+    record Transition(@NotNull Long version, @NotBlank @Pattern(regexp="CANCEL|CLOSE") String action,
         @Size(max=500) String reason) {}
 }

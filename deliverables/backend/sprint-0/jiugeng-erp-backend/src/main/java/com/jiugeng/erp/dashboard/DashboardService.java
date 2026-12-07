@@ -60,7 +60,7 @@ class DashboardService {
         var projects=development.pending();
         return HomeSlice.of(projects.items().stream().map(this::productionItem).toList(),projects.total(),businessDate(),clock.instant());
     }
-    private HomePendingProduct productionItem(com.jiugeng.erp.development.DevelopmentWorklist.Item p){return new HomePendingProduct(p.id(),p.name(),null,null,null,p.remark(),p.endDate(),p.id(),p.number(),p.owner(),p.state(),p.stage());}
+    private HomePendingProduct productionItem(com.jiugeng.erp.development.DevelopmentWorklist.Item p){return new HomePendingProduct(p.id(),p.name(),p.coverId(),null,null,p.remark(),p.endDate(),p.id(),p.number(),p.owner(),p.state(),p.stage());}
     @Transactional(readOnly=true)
     Page<HomePendingProduct> productionProducts(String keyword,LocalDate from,LocalDate to,int page,int size){
         range(from,to);var projects=development.pending(keyword,from,to,page,size);

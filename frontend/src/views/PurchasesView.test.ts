@@ -64,3 +64,20 @@ it('keeps normal saving free of unknown-result warnings and submits per-item rem
  expect(h.save).toHaveBeenCalledWith(expect.objectContaining({order:expect.objectContaining({lines:[expect.objectContaining({remark:'每箱独立贴标'})]})}))
  resolve(order);await flushPromises()
 })
+
+
+it('shows every purchase item with aligned quantity and remark rows without expanding',async()=>{
+ const lines=Array.from({length:4},(_,i)=>({...order.lines[0],id:`line-${i}`,itemName:`合成商品${i+1}`,orderedQuantity:10+i,remark:`备注${i+1}`}))
+ h.page.mockResolvedValue({items:[{...order,lines},{...order,id:'o2',lines:[]}],total:2})
+ const w=await setup()
+ const rows=w.findAll('.purchase-grouped-table tbody tr')
+ expect(rows).toHaveLength(5)
+ lines.forEach((line,i)=>{
+  expect(rows[i]!.get('.purchase-group-product').text()).toContain(line.itemName)
+  expect(rows[i]!.get('.purchase-group-quantity').text()).toBe(`${line.orderedQuantity} 个`)
+  expect(rows[i]!.get('.purchase-group-note').text()).toBe(line.remark)
+ })
+ expect(rows[0]!.findAll('[rowspan]').every(cell=>cell.attributes('rowspan')==='4')).toBe(true)
+ expect(rows[4]!.get('[rowspan]').attributes('rowspan')).toBe('1')
+ expect(w.text()).not.toContain('展开全部')
+})

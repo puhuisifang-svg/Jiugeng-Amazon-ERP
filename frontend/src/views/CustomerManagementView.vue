@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import CustomerProductGroupTable from '@/components/CustomerProductGroupTable.vue'
+import CustomerOrderEditor from '@/components/CustomerOrderEditor.vue'
+import { ordersApi, type OrderInput } from '@/api/orders'
+import { createRequestId } from '@/utils/requestId'
 import RowMoreActions from '@/components/RowMoreActions.vue'
 import '@/styles/businessWorkbench.css'
 import UnsavedChangesDialog from '@/components/UnsavedChangesDialog.vue'
@@ -16,7 +20,7 @@ import ListPagination from '@/components/ListPagination.vue'
 const listSize = ref(20)
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, RouterLink, useRoute } from 'vue-router'
-import { customersApi, customerAddresses, type Customer, type CustomerInput, type CustomerProduct, type CustomerProductInput, type CustomerStatus, type InvoiceTitle } from '@/api/customers'
+import { customersApi, customerAddresses, type Customer, type CustomerInput, type CustomerProduct, type CustomerProductInput, type CustomerProductGroup, type CustomerStatus, type InvoiceTitle } from '@/api/customers'
 import { type SkuListItemDto } from '@/api/domain'
 import { session } from '@/state/session'
 import AccessDialog from '@/components/AccessDialog.vue'
@@ -45,7 +49,7 @@ async function confirmDelete() {
   deleting.value = true; deleteError.value = ''
   try {
     await customersApi.deleteProduct(deleteTarget.value.id, deleteTarget.value.version)
-    deleteTarget.value = undefined; page.value = 0; success.value = '客户商品已删除，源产品及 SKU 保留。'; await load()
+    selectedProducts.value=selectedProducts.value.filter(id=>id!==deleteTarget.value?.id);deleteTarget.value = undefined; page.value = 0; success.value = '客户商品已删除，源产品及 SKU 保留。'; await load()
   } catch (e) { deleteError.value = message(e) }
   finally { deleting.value = false }
 }
@@ -83,6 +87,36 @@ async function openCustoms(item:CustomerProduct){await open(item);setProductTab(
 function addSkus(rows:SkuListItemDto[]){for(const sku of rows){if(!sku.variant.id||batchProducts.value.some(r=>r.sku.variant.id===sku.variant.id))continue;batchProducts.value.push({sku,form:{...blankProduct(),productId:sku.productId,variantId:sku.variant.id}})}skuPickerOpen.value=false}
 const activeCustomers = computed(() => customerOptions.value.filter(item => item.status === 'ACTIVE'))
 const currentCustomer = computed(() => customerOptions.value.find(item => item.id === customerFilter.value))
+const productGroups=ref<CustomerProductGroup[]>([]), totalChildren=ref(0), expandedGroups=ref<string[]>([])
+const selectedProducts=ref<string[]>([]), orderOpening=ref(false), orderSaving=ref(false), orderError=ref(''), orderKey=ref('')
+const orderSeed=ref<{customerId:string;products:CustomerProduct[]}>()
+const canOrder=computed(()=>session.canAccess(['orders.write']))
+function toggleGroup(id:string){expandedGroups.value=expandedGroups.value.includes(id)?expandedGroups.value.filter(value=>value!==id):[...expandedGroups.value,id]}
+function selectProducts(ids:string[],checked:boolean){
+  if(!canOrder.value || orderOpening.value || orderSaving.value)return
+  const next=checked?[...new Set([...selectedProducts.value,...ids])]:selectedProducts.value.filter(id=>!ids.includes(id))
+  if(next.length>100){error.value='每张订单最多选择 100 个商品，请减少勾选后再试。';return}
+  selectedProducts.value=next
+}
+async function batchOrder(){
+  if(orderOpening.value || orderSaving.value || !canOrder.value || !selectedProducts.value.length || currentCustomer.value?.status!=='ACTIVE')return
+  orderOpening.value=true;error.value='';orderError.value=''
+  const customerId=customerFilter.value, sequence=loadSequence
+  try{
+    const products=await customersApi.orderSelection(customerId,[...selectedProducts.value])
+    if(customerFilter.value!==customerId || sequence!==loadSequence)return
+    orderKey.value=createRequestId();orderSeed.value={customerId,products}
+  }catch(e){error.value=message(e)}finally{orderOpening.value=false}
+}
+async function saveBatchOrder(input:OrderInput){
+  if(orderSaving.value || !orderSeed.value || !canOrder.value)return
+  if(input.customerId!==orderSeed.value.customerId){orderError.value='请使用勾选商品所属的客户。';return}
+  orderSaving.value=true;orderError.value=''
+  try{
+    const saved=await ordersApi.save(undefined,input,orderKey.value)
+    orderSeed.value=undefined;selectedProducts.value=[];success.value=`客户订单 ${saved.orderNumber} 已创建并确认。`
+  }catch(e){orderError.value=message(e)}finally{orderSaving.value=false}
+}
 let loadSequence = 0, directorySequence = 0
 async function loadCustomers() {
   const sequence = ++directorySequence; customersLoading.value = true; customersError.value = ''
@@ -100,25 +134,34 @@ async function loadCustomers() {
   } catch (e) { if (sequence === directorySequence) customersError.value = message(e) }
   finally { if (sequence === directorySequence) customersLoading.value = false }
 }
-function changeCustomer() { productRows.value = []; total.value = 0; page.value = 0; query.value = ''; status.value = ''; void load() }
+function changeCustomer() { selectedProducts.value=[];expandedGroups.value=[];productGroups.value=[];productRows.value = []; total.value = 0; page.value = 0; query.value = ''; status.value = ''; void load() }
 function pickSku(row: SkuListItemDto) { selectedSku.value = row; productForm.productId = row.productId; productForm.variantId = row.variant.id ?? ''; addSkus([row]); skuPickerOpen.value = false }
 function message(exception: unknown) { return exception instanceof Error ? exception.message : '请求失败，请重试。' }
 async function load() {
   const sequence = ++loadSequence; loading.value = true; error.value = ''
-  if (isProduct.value && !customerFilter.value) { productRows.value = []; total.value = 0; loading.value = false; return }
+  if (isProduct.value && !customerFilter.value) { productRows.value = []; productGroups.value=[];totalChildren.value=0;total.value = 0; loading.value = false; return }
   try {
     const filters = { q: query.value.trim(), status: status.value, page: page.value, size: listSize.value }
-    const result = isProduct.value ? await customersApi.products({ ...filters, customerId: customerFilter.value }) : await customersApi.list(filters)
-    if (sequence !== loadSequence) return
-    if (isProduct.value) productRows.value = result.items as CustomerProduct[]
-    else customerRows.value = result.items as Customer[]
-    total.value = result.totalCount
+    if(isProduct.value){
+      const result=await customersApi.productGroups({...filters,customerId:customerFilter.value})
+      if(sequence!==loadSequence)return
+      productGroups.value=result.items;productRows.value=result.items.flatMap(group=>group.items.map(row=>row.product))
+      total.value=result.totalCount;totalChildren.value=result.totalChildCount
+      const rows=result.items.flatMap(group=>group.items)
+      const unavailable=new Set(rows.filter(row=>row.sourceStatus!=='ACTIVE'||row.product.status!=='ACTIVE'||row.product.customerStatus!=='ACTIVE').map(row=>row.product.id))
+      selectedProducts.value=selectedProducts.value.filter(id=>!unavailable.has(id))
+      if(filters.q)expandedGroups.value=[...new Set([...expandedGroups.value,...result.items.map(group=>group.productId)])]
+    }else{
+      const result=await customersApi.list(filters)
+      if(sequence!==loadSequence)return
+      customerRows.value=result.items;total.value=result.totalCount
+    }
   } catch (exception) {
-    if (sequence === loadSequence) { error.value = message(exception); customerRows.value = []; productRows.value = []; total.value = 0 }
+    if (sequence === loadSequence) { error.value = message(exception); customerRows.value = []; productRows.value = []; productGroups.value=[];totalChildren.value=0;total.value = 0 }
   }
   finally { if (sequence === loadSequence) loading.value = false }
 }
-function search() { page.value = 0; void load() }
+function search() { selectedProducts.value=[];expandedGroups.value=[];page.value = 0; void load() }
 function turnPage(delta: number) { page.value += delta; void load() }
 async function open(item?: Customer | CustomerProduct) {
   productTab.value='basic';customsRow.value=0;editingId.value = item?.id; discard.value = false; formError.value = ''; success.value = ''
@@ -177,6 +220,7 @@ async function save() {
 }
 watch(() => [props.kind, routeCustomerId.value], () => {
   query.value = ''; status.value = ''; page.value = 0; customerRows.value = []; productRows.value = []; total.value = 0
+  productGroups.value=[];selectedProducts.value=[];expandedGroups.value=[];totalChildren.value=0
   success.value = ''; loadSequence++; directorySequence++; customerFilter.value = ''; if (isProduct.value) void loadCustomers(); else void load()
 }, { immediate: true })
 watch(()=>[props.kind,route.query.editCustomer,route.query.section],async()=>{
@@ -187,7 +231,18 @@ watch(()=>[props.kind,route.query.editCustomer,route.query.section],async()=>{
 </script>
 
 <template>
-  <section class="page-stack customer-management business-workbench">
+  <section
+    class="page-stack customer-management business-workbench"
+    :class="{'customer-products-workspace':isProduct}"
+  >
+    <CustomerOrderEditor
+      v-if="orderSeed"
+      :seed="orderSeed"
+      :busy="orderSaving"
+      :error="orderError"
+      @close="!orderSaving && (orderSeed=undefined)"
+      @save="saveBatchOrder"
+    />
     <CustomerLabelTemplates
       v-if="templateCustomer"
       :customer-id="templateCustomer.id"
@@ -217,7 +272,7 @@ watch(()=>[props.kind,route.query.editCustomer,route.query.section],async()=>{
         v-model="customerFilter"
         v-single-select
         aria-label="当前客户"
-        :disabled="customersLoading"
+        :disabled="customersLoading || orderOpening"
         @change="changeCustomer"
       ><option value="">请选择客户</option><option
         v-for="customer in customerOptions"
@@ -246,6 +301,21 @@ watch(()=>[props.kind,route.query.editCustomer,route.query.section],async()=>{
       >
         {{ isProduct ? '新增客户商品' : '新增客户' }}
       </button>
+      <template v-if="isProduct && canOrder">
+        <button
+          type="button"
+          class="customer-batch-order"
+          :disabled="loading || orderOpening || !selectedProducts.length || currentCustomer?.status!=='ACTIVE'"
+          @click="batchOrder"
+        >
+          {{ orderOpening?'正在准备…':'批量下客户订单' }}
+        </button>
+        <span
+          class="customer-selection-summary"
+          :class="{'has-selection':selectedProducts.length>0}"
+          aria-live="polite"
+        ><template v-if="selectedProducts.length">已勾选 <strong>{{ selectedProducts.length }}</strong> 个商品</template><template v-else>勾选商品后可批量下单</template></span>
+      </template>
     </div>
     <form
       class="panel operation-form filter-panel supplier-filters filter-bar"
@@ -254,7 +324,7 @@ watch(()=>[props.kind,route.query.editCustomer,route.query.section],async()=>{
       <label>关键字<input
         v-model="query"
         maxlength="128"
-        :placeholder="isProduct ? '搜索 SKU、客户产品编码或特殊需求' : '搜索客户名称、1688账号、联系人或手机号'"
+        :placeholder="isProduct ? '搜索商品名称、客户 SKU、编码或特殊需求' : '搜索客户名称、1688账号、联系人或手机号'"
       ></label>
       <label>状态<select
         v-model="status"
@@ -282,18 +352,29 @@ watch(()=>[props.kind,route.query.editCustomer,route.query.section],async()=>{
         class="table-scroll"
       >
         <TableViewport>
-          <table class="data-table">
+          <CustomerProductGroupTable
+            v-if="isProduct"
+            :groups="productGroups"
+            :selected="selectedProducts"
+            :expanded="expandedGroups"
+            :selectable="canOrder"
+            :writable="writable"
+            :deletable="session.canAccess(['customers.delete'])"
+            :busy="orderOpening || deleting"
+            @select="selectProducts"
+            @expand="toggleGroup"
+            @edit="open"
+            @customs="openCustoms"
+            @labels="showLegacyLabels=false;labelProduct=$event"
+            @delete="requestDelete"
+          />
+          <table
+            v-else
+            class="data-table"
+          >
             <thead>
               <tr v-if="!isProduct">
                 <th>客户名称</th><th>1688账号</th><th>联系人</th><th>手机号</th><th>微信</th><th>收货地址</th><th>备注</th><th>状态</th><th class="customer-actions">
-                  操作
-                </th>
-              </tr>
-              <tr v-else>
-                <th>产品图片</th><th>产品名称 / SKU</th><th>供货价（人民币）</th><th>客户产品编码</th><th>产品特殊需求</th><th>状态</th><th
-                  v-if="isProduct || writable || session.canAccess(['customers.delete'])"
-                  class="customer-actions"
-                >
                   操作
                 </th>
               </tr>
@@ -370,64 +451,6 @@ watch(()=>[props.kind,route.query.editCustomer,route.query.section],async()=>{
                 </td>
               </tr>
             </tbody>
-            <tbody v-else>
-              <tr
-                v-for="item in productRows"
-                :key="item.id"
-              >
-                <td>
-                  <ShipmentProductImage
-                    :product-id="item.productId"
-                    :variant-id="item.variantId"
-                    :alt="item.productName"
-                  />
-                </td>
-                <td>{{ item.productName }}<small>SKU：{{ item.skuCode || '未维护' }}</small></td><td class="customer-price">
-                  {{ item.supplyPrice == null ? '未定价' : `¥${Number(item.supplyPrice).toFixed(2)}` }} / {{ item.priceUnit }}
-                </td><td>{{ item.customerProductCode || '—' }}</td><td class="customer-long-text business-note">
-                  {{ item.requirements || '—' }}
-                </td><td>
-                  <span
-                    class="business-status"
-                    :data-state="item.status"
-                  >{{ item.status === 'ACTIVE' ? '启用' : '停用' }}</span>
-                </td><td
-                  v-if="isProduct || writable || session.canAccess(['customers.delete'])"
-                  class="customer-actions"
-                >
-                  <button
-                    v-if="writable"
-                    type="button"
-                    @click="open(item)"
-                  >
-                    编辑
-                  </button>
-                  <RowMoreActions :label="`${item.productName}更多操作`">
-                    <button
-                      type="button"
-                      @click="showLegacyLabels = false; labelProduct = item"
-                    >
-                      商品标签
-                    </button>
-                    <button
-                      type="button"
-                      @click="openCustoms(item)"
-                    >
-                      报关资料
-                    </button>
-                    <button
-                      v-if="session.canAccess(['customers.delete'])"
-                      type="button"
-                      class="business-danger"
-                      :disabled="deleting"
-                      @click="requestDelete(item)"
-                    >
-                      删除
-                    </button>
-                  </RowMoreActions>
-                </td>
-              </tr>
-            </tbody>
           </table>
         </TableViewport>
       </div>
@@ -443,7 +466,14 @@ watch(()=>[props.kind,route.query.editCustomer,route.query.section],async()=>{
         :total="total"
         :disabled="loading"
         @update:page="turnPage($event - 1 - page)"
-      />
+      >
+        <template
+          v-if="isProduct"
+          #summary
+        >
+          共 {{ total }} 个父体 · {{ totalChildren }} 个子体
+        </template>
+      </ListPagination>
     </article>
     <AccessDialog
       v-if="labelProduct"
@@ -1060,4 +1090,21 @@ small { display: block; margin-top: 6px; color: #68758c; }
 
 <style scoped>
 .customer-product-basic{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;border:0;padding:0;margin:0;min-width:0}.customer-customs-pane{min-width:0}.customer-customs-pane :deep(.customs-fields){padding:0}.customer-customs-pane>label{display:block;max-width:360px;margin-bottom:12px}@media(max-width:700px){.customer-product-basic{grid-template-columns:minmax(0,1fr)}}
+</style>
+
+<style scoped>
+.customer-management .customer-batch-order:not(:disabled){background:#21834a;border-color:#21834a;color:#fff}
+#app .customer-products-workspace .customer-batch-order:disabled{background:#f0f2f5;border-color:#e1e5eb;color:#8c98a8;opacity:1;cursor:not-allowed}
+#app .customer-products-workspace .customer-selection-summary{color:#8a96a7;font-size:12px;min-height:24px;display:flex;align-items:center;gap:4px}
+#app .customer-products-workspace .customer-selection-summary.has-selection{color:#526781}
+.customer-selection-summary strong{display:inline-grid;place-items:center;min-width:24px;padding:1px 5px;border-radius:4px;background:#eaf2ff;color:#2864c5;font-variant-numeric:tabular-nums}
+.customer-management .material-toolbar{flex-wrap:wrap}
+#app .customer-products-workspace .customer-workspace-selector{background:#f8fafc;border-color:#e1e7ef;border-radius:6px}
+#app .customer-products-workspace .customer-workspace-selector>span{margin-left:auto;color:#8491a3}
+@media(max-width:640px){
+ #app .customer-products-workspace .customer-workspace-selector>span{display:none}
+ #app .customer-products-workspace .customer-workspace-selector label{width:100%;min-width:0}
+ .customer-products-workspace .customer-workspace-selector :deep(.single-select-trigger){flex:1;min-width:0;width:0;max-width:none}
+ #app .customer-products-workspace .customer-selection-summary{flex-basis:100%;margin-left:0}
+}
 </style>

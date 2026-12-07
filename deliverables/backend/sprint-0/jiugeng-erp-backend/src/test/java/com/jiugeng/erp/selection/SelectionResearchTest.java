@@ -49,14 +49,14 @@ class SelectionResearchTest {
             mvc.perform(put(base(id)+"/research").header("Authorization",token).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(research))).andExpect(status().isOk()).andExpect(jsonPath("$.weightedScore").value(80));
             mvc.perform(post(base(id)+"/transition").header("Authorization",token).contentType(MediaType.APPLICATION_JSON).content("{\"version\":3,\"status\":\"REVIEWING\"}")).andExpect(status().isOk());
             mvc.perform(post(base(id)+"/transition").header("Authorization",token).contentType(MediaType.APPLICATION_JSON).content("{\"version\":4,\"status\":\"APPROVED\"}")).andExpect(status().isOk());
-            assertThat(jdbc.queryForObject("SELECT selection_research_json FROM product_development WHERE id=?",String.class,id)).contains("Proceed with prototype",estimate);
+            assertThat(jdbc.queryForObject("SELECT document_json FROM development_project WHERE candidate_id=?",String.class,id)).contains("Proceed with prototype",estimate);
             mvc.perform(put(base(id)+"/research").header("Authorization",token).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(new SelectionResearch.Research(5L,"change","","","PENDING","",research.criteria(),estimate,"")))).andExpect(status().isConflict());
             mvc.perform(post(base(id)+"/notes").header("Authorization",token).contentType(MediaType.APPLICATION_JSON).content("{\"content\":\"Append after approval\"}")).andExpect(status().isOk());
             mvc.perform(get(base(id)+"/research")).andExpect(status().isUnauthorized());
             long deletionVersion=jdbc.queryForObject("SELECT version FROM selection_candidate WHERE id=?",Long.class,id);
             mvc.perform(delete("/api/v1/selection/workbench/"+id).param("version",""+deletionVersion).header("Authorization",token)).andExpect(status().isOk());
-            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM product_development WHERE candidate_id=?",Long.class,id)).isEqualTo(1);
-            assertThat(jdbc.queryForObject("SELECT selection_research_json FROM product_development WHERE id=?",String.class,id)).contains("Proceed with prototype");
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM development_project WHERE candidate_id=?",Long.class,id)).isEqualTo(1);
+            assertThat(jdbc.queryForObject("SELECT document_json FROM development_project WHERE candidate_id=?",String.class,id)).contains("Proceed with prototype");
         }finally{jdbc.update("DELETE FROM product_development WHERE id=?",id);jdbc.update("DELETE FROM selection_candidate WHERE id=?",id);}
     }
     @Test void candidateDeletionPreservesHistoryAndAllowsReaddingAsin() throws Exception {

@@ -1,3 +1,16 @@
+## ERP-122–126 发布及 Apify 启用闭环（2026-12-08）
+
+当前应用已上线并启用生产 Apify；下方“未提交／待安装／待发布／pending_activation”等段落仅为阶段历史，以本节为准。
+
+- 累计 [PR #47](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/pull/47) 已合入；应用与双公网入口版本均为 `9399ad09f8091be46ed6c9ff7e66952b7ee7ef46`。
+- [Production 47971059537](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/actions/runs/47971059537) completed/success，实际 Deploy through restricted SSH command 成功（02:32:17–02:34:26 UTC）。release result `ok:true, issues:[]`，备份、健康、迁移检查全通过，V115存在；HTTPS与IP8081启用后独立复核均HTTP200同SHA。
+- 上传83,054,266字节，transfer78.901秒，发布客户端elapsed117.48秒；80块、1次状态查询、0次重试。上述不是整个工作流总耗时；缓存命中本次未单独核验，不据此推断。短信accepted仅表示供应商受理，不表示手机送达；未重复发送。
+- 主机十工具已受控安装、候选新CLI及Production预检通过。生产供应商配置存在性、格式及运行加载均有检查，不代表每次外部API必定成功。
+- Apify云助手 `t-bj075fcll1faqkg` 于10:39:39–10:40:07 CST完成（回执27秒、Exit0），持部署锁且无receiver活动；V115及新host_checks/assess先通过。备份 `/srv/jiugeng/recovery/erp125-activate-20261208T023940Z/backend.env.before`；仅开关false变true，其他env字节不变、root0600，受控重启一次。原产物保留 `/srv/jiugeng/releases/9399ad09f8091be46ed6c9ff7e66952b7ee7ef46`。
+- 运行进程enabled=true，每日US$1、商品US$0.03、店铺US$0.50、3页；新检查ok=true，11项checks全true，apify/kuaidi100均configured，ACTIVATION_OK。生产UTC12/8预算启用前后均0.0000/0条，未手动发起付费抓取。本地保持disabled，当日预算0，历史7条均SUCCEEDED，不跨日结转12/7预算；免费额度耗尽停止，不充值。
+- 脱敏证据仅留本地忽略目录：`.local/erp126-rollout/production-receipts/`、`.local/erp126-rollout/apify-activation-output.txt`。凭据、号码、配置全文不入Git。启用验证不冒称生产真实抓取或物流真实轨迹验收，仍受每日预算及已有业务验收边界约束。
+- 本轮最后只归档文档，不修改应用，不为文档SHA重发Production或短信。主机操作槽已明确交还PJM，后续本地开发写槽另行协调。
+
 ## ERP-126 获准发布并完成统一门禁（2026-12-08）
 
 用户授权上线。分支 `feature/ERP-126-provider-config-contract`，基线 `b5dba64a4a44c4bb22c6db00ad72f9137c098b9c`，13个本任务文件未提交；完整发布工具测试62项通过，shell语法/actionlint/diff检查通过，应用和工作流未改。PJM接管提交/合并/发布；Codex在另行独占主机槽内协助安装10项审定工具，安装及新CLI候选预检均尚未执行，不能提前合并或沿用旧预检结论。见[发布交接追加](../../deliverables/pjm/ERP126_PROVIDER_CONFIG_CONTRACT_LOCAL_2026-12-08.md#正式发布交接2026-12-08)。下方本地待授权/待全工具门禁为历史阶段。

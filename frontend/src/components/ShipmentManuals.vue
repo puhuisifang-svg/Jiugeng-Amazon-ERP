@@ -2,11 +2,14 @@
 import { ref, watch } from 'vue'
 import { catalogApi, type SkuDocument } from '@/api/catalog'
 import type { ProductDetailDto } from '@/api/domain'
+import ShipmentDocumentPreview from './ShipmentDocumentPreview.vue'
 const props = defineProps<{ product: ProductDetailDto | undefined; variantId?: string | null | undefined }>()
 const files = ref<Array<{ variantId: string; sku: string; document: SkuDocument }>>([])
-const error = ref(''); const busy = ref(false); const loading = ref(false)
+const error = ref(''); const loading = ref(false)
+const preview = ref<SkuDocument>()
+const previewLoader = ref<(signal: AbortSignal) => Promise<Blob>>()
 watch(() => [props.product, props.variantId] as const, async ([product, variantId], _old, cleanup) => {
-  files.value = []; error.value = ''; loading.value = false
+  preview.value = undefined; files.value = []; error.value = ''; loading.value = false
   if (!product || !variantId) return
   let active = true; cleanup(() => { active = false }); loading.value = true
   try {
@@ -15,12 +18,11 @@ watch(() => [props.product, props.variantId] as const, async ([product, variantI
   } catch { if (active) error.value = '说明书加载失败，请刷新重试。' }
   finally { if (active) loading.value = false }
 }, { immediate: true })
-async function download(file: typeof files.value[number]) {
-  if (!props.product) return
-  busy.value = true; error.value = ''
-  try { await catalogApi.downloadDocument(props.product.id, file.variantId, file.document) }
-  catch { error.value = '说明书下载失败，请重试。' }
-  finally { busy.value = false }
+function open(file: typeof files.value[number]) {
+  if (!props.product || preview.value) return
+  const productId = props.product.id
+  previewLoader.value = signal => catalogApi.documentBlob(productId, file.variantId, file.document.id, signal)
+  preview.value = file.document
 }
 </script>
 <template>
@@ -35,10 +37,10 @@ async function download(file: typeof files.value[number]) {
       :key="file.document.id"
       type="button"
       class="shipment-file-link"
-      :disabled="busy"
-      @click="download(file)"
+      :title="file.document.fileName"
+      @click="open(file)"
     >
-      ↓ {{ file.sku }} · {{ file.document.fileName }}
+      {{ file.document.fileName }}
     </button>
     <p
       v-if="error"
@@ -47,5 +49,11 @@ async function download(file: typeof files.value[number]) {
     >
       {{ error }}
     </p>
+    <ShipmentDocumentPreview
+      v-if="preview && previewLoader"
+      :file-name="preview.fileName"
+      :load-blob="previewLoader"
+      @close="preview = undefined"
+    />
   </div>
 </template>

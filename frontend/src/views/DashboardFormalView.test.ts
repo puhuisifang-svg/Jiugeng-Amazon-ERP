@@ -9,6 +9,37 @@ vi.mock('vue-router', () => ({ onBeforeRouteLeave:vi.fn(), RouterLink: { name:'R
 describe('DashboardView in formal mode', () => {
   afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers() })
 
+  it('does not periodically reload any home tab and still supports manual refresh', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })))
+    const base = { totalCount: 0, truncated: false, businessDate: '2026-10-29', generatedAt: '', items: [] }
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => base })
+    vi.stubGlobal('fetch', fetchMock)
+    const { purchaseManagementApi } = await import('@/api/purchaseManagement')
+    const { default: DashboardView } = await import('./DashboardView.vue')
+    const wrapper = mount(DashboardView)
+    try {
+      await flushPromises()
+      expect(fetchMock).toHaveBeenCalledTimes(3)
+      for (const tab of ['today-shipments', 'pending-shipments', 'pending-products', 'pending-purchases']) {
+        await wrapper.get(`#tab-${tab}`).trigger('click')
+        await flushPromises()
+        const homeCalls = fetchMock.mock.calls.length
+        const purchaseCalls = vi.mocked(purchaseManagementApi.page).mock.calls.length
+        await vi.advanceTimersByTimeAsync(120_000)
+        await flushPromises()
+        expect(fetchMock).toHaveBeenCalledTimes(homeCalls)
+        expect(purchaseManagementApi.page).toHaveBeenCalledTimes(purchaseCalls)
+      }
+      const homeCalls = fetchMock.mock.calls.length
+      const purchaseCalls = vi.mocked(purchaseManagementApi.page).mock.calls.length
+      await wrapper.get('.page-actions button').trigger('click')
+      await flushPromises()
+      expect(fetchMock).toHaveBeenCalledTimes(homeCalls + 3)
+      expect(purchaseManagementApi.page).toHaveBeenCalledTimes(purchaseCalls + 1)
+    } finally { wrapper.unmount() }
+  })
+
   it('links approved development rows and production management', async () => {
     vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })))
     const base = { totalCount: 0, truncated: false, businessDate: '2026-10-29', generatedAt: '', items: [] }
@@ -42,7 +73,7 @@ describe('DashboardView in formal mode', () => {
     expect(wrapper.text()).toContain('1,200 套')
     expect(wrapper.text()).toContain('仅展示前 10 条')
     expect(wrapper.text()).toContain('当日安排，不代表已确认出库')
-    expect(wrapper.findAll('th').map(th => th.text())).toEqual(['', '产品图片', '产品名称 / SKU', '发货数量', '发货箱数', '备注', '商品标签', '外箱标签', '说明书下载'])
+    expect(wrapper.findAll('th').map(th => th.text())).toEqual(['', '产品图片', '产品名称 / SKU', '发货数量', '发货箱数', '备注', '标签 / 说明书'])
     wrapper.unmount()
   })
 })

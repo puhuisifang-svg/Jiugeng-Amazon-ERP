@@ -25,7 +25,7 @@ import { dashboardApi, type DashboardHistoryEvent, type DashboardItem, type Dash
 import { domainApi, type ProductDetailDto } from '@/api/domain'
 import AuthenticatedDashboardImage from '@/components/AuthenticatedDashboardImage.vue'
 import ShipmentProductImage from '@/components/ShipmentProductImage.vue'
-import ShipmentFiles from '@/components/ShipmentFiles.vue'
+import ShipmentDocuments from '@/components/ShipmentDocuments.vue'
 import CustomerProductImage from '@/components/CustomerProductImage.vue'
 import ShipmentCustomerPicker from '@/components/ShipmentCustomerPicker.vue'
 import type { CustomerProduct } from '@/api/customers'
@@ -40,6 +40,7 @@ async function closeOrderArrange(){orderArrangeOpen.value=false;if(route?.query.
 async function orderArrangementSaved(){await closeOrderArrange();await load();success.value='已按客户订单新增待发货，发货进度将同步到订单。'}
 const formal = runtimeConfig.authMode === 'password'
 const items = ref<DashboardItem[]>([]); const products = ref<ProductDetailDto[]>([])
+const documentProducts = ref<ProductDetailDto[]>([])
 const loading = ref(true); const saving = ref(false); const error = ref(''); const success = ref('')
 const page = ref(0); const totalPages = ref(0); const total = ref(0); const editing = ref<DashboardItem | null>(null)
 const filters = reactive({ keyword: '', status: props.kind === 'today-shipments' ? 'ACTIVE' : '', from: '', to: '' })
@@ -281,7 +282,10 @@ watch(() => [props.kind, route?.query.orderId], () => {
 })
 onMounted(async () => {
   if (!formal) { loading.value = false; return }
-  if (!isProduct.value) products.value = (await domainApi.products()).items.filter(item => item.status !== 'DISABLED')
+  if (!isProduct.value) {
+    documentProducts.value = (await domainApi.products()).items
+    products.value = documentProducts.value.filter(item => item.status !== 'DISABLED')
+  }
   await load()
 })
 </script>
@@ -637,10 +641,8 @@ onMounted(async () => {
                     >
                   </th><th>{{ kind === 'today-shipments' ? '发货日期' : kind === 'pending-shipments' ? '计划发货日期' : '预计完成日期' }}</th><th>产品图片</th><th>产品</th><th v-if="kind === 'pending-shipments'">
                     最晚发货日期
-                  </th><th>数量</th><th>箱数</th><th>备注</th><th v-if="kind === 'today-shipments'">
-                    商品标签
-                  </th><th v-if="kind === 'today-shipments'">
-                    外箱标签
+                  </th><th>数量</th><th>箱数</th><th>备注</th><th v-if="kind !== 'pending-products'">
+                    标签 / 说明书
                   </th><th>状态</th><th>更新时间</th><th :class="{ 'shipping-actions-cell': !isProduct }">
                     操作
                   </th>
@@ -689,21 +691,15 @@ onMounted(async () => {
                     {{ 'latestShipAt' in item ? localDate(item.latestShipAt) : '—' }}
                   </td><td>{{ ('expectedQuantity' in item ? item.expectedQuantity : item.quantity).toLocaleString() }} {{ shipmentUnit(item.quantityUnit) }}</td><td>{{ 'boxCount' in item ? item.boxCount : '—' }}</td><td class="shipment-remark">
                     {{ item.remark || '—' }}
-                  </td><td v-if="kind === 'today-shipments'">
-                    <ShipmentFiles
-                      :key="`${item.id}:${'variantId' in item ? item.variantId : ''}:${'customerProduct' in item ? item.customerProduct?.id : ''}:LABEL`"
+                  </td><td v-if="kind !== 'pending-products'">
+                    <ShipmentDocuments
+                      :key="`${item.id}:${'variantId' in item ? item.variantId : ''}:${'customerProduct' in item ? item.customerProduct?.id : ''}`"
                       :shipment-id="item.id"
-                      scope="today-shipments"
-                      kind="LABEL"
-                      :editable="item.status === 'ACTIVE' && 'variantId' in item && !!item.variantId && 'customerProduct' in item && !!item.customerProduct"
-                    />
-                  </td><td v-if="kind === 'today-shipments'">
-                    <ShipmentFiles
-                      :key="`${item.id}:${'variantId' in item ? item.variantId : ''}:${'customerProduct' in item ? item.customerProduct?.id : ''}:CARTON_LABEL`"
-                      :shipment-id="item.id"
-                      scope="today-shipments"
-                      kind="CARTON_LABEL"
-                      :editable="item.status === 'ACTIVE' && 'variantId' in item && !!item.variantId && 'customerProduct' in item && !!item.customerProduct"
+                      :scope="kind"
+                      :product="documentProducts.find(product => 'productId' in item && product.id === item.productId)"
+                      :variant-id="'variantId' in item ? item.variantId : undefined"
+                      :editable="kind === 'today-shipments' && item.status === 'ACTIVE' && 'variantId' in item && !!item.variantId && 'customerProduct' in item && !!item.customerProduct"
+                      product-error="无法读取说明书"
                     />
                   </td><td>{{ statusLabel(item.status) }}</td><td>{{ localDateTime(item.updatedAt) }}</td><td
                     class="table-actions"

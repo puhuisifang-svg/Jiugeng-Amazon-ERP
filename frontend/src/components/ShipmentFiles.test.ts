@@ -3,17 +3,18 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import ShipmentFiles from './ShipmentFiles.vue'
 import ShipmentManuals from './ShipmentManuals.vue'
 import ShipmentProductImage from './ShipmentProductImage.vue'
+import ShipmentDocumentPreview from './ShipmentDocumentPreview.vue'
 import { dashboardApi } from '@/api/dashboard'
 import { catalogApi } from '@/api/catalog'
 import type { ProductDetailDto } from '@/api/domain'
-vi.mock('@/api/dashboard', () => ({ dashboardApi: { documents: vi.fn(), uploadDocument: vi.fn(), downloadDocument: vi.fn() } }))
-vi.mock('@/api/catalog', () => ({ catalogApi: { documents: vi.fn(), downloadDocument: vi.fn() } }))
+vi.mock('@/api/dashboard', () => ({ dashboardApi: { documents: vi.fn(), uploadDocument: vi.fn(), downloadDocument: vi.fn(), documentBlob: vi.fn() } }))
+vi.mock('@/api/catalog', () => ({ catalogApi: { documents: vi.fn(), downloadDocument: vi.fn(), documentBlob: vi.fn() } }))
 const file = { id: 'd1', kind: 'LABEL' as const, fileName: '标签.pdf', byteSize: 10, uploadedAt: '' }
 describe('shipment files and previews', () => {
   beforeEach(() => { vi.clearAllMocks(); vi.mocked(dashboardApi.documents).mockResolvedValue([]) })
-  it('uploads labels and downloads from their shipment', async () => {
+  it('uploads labels and opens an authenticated preview by default', async () => {
     vi.mocked(dashboardApi.uploadDocument).mockResolvedValue(file)
-    const wrapper = mount(ShipmentFiles, { props: { shipmentId: 't1', scope: 'today-shipments', kind: 'LABEL', editable: true } })
+    const wrapper = mount(ShipmentFiles, { props: { shipmentId: 't1', scope: 'today-shipments', kind: 'LABEL', editable: true }, global: { stubs: { ShipmentDocumentPreview: true } } })
     await flushPromises()
     const input = wrapper.get('input'); const upload = new File(['%PDF-test'], '标签.pdf', { type: 'application/pdf' })
     Object.defineProperty(input.element, 'files', { value: [upload], configurable: true })
@@ -21,7 +22,11 @@ describe('shipment files and previews', () => {
     expect(dashboardApi.uploadDocument).toHaveBeenCalledWith('t1', 'LABEL', upload)
     expect(wrapper.text()).toContain('标签上传成功')
     await wrapper.get('.shipment-file-link').trigger('click'); await flushPromises()
-    expect(dashboardApi.downloadDocument).toHaveBeenCalledWith('today-shipments', 't1', file)
+    expect(dashboardApi.downloadDocument).not.toHaveBeenCalled()
+    const preview = wrapper.getComponent(ShipmentDocumentPreview)
+    const signal = new AbortController().signal
+    await preview.props('loadBlob')(signal)
+    expect(dashboardApi.documentBlob).toHaveBeenCalledWith('today-shipments', 't1', file.id, signal)
     wrapper.unmount()
   })
   it('reports failed reads and prevents empty uploads', async () => {
@@ -34,16 +39,19 @@ describe('shipment files and previews', () => {
     expect(wrapper.text()).toContain('文件不能为空')
     wrapper.unmount()
   })
-  it('reads product manuals with SKU labels and uses original download API', async () => {
+  it('reads only the selected SKU manual and opens an authenticated preview', async () => {
     const manual = { ...file, kind: 'MANUAL' as const, fileName: '说明书.pdf' }
     vi.mocked(catalogApi.documents).mockResolvedValue([manual])
     const product = { id: 'p1', variants: [{ id: 'v2', skuCode: 'SKU-2' }, { id: 'v1', skuCode: 'SKU-1' }] } as ProductDetailDto
-    const wrapper = mount(ShipmentManuals, { props: { product, variantId: 'v1' } }); await flushPromises()
+    const wrapper = mount(ShipmentManuals, { props: { product, variantId: 'v1' }, global: { stubs: { ShipmentDocumentPreview: true } } }); await flushPromises()
     expect(catalogApi.documents).toHaveBeenCalledTimes(1)
     expect(catalogApi.documents).toHaveBeenCalledWith('p1', 'v1', 'MANUAL')
-    expect(wrapper.text()).toContain('SKU-1 · 说明书.pdf')
+    expect(wrapper.text()).toContain('说明书.pdf')
     await wrapper.get('button').trigger('click'); await flushPromises()
-    expect(catalogApi.downloadDocument).toHaveBeenCalledWith('p1', 'v1', manual)
+    expect(catalogApi.downloadDocument).not.toHaveBeenCalled()
+    const signal = new AbortController().signal
+    await wrapper.getComponent(ShipmentDocumentPreview).props('loadBlob')(signal)
+    expect(catalogApi.documentBlob).toHaveBeenCalledWith('p1', 'v1', manual.id, signal)
     wrapper.unmount()
   })
   it('opens and closes product image preview', async () => {

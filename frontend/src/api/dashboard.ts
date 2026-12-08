@@ -100,6 +100,8 @@ export const dashboardApi = {
     link.href = url; link.download = document.fileName; window.document.body.append(link); link.click(); link.remove()
     window.setTimeout(() => URL.revokeObjectURL(url), 1000)
   },
+  documentBlob: async (scope: string, id: string, documentId: string, signal?: AbortSignal) =>
+    (await raw(`/v1/shipment-documents/${scope}/${encodeURIComponent(id)}/${encodeURIComponent(documentId)}/download`, { method: 'GET', ...(signal ? { signal } : {}) })).blob(),
   home: <T extends DashboardItem | DashboardHomeItem>(kind: WorklistKind) => apiRequest<HomeSlice<T>>(`/v1/dashboard/${kind}`),
   page: <T extends DashboardItem>(kind: WorklistKind, filters: Record<string, string | number | undefined>) => apiRequest<Page<T>>(`/v1/dashboard-maintenance/${kind}${qs(filters)}`),
   history: (kind: WorklistKind, id: string) => apiRequest<DashboardHistoryEvent[]>(`/v1/dashboard-maintenance/${kind}/${id}/history`),

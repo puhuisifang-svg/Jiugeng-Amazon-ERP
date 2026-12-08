@@ -53,6 +53,8 @@ export const catalogApi = {
     window.document.body.append(link); link.click(); link.remove()
     window.setTimeout(() => URL.revokeObjectURL(url), 1000)
   },
+  documentBlob: async (productId: string, variantId: string, documentId: string, signal?: AbortSignal) =>
+    (await request(`${documentPath(productId, variantId)}/${encodeURIComponent(documentId)}/download`, { method: 'GET', ...(signal ? { signal } : {}) })).blob(),
   uploadImage: async (purpose: CatalogImagePurpose, file: File, progress?: UploadProgress) => {
     const body = new FormData(); body.set('purpose', purpose); body.set('file', file)
     const session = getSessionToken() ?? ''

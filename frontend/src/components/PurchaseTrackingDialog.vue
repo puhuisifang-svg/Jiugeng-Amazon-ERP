@@ -6,7 +6,7 @@ import {beijingDateTime} from '@/utils/dateTime'
 const props=defineProps<{orderId:string;shipment:ShipmentSummary}>()
 defineEmits<{close:[]}>()
 const result=ref<TrackingResult>(),error=ref(''),busy=ref(false),phone=ref(''),carrierCode=ref(''),showOptions=ref(false)
-const carriers=[['shunfeng','顺丰'],['zhongtong','中通'],['yuantong','圆通'],['shentong','申通'],['yunda','韵达'],['jtexpress','极兔'],['jd','京东'],['debangwuliu','德邦物流'],['debangkuaidi','德邦快递'],['youzhengguonei','邮政包裹'],['ems','EMS'],['huitongkuaidi','百世快递'],['baishiwuliu','百世快运'],['annengwuliu','安能物流'],['kuayue','跨越速运'],['ups','UPS'],['dhl','DHL'],['fedex','FedEx']]
+const carriers=[['shunfeng','顺丰'],['zhongtong','中通'],['yuantong','圆通'],['shentong','申通'],['yunda','韵达'],['jtexpress','极兔'],['jd','京东'],['debangwuliu','德邦物流'],['debangkuaidi','德邦快递'],['youzhengguonei','邮政包裹'],['ems','EMS'],['huitongkuaidi','百世快递'],['baishiwuliu','百世快运'],['annengwuliu','安能物流'],['yimidida','壹米滴答'],['youshuwuliu','优速物流'],['zhongtongkuaiyun','中通快运'],['shunfengkuaiyun','顺丰快运'],['kuayue','跨越速运'],['ups','UPS'],['dhl','DHL'],['fedex','FedEx']]
 let alive=true
 async function load(){
   if(busy.value)return
@@ -24,7 +24,7 @@ onMounted(load);onBeforeUnmount(()=>{alive=false;phone.value=''})
     @close="$emit('close')"
   >
     <div class="tracking-summary">
-      <div><strong>{{ shipment.carrier || '物流运单' }}</strong><p>{{ shipment.trackingNumber }}</p></div><span
+      <div><strong>{{ result?.carrier || shipment.carrier || '物流运单' }}</strong><p>{{ shipment.trackingNumber }}</p></div><span
         v-if="result"
         class="tracking-state"
       >{{ result.state }}</span>
@@ -43,12 +43,20 @@ onMounted(load);onBeforeUnmount(()=>{alive=false;phone.value=''})
     >
       {{ error }}
     </p>
+    <button
+      v-if="!showOptions"
+      type="button"
+      class="button-secondary"
+      @click="showOptions=true"
+    >
+      修改查询条件
+    </button>
     <form
       v-if="showOptions"
       class="tracking-options"
       @submit.prevent="load"
     >
-      <label>快递公司<select v-model="carrierCode"><option value="">按运单信息查询</option><option
+      <label>快递公司<select v-model="carrierCode"><option value="">按运单物流公司查询</option><option value="auto">仅按单号自动识别</option><option
         v-for="[code,name] in carriers"
         :key="code"
         :value="code"
@@ -58,7 +66,7 @@ onMounted(load);onBeforeUnmount(()=>{alive=false;phone.value=''})
         inputmode="numeric"
         maxlength="11"
         autocomplete="off"
-        placeholder="顺丰必填，其他按需填写"
+        placeholder="顺丰、中通等按物流商要求填写"
       ></label>
       <button
         type="submit"
@@ -87,7 +95,7 @@ onMounted(load);onBeforeUnmount(()=>{alive=false;phone.value=''})
           <time>{{ event.time }}</time><p>{{ event.context }}</p>
         </li>
       </ol>
-      <small class="tracking-hint">查询于 {{ beijingDateTime(result.queriedAt) }} · 快递100提供，结果缓存10分钟</small>
+      <small class="tracking-hint">查询于 {{ beijingDateTime(result.queriedAt) }} · 快递100提供，轨迹缓存10分钟，暂无轨迹1分钟后可重查</small>
     </template>
     <template #footer>
       <button

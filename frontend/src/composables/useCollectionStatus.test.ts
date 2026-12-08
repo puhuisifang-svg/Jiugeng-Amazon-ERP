@@ -8,18 +8,22 @@ vi.mock('@/api/client', () => ({ apiRequest: vi.fn() }))
 let next: CollectionState[], status: ReturnType<typeof useCollectionStatus>
 const completed = vi.fn(), updated = vi.fn()
 function row(targetId='s1', state='SUCCEEDED', createdAt='old'): CollectionState { return { targetId, status:state, createdAt, reason:null } }
-async function setup() {
- const wrapper=mount(defineComponent({setup(){status=useCollectionStatus('STORE',updated,completed);return()=>null}}))
+async function setup(kind: 'PRODUCT' | 'STORE' = 'STORE') {
+ const wrapper=mount(defineComponent({setup(){status=useCollectionStatus(kind,updated,completed);return()=>null}}))
  await flushPromises();return wrapper
 }
-beforeEach(()=>{vi.useFakeTimers();vi.clearAllMocks();next=[row()];vi.mocked(apiRequest).mockImplementation(async(path)=>path==='/v1/collection/status'?{sources:[{provider:'amazon-public-us',approved:true}]}:path.includes('/targets')?next:undefined)})
+beforeEach(()=>{vi.useFakeTimers();vi.clearAllMocks();next=[row()];vi.mocked(apiRequest).mockImplementation(async(path)=>path==='/v1/collection/status'?{sources:[{provider:'amazon-public-us',approved:true,kinds:['PRODUCT','STORE','WATCH_NOVELTY']}]}:path.includes('/targets')?next:undefined)})
 afterEach(()=>vi.useRealTimers())
 describe('manual collection feedback',()=>{
  it('recognizes Apify and distinguishes budget protection from collection errors',async()=>{
-  vi.mocked(apiRequest).mockImplementation(async(path)=>path==='/v1/collection/status'?{sources:[{provider:'apify-amazon-us',approved:true}]}:next)
+  vi.mocked(apiRequest).mockImplementation(async(path)=>path==='/v1/collection/status'?{sources:[{provider:'apify-amazon-us',approved:true,kinds:['PRODUCT']}]}:next)
   next=[{...row('s1','FAILED','new'),reason:'Apify今日采集额度已达到保护上限，请调整额度或明日重试'}]
-  const w=await setup();expect(status.enabled.value).toBe(true);expect(status.label('s1')).toBe('今日额度已用完')
+  const w=await setup('PRODUCT');expect(status.enabled.value).toBe(true);expect(status.label('s1')).toBe('今日预算已预留完')
   next=[{...row('s1','RETRY','new'),reason:'Apify正在采集'}];await status.refresh();expect(status.label('s1')).toBe('采集中…');expect(status.pending('s1')).toBe(true);w.unmount()
+ })
+ it('does not advertise Apify as an available store source',async()=>{
+  vi.mocked(apiRequest).mockImplementation(async path=>path==='/v1/collection/status'?{sources:[{provider:'apify-amazon-us',approved:true,kinds:['PRODUCT']}]}:[])
+  const w=await setup();expect(status.enabled.value).toBe(false);w.unmount()
  })
  it('keeps queued feedback over the previous completion and prevents duplicate submissions',async()=>{
   const w=await setup();await status.collect('s1')

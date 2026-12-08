@@ -12,6 +12,14 @@ class PurchaseTrackingController {
     private final JdbcClient jdbc;
     private final Kuaidi100Tracking tracking;
     PurchaseTrackingController(JdbcClient jdbc, Kuaidi100Tracking tracking) { this.jdbc=jdbc; this.tracking=tracking; }
+    record Identify(String trackingNumber) {}
+    @PostMapping("/{orderId}/tracking/identify")
+    @PreAuthorize("hasAuthority('purchases.write')")
+    Kuaidi100Tracking.Identification identify(@PathVariable String orderId,@RequestBody Identify input) {
+        if(jdbc.sql("SELECT COUNT(*) FROM purchase_order WHERE id=:id").param("id",orderId).query(Long.class).single()==0)
+            throw new PurchaseException(404,"PURCHASE_NOT_FOUND","采购单不存在");
+        return tracking.identify(input.trackingNumber());
+    }
     record Query(String carrierCode, String phone) {}
     @PostMapping("/{orderId}/shipments/{shipmentId}/tracking")
     @PreAuthorize("hasAuthority('purchases.read')")

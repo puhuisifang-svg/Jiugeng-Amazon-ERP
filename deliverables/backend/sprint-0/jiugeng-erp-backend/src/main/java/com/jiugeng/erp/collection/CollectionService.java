@@ -36,7 +36,7 @@ public class CollectionService {
     });}
     /** Business action: enqueue a bounded public-page read; never performs network I/O in the request. */
     public void enqueue(String kind,String targetId){
-        String preferred=adapter(ApifyAdapter.SOURCE,kind).isPresent()?ApifyAdapter.SOURCE:AmazonPublicAdapter.SOURCE;
+        String preferred=kind.equals("PRODUCT")&&adapter(ApifyAdapter.SOURCE,kind).isPresent()?ApifyAdapter.SOURCE:AmazonPublicAdapter.SOURCE;
         if(adapter(preferred,kind).isEmpty())return;
         tx.executeWithoutResult(s->{lock();var target=port(kind).prepare(targetId);
             var existing=schedules().stream().filter(v->v.kind().equals(kind)&&v.targetId().equals(targetId)).findFirst();
@@ -77,9 +77,13 @@ public class CollectionService {
     /** Called periodically; network collection happens outside transactions. Leases are fenced at result commit. */
     public void tick(){
         tx.executeWithoutResult(s->{lock();Instant now=Instant.now();
-            for(Schedule old:schedules())if(old.enabled()&&old.provider().equals(AmazonPublicAdapter.SOURCE)&&adapter(ApifyAdapter.SOURCE,old.kind()).isPresent()) {
-                jdbc.sql("UPDATE collection_schedule SET provider=:provider,version=version+1 WHERE id=:id").param("provider",ApifyAdapter.SOURCE).param("id",old.id()).update();
-                jdbc.sql("UPDATE collection_job SET status='CANCELLED',reason='已切换至Apify采集' WHERE schedule_id=:id AND status IN ('QUEUED','RETRY','RUNNING')").param("id",old.id()).update();
+            for(Schedule old:schedules())if(old.enabled()) {
+                String next=old.provider();
+                if(old.provider().equals(ApifyAdapter.SOURCE)&&!old.kind().equals("PRODUCT"))next=AmazonPublicAdapter.SOURCE;
+                else if(old.provider().equals(AmazonPublicAdapter.SOURCE)&&old.kind().equals("PRODUCT")&&adapter(ApifyAdapter.SOURCE,"PRODUCT").isPresent())next=ApifyAdapter.SOURCE;
+                if(next.equals(old.provider()))continue;
+                jdbc.sql("UPDATE collection_schedule SET provider=:provider,version=version+1,manual_requested=TRUE WHERE id=:id").param("provider",next).param("id",old.id()).update();
+                jdbc.sql("UPDATE collection_job SET status='CANCELLED',reason='采集来源已调整',lease_token=NULL WHERE schedule_id=:id AND status IN ('QUEUED','RETRY','RUNNING')").param("id",old.id()).update();
             }
             jdbc.sql("UPDATE collection_job SET status=CASE WHEN attempts>=4 THEN 'FAILED' ELSE 'RETRY' END,reason='执行租约过期',available_at=:now,lease_token=NULL WHERE status='RUNNING' AND lease_until<:now").param("now",Timestamp.from(now)).update();
             for(Schedule schedule:schedules()){
@@ -94,7 +98,7 @@ public class CollectionService {
             }
         });
         Claim claim=tx.execute(s->{lock();var now=Timestamp.from(Instant.now());
-            var id=jdbc.sql("SELECT j.id FROM collection_job j JOIN collection_schedule s ON s.id=j.schedule_id WHERE j.status IN ('QUEUED','RETRY') AND j.available_at<=:now ORDER BY CASE WHEN s.kind='WATCH_NOVELTY' THEN 1 ELSE 0 END,j.available_at,j.id LIMIT 1").param("now",now).query(String.class).optional();
+            var id=jdbc.sql("SELECT j.id FROM collection_job j JOIN collection_schedule s ON s.id=j.schedule_id WHERE j.status IN ('QUEUED','RETRY') AND j.available_at<=:now ORDER BY CASE WHEN s.kind='PRODUCT' THEN 0 WHEN s.kind='STORE' THEN 1 ELSE 2 END,j.available_at,j.id LIMIT 1").param("now",now).query(String.class).optional();
             if(id.isEmpty())return null;
             Job job=jdbc.sql("SELECT * FROM collection_job WHERE id=:id").param("id",id.get()).query((r,n)->new Job(r.getString("id"),r.getString("schedule_id"),r.getLong("schedule_version"),r.getLong("target_version"),r.getString("status"),r.getInt("attempts"),r.getString("reason"))).single();
             if(job==null)return null;
@@ -139,7 +143,7 @@ public class CollectionService {
             if(!retry)notify(claim,"采集失败，请核查来源和授权");
         });}
     }
-    private Optional<CollectionAdapter> adapter(String provider,String kind){return adapters.stream().filter(a->a.provider().equals(provider)&&a.approved()&&a.kinds().contains(kind)).findFirst();}
+    private Optional<CollectionAdapter> adapter(String provider,String kind){if(ApifyAdapter.SOURCE.equals(provider)&&!kind.equals("PRODUCT"))return Optional.empty();return adapters.stream().filter(a->a.provider().equals(provider)&&a.approved()&&a.kinds().contains(kind)).findFirst();}
     private CollectionTarget port(String kind){return targets.stream().filter(t->t.kind().equals(kind)).findFirst().orElseThrow(()->error(400,"不支持的监控对象"));}
     static long leaseSeconds(String provider,String kind){return AmazonPublicAdapter.SOURCE.equals(provider)&&"STORE".equals(kind)?AmazonPublicAdapter.STORE_LEASE_SECONDS:300;}
     private boolean owns(Claim claim){return jdbc.sql("SELECT COUNT(*) FROM collection_job WHERE id=:id AND status='RUNNING' AND lease_token=:lease AND lease_until>=:now").param("id",claim.job().id()).param("lease",claim.lease()).param("now",Timestamp.from(Instant.now())).query(Long.class).single()>0;}

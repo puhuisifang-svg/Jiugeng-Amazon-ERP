@@ -414,7 +414,7 @@ the file a root-owned private regular file (0600 recommended), not a symlink.
 
 - `CONFIG_MISSING`: supply the listed key through the administrator channel.
 - `CONFIG_INVALID`: fix syntax/type/range; do not retry deployment unchanged.
-  Positive limits must not exceed daily US$1, product US$0.03, store US$0.50,
+  Positive limits must not exceed daily US$3 (authorized 2026-12-08), product US$0.03, store US$0.50,
   pages 3. Changing these maxima requires a separate reviewed authorization.
 - `CONFIG_SOURCE` / `CONFIG_FILE`: review file safety, misspelled provider keys,
   or unsupported Spring/JVM overrides; never bypass the storage/backup guard.
@@ -452,3 +452,57 @@ code with production credentials. Hold the release until missing requirements ha
 owners and verified remediation; do not disable mandatory checks. Configuration
 changes must be provisioned before the candidate preflight; success evidence must
 match the candidate SHA and be rerun when requirements or host state change.
+
+
+## ERP-127/128 tracking and product-only paid collection
+
+The 2026-12-08 iteration makes Apify available only for PRODUCT. STORE and
+WATCH_NOVELTY use `amazon-public-us`, including existing enabled schedules;
+old queued/retry/running jobs are fenced and cancelled during the source change.
+Disabled schedules stay disabled, existing observations and paid-run reservations
+are retained. Public-page failures preserve business history and do not switch
+back to paid store collection. A running public store crawl cannot be preempted;
+PRODUCT has priority when the worker next claims a job.
+
+The user authorized a daily reservation ceiling of US$3 with product per-run
+maximum US$0.03, without automatic recharge. Reservations are conservative maximum
+exposure, not actual account charges; failed/uncertain runs are not refunded by
+assumption. UTC midnight resets the daily accounting window (08:00 Beijing time).
+Local Apify stays disabled so two environments cannot each spend a separate budget.
+
+The new policy requires both `apify=enabled` and `amazon_public=enabled`, and adds
+`ERP_COLLECTION_AMAZON_ENABLED` to file and running-process validation. The live
+read-only diagnosis found the public switch false; replacing application code alone
+will not restore store monitoring. The new validator accepts the previous two-provider
+policy for rollback. The previous host tool will not accept the new policy or US$3.
+
+After explicit release authorization, PJM must:
+
+1. Review/test the exact candidate; install the reviewed complete host-tool set under
+   the existing deployment lock and backup procedure. Preserve prior tools and env.
+2. Provision only the approved values: `ERP_COLLECTION_APIFY_ENABLED=true`,
+   `ERP_COLLECTION_APIFY_DAILY_LIMIT_USD=3`,
+   `ERP_COLLECTION_APIFY_PRODUCT_LIMIT_USD=0.03`,
+   `ERP_COLLECTION_AMAZON_ENABLED=true`. Preserve credentials and unrelated settings.
+   Leave the existing legacy store limit/pages fields valid; the new app cannot start
+   store/novelty Apify runs. Do not restart the old application with the larger budget.
+3. Run the reviewed local candidate preflight using the exact SHA and new contract,
+   then the normal release flow. One controlled activation loads code and config
+   together; postdeploy must confirm file/runtime equality and both enabled states.
+4. Verify actual Deploy result, intended `/version.json`, source kinds, migration of
+   enabled store/novelty schedules and absence of new non-PRODUCT paid reservations.
+   Real collection success requires separate external-service evidence; do not infer
+   it from configuration readiness alone.
+5. If rolling back the app, restore the matching prior environment before its restart
+   (daily US$1/public false at this investigation), to avoid the old app spending the
+   new US$3 budget on store/novelty jobs. Retain the append-only paid-run ledger.
+
+Tracking recognizes common aliases for 壹米滴答/一米滴答 and 安能. Saved unknown
+carriers can query by number; manual query correction offers explicit number-only
+identification. Management identifies on number blur, presents ambiguous guesses
+and preserves manual edits. Standalone auto-number entitlement can be unavailable
+while signed tracking remains usable; fallback requires actual trace evidence and
+remains a candidate requiring confirmation because numbers can overlap across carriers.
+Positive results/identification cache for ten minutes, empty results for one minute.
+Carrier-required phone validation remains; unsupported/ambiguous numbers still may
+need user selection. No server credential is returned to the browser.

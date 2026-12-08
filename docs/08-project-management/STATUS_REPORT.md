@@ -1,3 +1,15 @@
+## ERP-129/130/131 已发布（2026-12-08）
+
+当前结论为实际部署成功，下方未提交/待发布段落仅为阶段历史。
+
+- 功能提交 `a69a1a882504022d28c37768036f131838572501`，受保护 [PR #51](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/pull/51) 五项检查通过并合入。应用SHA `5c2855719c8adcd913d73319bd603a2af6e383c6`。
+- [Production 48009055708](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/actions/runs/48009055708) success；实际Deploy through restricted SSH command成功（07:19:20–07:21:39 UTC，即15:19:20–15:21:39 CST），不是skipped。工作流创建至结束6分18秒、deploy步骤2分19秒；客户端elapsed127.412秒、transfer86.74秒、statusQueries1、retries0，不将不同计时口径混用。
+- 精确候选与上传前预检通过；发布后result `ok:true, issues:[]`，双入口校验通过。PJM再次以随机查询参数独立读取HTTPS域名和IP8081/version.json，均HTTP200且等于应用SHA。
+- 快递100、Apify、amazon_public均configured，发布后检查包含文件/进程匹配。本次未改生产env/工具/凭据、未新增迁移；保留此前daily US$3、product US$0.03及public来源设置。预检合法上限不替代新的精确数值直查，本次未另用管理通道打印四项实际值。
+- 成功短信accepted，仅代表供应商受理，不代表手机送达；未人工重发。回执位于Git忽略目录 `.local/erp129131-rollout/receipts/`，不提交运行环境或业务数据。
+- 自动CI及本地完整门禁通过；本地Safari合成PDF/PNG预览打印已验证。生产已登录真实发货数据的四入口预览/打印、Chrome原生打印及物理打印机尚未独立验收，不扩大结论。没有写生产业务数据进行测试。
+- 仅文档归档不触发额外Production或短信。本地持久服务、数据库、上传文件和采集隔离均未改动。
+
 ## ERP-129/130/131 正式发布交接（2026-12-08）
 
 用户已授权“发布到线上”。累计后端 clean verify：508通过/1既有OSS专用探测跳过；前端 quality：906项通过；Safari合成PDF/PNG预览与系统打印窗口验证通过，补修文件名左对齐后ESLint/build通过。临时Vite验收入口及浏览器标签已清理，无业务数据写入；Chrome原生打印/物理打印机未验，详见边界说明。

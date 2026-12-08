@@ -1,5 +1,9 @@
 # 九更 ERP 项目接手指南
 
+## ERP-126 配置契约（2026-12-08，仅本地）
+
+供应商配置policy位于 `infra/production/provider-requirements.json`，固定字段/校验在 `scripts/production/provider_config.py`；构建与候选契约为schema 2，主机仍走既有stage-preflight。运行前文件检查与运行后进程比较分开，Apify staged会明确报告pending_activation。首次需要安装新主机工具，不能凭旧main预检通过认定覆盖；顺序见[生产说明](../../infra/production/README.md#erp-126-provider-configuration-contract)。本轮未提交/未部署，PJM授予的本地写槽与当前远程发布分开，后续必须重新协调。精确基线/文件/测试与待验边界见[本地记录](../../deliverables/pjm/ERP126_PROVIDER_CONFIG_CONTRACT_LOCAL_2026-12-08.md)。
+
 ## ERP-122/123/124/125 发布接管入口（2026-12-07）
 
 用户已授权正式交接并发布，统一应用门禁完成；所有累计修改未提交，准确状态、文件清单和操作责任见[发布交接](../../deliverables/pjm/ERP122_125_RELEASE_HANDOFF_2026-12-07.md)。本记录写入时Codex收尾持槽，正式交接消息后释放给PJM；后续会话必须重新核对，不凭本段自动占槽。PJM独立提交/受保护合并/部署，最终回执包含实际deploy、双入口SHA及短信。Codex不轮询线上发布。

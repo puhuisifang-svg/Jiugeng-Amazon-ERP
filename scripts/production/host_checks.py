@@ -13,6 +13,7 @@ import time
 import urllib.request
 
 from deploy_contract import HOST_FILES, assess, file_hash, valid_migration
+from provider_config import collect_config
 
 ROOT = Path('/srv/jiugeng')
 TOOLS = Path('/usr/local/lib/jiugeng')
@@ -173,6 +174,14 @@ def collect(*, lock_held=False):
         result['migrations'] = [row[0] for row in parsed]
         return True
     check('migrations', migrations)
+    try:
+        pid = command('systemctl', 'show', '-p', 'MainPID', '--value', 'jiugeng')
+        if not pid.isdecimal() or pid == '0':
+            raise ValueError('Service process unavailable')
+        runtime = dict(entry.decode().split('=', 1) for entry in Path('/proc', pid, 'environ').read_bytes().split(bytes([0])) if b'=' in entry)
+        result['providerConfig'] = collect_config(Path('/etc/jiugeng/backend.env'), runtime)
+    except Exception:
+        result['providerConfig'] = {'schema': 1, 'fileSafe': False}
     return result
 
 

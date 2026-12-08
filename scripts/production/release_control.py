@@ -16,6 +16,7 @@ import urllib.request
 import uuid
 
 from deploy_contract import assess, requirements, validate_contract
+from provider_config import assess_config
 
 
 def ssh_command(control_path=None):
@@ -76,8 +77,11 @@ def archive_contract(path, revision):
 def preflight(contract, call=invoke, *, revision=None, after=False):
     report = json.loads(call(['stage-preflight']))
     issues = assess(report, contract, revision=revision, after=after)
+    states = {}
+    if contract['schema'] == 2:
+        _, states = assess_config(report.get('providerConfig'), contract['providerConfig'], after=after)
     return {'stage': 'postdeploy' if after else 'preflight', 'revision': revision,
-            'checkedAt': int(time.time()), 'ok': not issues, 'issues': issues, 'host': report}
+            'checkedAt': int(time.time()), 'ok': not issues, 'issues': issues, 'providers': states, 'host': report}
 
 
 def validate_origin(url):
@@ -133,7 +137,9 @@ def write_report(path, report):
             out.write('Passed\n' if report['ok'] else 'Blocked / not verified\n')
             for issue in report.get('issues', []):
                 out.write('- ' + issue + '\n')
-    print(json.dumps({k: report[k] for k in ('stage', 'ok', 'issues') if k in report}))
+            for provider, state in report.get('providers', {}).items():
+                out.write('- Provider `' + provider + '`: `' + state + '` (configuration only, not live API acceptance)\n')
+    print(json.dumps({k: report[k] for k in ('stage', 'ok', 'issues', 'providers') if k in report}))
 
 
 def main():

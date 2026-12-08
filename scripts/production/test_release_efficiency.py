@@ -123,6 +123,19 @@ class ReleaseResultTest(unittest.TestCase):
         self.assertEqual(r['sms'], 'accepted')
         self.assertEqual(summarize(self.run, self.jobs, {})['deployment'], 'unverified')
 
+    def test_provider_activation_is_separate_from_successful_deployment(self):
+        from release_result import markdown
+        self.receipts['result.json']['providers'] = {'apify': 'pending_activation', 'kuaidi100': 'configured',
+                                                    'untrusted-provider': 'do not echo'}
+        report = summarize(self.run, self.jobs, self.receipts)
+        self.assertEqual(report['deployment'], 'verified')
+        self.assertEqual(report['providers'], {'apify': 'pending_activation', 'kuaidi100': 'configured'})
+        self.assertIn('尚未启用', markdown(report))
+        self.receipts['result.json']['ok'] = False
+        self.assertEqual(summarize(self.run, self.jobs, self.receipts)['providers'], {})
+        self.receipts['result.json']['providers'] = ['invalid']
+        self.assertEqual(summarize(self.run, self.jobs, self.receipts)['providers'], {})
+
     def test_failure_cancel_skip_and_missing_public_evidence(self):
         for conclusion in ('failure', 'cancelled', 'timed_out'):
             self.run['conclusion'] = conclusion

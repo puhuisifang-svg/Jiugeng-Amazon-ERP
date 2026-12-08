@@ -1,11 +1,13 @@
 """Versioned, non-secret host requirements carried inside the tested artifact."""
 import hashlib
+import json
 import re
 from pathlib import Path
+from provider_config import CONFIG_PATH, assess_config, validate_policy
 
 HOST_FILES = ('backup.sh', 'receive.sh', 'receive_stream.py', 'release.py',
               'ssh-entry.sh', 'staged_upload.py', 'deploy_contract.py',
-              'host_checks.py', 'release_sms.py')
+              'host_checks.py', 'release_sms.py', 'provider_config.py')
 MIGRATIONS = 'deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/resources/db/migration'
 JAVA_MIGRATIONS = 'deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/java/db/migration'
 
@@ -39,20 +41,26 @@ def file_hash(path):
 
 
 def requirements(repo):
-    return {'schema': 1,
+    policy = json.loads((repo/CONFIG_PATH).read_text())
+    validate_policy(policy)
+    return {'schema': 2, 'providerConfig': policy,
             'tools': {name: file_hash(repo/'scripts/production'/name) for name in HOST_FILES},
             'migrations': migration_names([*(repo/MIGRATIONS).glob('V*__*.sql'),
                                            *(repo/JAVA_MIGRATIONS).glob('V*__*.java')])}
 
 
 def validate_contract(contract):
-    if (not isinstance(contract, dict) or contract.get('schema') != 1
+    if (not isinstance(contract, dict) or contract.get('schema') not in (1, 2)
             or set(contract.get('tools', {})) != set(HOST_FILES)
             or not all(re.fullmatch('[0-9a-f]{64}', str(v)) for v in contract['tools'].values())
             or not isinstance(contract.get('migrations'), list)
             or not contract['migrations'] or len(contract['migrations']) > 10000
             or not all(valid_migration(v) for v in contract['migrations'])):
         raise ValueError('Invalid or missing deployment requirements; rebuild a tested package')
+    if contract['schema'] == 2:
+        validate_policy(contract.get('providerConfig'))
+    elif 'providerConfig' in contract:
+        raise ValueError('Provider policy requires deployment schema 2')
 
 
 def assess(report, contract, *, revision=None, after=False):
@@ -78,4 +86,7 @@ def assess(report, contract, *, revision=None, after=False):
         issues.append('SCHEMA_INCOMPLETE: target migrations not all applied')
     if after and report.get('revision') != revision:
         issues.append('VERSION_MISMATCH: current server revision differs from target')
+    if contract['schema'] == 2:
+        config_issues, _ = assess_config(report.get('providerConfig'), contract['providerConfig'], after=after)
+        issues.extend(config_issues)
     return issues

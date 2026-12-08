@@ -1,0 +1,7 @@
+{
+  "schema": 1,
+  "providers": {
+    "kuaidi100": "required",
+    "apify": "staged"
+  }
+}

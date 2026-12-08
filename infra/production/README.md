@@ -103,12 +103,14 @@ committed candidate and retain its receipt; the new workflow is not yet on main.
 Production and Retry production deployment run preflight before build/recovery,
 then again immediately before activation under the deployment lock. Checks cover:
 
-- Exact hashes/ownership of all nine host tools listed in `deploy_contract.py`.
+- Exact hashes/ownership of all host tools listed in `deploy_contract.py` (ten with ERP-126).
 - Deployment gate, free disk (3 GiB), lock, services, health and running revision.
 - SQL and development-file backup age (36 hours), SHA-256 and gzip integrity.
 - Actual application storage sources, directory ownership/access and backup coverage.
 - All applied SQL **and Java** migration identities contained in the candidate;
   after activation the target and applied sets must be identical and successful.
+- ERP-126 provider configuration requirements, file safety, supported sources and
+  value validation; after activation, provider values must match the live process.
 
 `host_checks.py` pins the reviewed packaged application configuration hashes and
 rejects unknown external Spring/JVM/configtree overrides. When changing application
@@ -120,8 +122,8 @@ normal startup validation remains responsible for migration checksum validation.
 
 Install changed tools through the administrator channel using
 `scripts/production/install_host_tools.py PAYLOAD_JSON PAYLOAD_SHA256`. Payload has
-`requirements` and a `files` map of the nine names to Base64 content. Independently
-verify installer and `deploy_contract.py` hashes in root-only staging, confirm no
+`requirements` and a `files` map of the exact names in `HOST_FILES` to Base64 content. Independently
+verify installer, `deploy_contract.py` and its `provider_config.py` dependency in root-only staging, confirm no
 active deployment/staging operation, then run the installer. It takes the global
 lock, validates content and syntax, backs up old files under
 `/srv/jiugeng/recovery/erp121-tools-*`, installs fixed root-owned paths, and restores
@@ -391,3 +393,62 @@ Before enabling production collection:
 At US$1/day the existing set of stores cannot all update daily. The store actor
 collects a latest-product window, not complete inventory; it must not infer
 product delisting from absence. Record these limits in the release handoff.
+
+## ERP-126 provider configuration contract
+
+`provider-requirements.json` is versioned non-secret release policy. Build and
+candidate preflight put this exact policy into deployment requirements schema 2;
+candidate files are read using `git show`, never imported/executed. No environment
+values, credential hashes or private files enter the archive. PR tooling tests
+check that the current providers' application properties are covered by the host
+registry. Any new provider/property must update its registry, policy, example,
+binding test and this runbook in the same PR.
+
+The fixed-scope `stage-preflight` now reads `/etc/jiugeng/backend.env` and the live
+jiugeng process environment. It returns only per-field `missing`/`invalid`/`valid`,
+boolean equality and activation state. It performs no API calls, configuration
+writes, restarts, paid runs or shell sourcing. Provider entries support simple
+`NAME=value` assignments (optionally single/double quoted); duplicates, unsupported
+escapes and continuations are rejected. Do not store example placeholders. Keep
+the file a root-owned private regular file (0600 recommended), not a symlink.
+
+- `CONFIG_MISSING`: supply the listed key through the administrator channel.
+- `CONFIG_INVALID`: fix syntax/type/range; do not retry deployment unchanged.
+  Positive limits must not exceed daily US$1, product US$0.03, store US$0.50,
+  pages 3. Changing these maxima requires a separate reviewed authorization.
+- `CONFIG_SOURCE` / `CONFIG_FILE`: review file safety, misspelled provider keys,
+  or unsupported Spring/JVM overrides; never bypass the storage/backup guard.
+- `CONFIG_PROTOCOL`: install the reviewed host tools, then rerun preflight.
+- `CONFIG_NOT_LOADED`: postdeploy values differ from the live service; investigate
+  its environment and controlled restart, not a blind redeploy.
+
+All providers in the policy require their credentials and explicit parameters,
+even while staged. Apify policy `staged` permits either switch value, and reports
+`pending_activation` when disabled. `enabled` requires true; `disabled` requires
+false. Neither mode flips a switch. The initial policy stays staged because first
+activation requires migration/budget cutover. After that operational work is verified,
+PJM should explicitly change the policy to enabled in a reviewed subsequent release
+if collection must remain enabled. A successful deployment with pending_activation
+must still report the unfinished feature activation. Configuration validity does
+not prove token expiry, external API access, free credits or real business results;
+record those separately and use the existing spending ledger for any paid probes.
+
+Pre-build preflight checks the configured file, since the old process may not have
+new variables yet. Activation repeats checks under the existing global lock before
+stopping the service. Postdeploy also requires every live provider value to equal
+the configured value, including rotated secrets (comparison happens only on host).
+Production already depends on preflight; no new permission or generic SSH action
+is introduced. Missing fields are listed together, not found by repeated uploads.
+
+**First rollout is a prerequisite upgrade, not self-installation.** ERP-126 changes
+host tools and adds `provider_config.py` (ten HOST_FILES). PJM must review/test the
+exact candidate, install the reviewed complete set under the existing admin/lock/
+backup procedure, and retain its post-install receipt before merging this feature.
+The old trusted-main candidate reader does not know provider policy: use the reviewed
+local ERP-126 CLI against the exact committed candidate for this bootstrap, rather
+than claiming an old green report covers the new checks. Once merged, trusted-main
+Release preflight reads policy automatically. Do not execute arbitrary candidate
+code with production credentials. Hold the release until missing requirements have
+owners and verified remediation; do not disable mandatory checks. Configuration
+changes must be provisioned before the candidate preflight; success evidence must
+match the candidate SHA and be rerun when requirements or host state change.

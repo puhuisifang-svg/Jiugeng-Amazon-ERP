@@ -1,3 +1,13 @@
+## ERP-126 获准发布并完成统一门禁（2026-12-08）
+
+用户授权上线。分支 `feature/ERP-126-provider-config-contract`，基线 `b5dba64a4a44c4bb22c6db00ad72f9137c098b9c`，13个本任务文件未提交；完整发布工具测试62项通过，shell语法/actionlint/diff检查通过，应用和工作流未改。PJM接管提交/合并/发布；Codex在另行独占主机槽内协助安装10项审定工具，安装及新CLI候选预检均尚未执行，不能提前合并或沿用旧预检结论。见[发布交接追加](../../deliverables/pjm/ERP126_PROVIDER_CONFIG_CONTRACT_LOCAL_2026-12-08.md#正式发布交接2026-12-08)。下方本地待授权/待全工具门禁为历史阶段。
+
+## ERP-126 配置契约与前置检查（2026-12-08，本地未发布）
+
+PJM指派独立任务并授予本地写槽：`feature/ERP-126-provider-config-contract` / 基线 `b5dba64a4a44c4bb22c6db00ad72f9137c098b9c`，工作区从干净状态开始，全部未提交，不并入当前ERP-122/125发布。现有预检缺少供应商配置维度，本轮增加随SHA/发布包携带的非敏感policy，缺项/非法值/文件安全/外部覆盖检查，发布后核对实际进程加载，显式输出待启用状态。无生产修改、重启或付费请求；新增主机辅助文件需未来受控安装，旧预检绿色不代表已覆盖新能力。
+
+受影响工具测试41项通过（provider9、release_checks18、release_efficiency14），`git diff --check`和新增文档链接路径通过。应用未改，累计完整工具门禁和生产安装/预检待正式交接；当前不宣称已部署或从此不会失败。文件清单、确切命令、首次升级顺序及限制见[ERP-126本地记录](../../deliverables/pjm/ERP126_PROVIDER_CONFIG_CONTRACT_LOCAL_2026-12-08.md)。
+
 ## ERP-124/125 生产配置阻塞解除（2026-12-08，Codex协助）
 
 用户授权协助处理发布阻塞，PJM授予独占配置槽并暂停提交/合并/主机操作。分支 `feature/ERP-122-shipment-supplier-ui`，候选提交 `5ee437e9c993a4f582eaf650df8699fcb1eafd1c`，PR #46尚未合并。阻塞为生产缺少供应商凭据及先前外部Spring配置建议不兼容现有预检；不是已执行部署后的应用故障。PJM已将生产说明改为供应商专用环境变量，配置前候选预检 `47874985671` 返回 `ok:true, issues:[]`，CI `47874993844` 五项通过。

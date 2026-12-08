@@ -74,9 +74,15 @@ def summarize(run, jobs, receipts, *, jobs_available=True):
     else:
         deployment = 'unverified'  # Never infer rollback/failure of live site from CI failure.
     sms = receipts.get('result.json.sms.json', {}) if verified else {}
+    provider_states = proof.get('providers', {})
+    if not isinstance(provider_states, dict):
+        provider_states = {}
     return dict(schema=1, revision=revision, runId=run['id'], attempt=run['run_attempt'],
                 workflow=run['name'], workflowConclusion=run['conclusion'],
                 deployment=deployment, publicVerified=public_ok and verified,
+                providers={name: state for name, state in provider_states.items()
+                           if verified and name in ('kuaidi100', 'apify')
+                           and state in ('configured', 'pending_activation', 'blocked')},
                 sms=sms.get('status', 'unverified'), smsPreviousStatus=sms.get('previousStatus'),
                 elapsedSeconds=seconds(run.get('run_started_at'), run.get('updated_at')),
                 runUrl=run['html_url'],
@@ -104,6 +110,11 @@ def markdown(report):
              for j in report['jobs']]
     if report['upload']:
         text += ['', '上传统计：`' + json.dumps(report['upload'], ensure_ascii=False) + '`']
+    for name, state in report.get('providers', {}).items():
+        label = {'configured': '配置已校验，真实接口业务验收另记',
+                 'pending_activation': '配置齐全但尚未启用，需完成迁移及预算切换',
+                 'blocked': '配置检查未通过'}[state]
+        text += ['', f'供应商 {name}：{label}。']
     if report.get('smsPreviousStatus'):
         text += ['', f"短信上次状态：`{report['smsPreviousStatus']}`（本次遵循去重记录）"]
     if report.get('receiptIssue'):

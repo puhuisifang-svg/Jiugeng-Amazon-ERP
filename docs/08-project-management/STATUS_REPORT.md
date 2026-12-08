@@ -1,3 +1,34 @@
+## ERP-129/130/131 正式发布交接（2026-12-08）
+
+用户已授权“发布到线上”。累计后端 clean verify：508通过/1既有OSS专用探测跳过；前端 quality：906项通过；Safari合成PDF/PNG预览与系统打印窗口验证通过，补修文件名左对齐后ESLint/build通过。临时Vite验收入口及浏览器标签已清理，无业务数据写入；Chrome原生打印/物理打印机未验，详见边界说明。
+
+分支 `fix/ERP-129-homepage-periodic-refresh`，基线 `00e7238c30140ccdfc4d7f8965d965ad9f49f094`，累计改动全部未提交、无无关文件。PJM接管提交、受保护合并main、部署和最终回执；不新增生产配置/迁移，保留现有产品监控US$3及上新public配置。Codex未触发线上发布。完整文件清单、命令、结果与风险见[发布交接](../../deliverables/pjm/ERP129_131_RELEASE_HANDOFF_2026-12-08.md)。下方待统一验证段落为历史阶段记录。
+
+## ERP-131 首页发货按创建时间倒序（2026-12-08，本地实现及服务更新）
+
+PJM 已将 ERP-131 并入 ERP-129/130 同轮本地迭代；Codex 继续独占写槽，分支 `fix/ERP-129-homepage-periodic-refresh`、基线 `00e7238c30140ccdfc4d7f8965d965ad9f49f094`。工作区全部为本轮未提交修改，未提交/推送/发布。
+
+- 原因：首页 `DashboardRepository.homeToday/homePendingShipments` 分别按最晚发货时间、计划发货日期排序，与待发货管理页的创建时间倒序不一致。两条首页 SQL 改为 `ORDER BY created_at DESC,id LIMIT 10`；先排序后截取，创建时间相同以 ID 稳定排序。原状态/日期筛选、总数及截断提示不变；未改管理页其他排序。
+- `DashboardControllerTest.homeShipmentsUseCreationTimeBeforeLimitingWithStableTies` 覆盖两类各11条记录，创建时间与发货/更新时间反向、最新10条截取、总数/截断标志及同时间稳定顺序。后端目录执行 `JAVA_HOME=/opt/homebrew/opt/openjdk@21 ./mvnw -q '-Dtest=DashboardControllerTest#homeShipmentsUseCreationTimeBeforeLimitingWithStableTies' package`：退出0，1项通过，无失败/错误/跳过；首次运行发现测试夹具的今日最晚时间跨日，修正夹具后重跑通过。日志 `/tmp/erp131-home-sort-build.log`。不代表全量门禁通过。
+- 本地运行包更新为 `.local/releases/backend/erp131-home-created-sort-20261208/backend.jar`，SHA256 `dd2e8b51624c8af4c92aa30fd53853adf5a70ee588b9a6635aefc5ee8c88e5ba`；旧 ERP-127/128 包保留，原启动脚本备份为同目录 `run-backend.before.sh`。在既有 `jiugeng-mvp:0.0` 优雅停止后重启，保留 MySQL、私有配置、采集隔离和上传文件；无新增迁移，启动显示 No migration necessary。运行进程确认新包路径/mysql，GET `/actuator/health` 为 UP，Vite5173 HTTP200。
+- `git diff --check` 通过；待本轮用户请求交接时统一执行后端 `./mvnw clean verify`、前端 `pnpm quality` 和累计界面验收。没有生产部署操作。
+
+## ERP-130 发货文件合并展示与预览打印（2026-12-08，本地实现，待统一验收）
+
+PJM 将 ERP-130 并入 ERP-129 同轮迭代，Codex 继续独占写槽；沿用 `fix/ERP-129-homepage-periodic-refresh`、基线 `00e7238c30140ccdfc4d7f8965d965ad9f49f094`，未切换分支。所有改动未提交、未发布；没有生产操作。
+
+- 今日发货、待发货管理及首页对应列表统一“标签 / 说明书”单元格，共用 `ShipmentDocuments.vue`，三类文件纵向紧凑排列，文件名蓝字可点击。管理页补齐待发货文件及说明书入口；今日发货原上传条件保持，其他入口只读。管理页读取说明书可使用已停用产品的现有档案，但新增发货的产品选择仍过滤已停用项。
+- `ShipmentFiles.vue`、`ShipmentManuals.vue` 默认打开 `ShipmentDocumentPreview.vue`：通过原下载端点鉴权取 Blob，不暴露凭据或外部文档服务；点击后才读取原文件。PDF/PNG/JPG/TXT 使用安全限定格式预览及打印，保留新窗口打开和下载。ZPL 明示使用标签打印软件；Office 等不支持格式保留原文件下载，不将指令文本当标签打印。
+- 加载失败可重试，加载完成前不能打印；重复点击不重复打开；切换记录/关闭取消在途请求、忽略迟到响应并释放对象 URL。说明书仍精确绑定 SKU，不猜测历史父体记录的文件。后端接口、权限及数据库无变更。
+- 定向检查（均在 `frontend`）：`pnpm exec vitest run src/components/ShipmentDocumentPreview.test.ts src/components/ShipmentFiles.test.ts src/components/ShipmentDocuments.test.ts src/components/DashboardShipmentRow.test.ts`：4 文件、13 测试通过。`pnpm exec vue-tsc --noEmit`：通过（先修正新增测试的 DOMWrapper 类型错误，再通过）。`pnpm exec eslint src/api/catalog.ts src/api/dashboard.ts src/components/ShipmentDocumentPreview.vue src/components/ShipmentDocumentPreview.test.ts src/components/ShipmentDocuments.vue src/components/ShipmentDocuments.test.ts src/components/ShipmentFiles.vue src/components/ShipmentFiles.test.ts src/components/ShipmentManuals.vue src/components/DashboardShipmentRow.vue src/components/DashboardShipmentRow.test.ts src/views/DashboardMaintenanceView.vue --max-warnings=0`：通过。`git diff --check`：通过。
+- 待用户正式交接时统一执行 `pnpm quality`、首页/管理页完整受影响回归，以及桌面/窄屏长文件名布局、真实 PDF/图片在 Safari/Chrome 中预览及打印验证。单测中的打印调用为模拟，不代表物理打印机或浏览器 PDF 插件验收；浏览器原生打印支持差异可通过“新窗口打开”兜底。
+
+## ERP-129 首页取消定时刷新（2026-12-08，本地实现，待统一验证）
+
+PJM 已授予 Codex 独占本地写槽；分支 `fix/ERP-129-homepage-periodic-refresh`，基线 `00e7238c30140ccdfc4d7f8965d965ad9f49f094`，开始时工作区干净。移除 `frontend/src/views/DashboardView.vue` 中每60秒刷新首页四个页签的定时器及清理代码；首次加载、手动刷新、窗口重新获得焦点时的既有刷新、采购页签切换/搜索/分页、发货和收货成功后的刷新保持。未改后端采集调度或生产配置。
+
+`frontend/src/views/DashboardFormalView.test.ts` 补充四页签各停留两分钟不增加列表请求、手动刷新仍更新列表的行为回归。`git diff --check` 通过；Python urllib 绕过代理 GET `http://127.0.0.1:5173/src/views/DashboardView.vue` 返回200，响应源码已无 `refreshTimer` 和 `60_000`。按迭代验证约定，本次不运行全量门禁或浏览器矩阵；新增回归、既有首页发货/采购收货回归及前端完整门禁待用户请求交接时合并验证。修改全部未提交、未发布；本地 Vite 使用当前源码。
+
 ## ERP-127/128 已发布及配置验收完成（2026-12-08）
 
 本节为最终状态；下方未提交、待发布、待配置及待验收文字均为阶段历史，不覆盖本节。

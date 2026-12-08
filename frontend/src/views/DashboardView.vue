@@ -41,7 +41,6 @@ const tabs: Array<{ kind: DashboardKind; label: string; route: string; empty: st
 ]
 const currentTab = computed(() => tabs.find(tab => tab.kind === active.value) ?? tabs[0]!)
 const currentSlice = computed(() => slices.value[active.value])
-let refreshTimer: number | undefined
 let loadSequence = 0
 const canDispatch = computed(() => session.canAccess(['dashboard.shipments.manage']))
 const selectedIds = ref<string[]>([]); const dispatchTarget = ref<TodayShipment[]>(); const dispatchKeys = new Map<string, string>()
@@ -157,9 +156,8 @@ async function load(silent = false) {
 function onFocus() { if (formal && !dispatching.value && !dispatchTarget.value && !transferTarget.value && !transferring.value && !purchaseBusy.value) { void load(true); void purchaseList.value?.reload() } }
 onMounted(() => {
   void load(); window.addEventListener('focus', onFocus)
-  if (formal) refreshTimer = window.setInterval(onFocus, 60_000)
 })
-onBeforeUnmount(() => { window.clearInterval(refreshTimer); window.removeEventListener('focus', onFocus); closeExport() })
+onBeforeUnmount(() => { window.removeEventListener('focus', onFocus); closeExport() })
 </script>
 
 <template>
@@ -292,7 +290,7 @@ onBeforeUnmount(() => { window.clearInterval(refreshTimer); window.removeEventLi
                       >
                     </th><th v-if="active === 'pending-shipments'">
                       计划 / 最晚日期
-                    </th><th>产品图片</th><th>产品名称 / SKU</th><th>发货数量</th><th>发货箱数</th><th>备注</th><th>商品标签</th><th>外箱标签</th><th>说明书下载</th><th v-if="active === 'pending-shipments' && canDispatch">
+                    </th><th>产品图片</th><th>产品名称 / SKU</th><th>发货数量</th><th>发货箱数</th><th>备注</th><th>标签 / 说明书</th><th v-if="active === 'pending-shipments' && canDispatch">
                       操作
                     </th>
                   </tr>

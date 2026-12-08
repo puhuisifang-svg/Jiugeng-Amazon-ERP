@@ -8,8 +8,7 @@ import { ref, watch } from 'vue'
 import { domainApi, type ProductDetailDto } from '@/api/domain'
 import type { TodayShipment, PendingShipment } from '@/api/dashboard'
 import ShipmentProductImage from './ShipmentProductImage.vue'
-import ShipmentFiles from './ShipmentFiles.vue'
-import ShipmentManuals from './ShipmentManuals.vue'
+import ShipmentDocuments from './ShipmentDocuments.vue'
 const props = defineProps<{ item: TodayShipment | PendingShipment; scope: 'today-shipments' | 'pending-shipments'; selected?: boolean; selectable?: boolean; disabled?: boolean }>()
 const emit = defineEmits<{ select: [id: string] }>()
 const product = ref<ProductDetailDto>(); const error = ref('')
@@ -73,30 +72,14 @@ function date(value: string) { return beijingDate(value) }
       {{ item.remark || '—' }}<small v-if="item.customerProduct?.requirements">特殊需求：{{ item.customerProduct.requirements }}</small>
     </td>
     <td>
-      <ShipmentFiles
-        :key="`${item.id}:${item.variantId}:${item.customerProduct?.id}:label`"
+      <ShipmentDocuments
+        :key="`${item.id}:${item.variantId}:${item.customerProduct?.id}`"
         :shipment-id="item.id"
         :scope="scope"
-        kind="LABEL"
-      />
-    </td>
-    <td>
-      <ShipmentFiles
-        :key="`${item.id}:${item.variantId}:${item.customerProduct?.id}:carton`"
-        :shipment-id="item.id"
-        :scope="scope"
-        kind="CARTON_LABEL"
-      />
-    </td>
-    <td>
-      <ShipmentManuals
-        v-if="product"
         :product="product"
         :variant-id="item.variantId"
-      /><span
-        v-else
-        class="muted"
-      >{{ error ? '无法读取说明书' : '加载中…' }}</span>
+        :product-error="error ? '无法读取说明书' : ''"
+      />
     </td>
     <td
       v-if="$slots.actions"

@@ -1,3 +1,13 @@
+## ERP-129/130/131 发布交接（2026-12-08）
+
+用户已授权发布，累计前后端完整门禁通过（后端508通过/1既有跳过，前端906通过），Safari预览/打印窗口已验；文件左对齐补修后构建通过。PJM接管提交/合并/部署和结果闭合，当前仍全部未提交，未核实线上。无新增迁移或生产配置变更。见[正式交接](../../deliverables/pjm/ERP129_131_RELEASE_HANDOFF_2026-12-08.md)；下节本地模块/运行入口说明继续有效。
+
+## ERP-129/130/131 当前本地迭代（2026-12-08）
+
+PJM 授予 Codex 独占写槽，沿用 `fix/ERP-129-homepage-periodic-refresh`，基线 `00e7238c30140ccdfc4d7f8965d965ad9f49f094`。本轮首页取消定时刷新、发货文件合并预览打印、首页创建时间倒序均未提交/未发布。发货文件入口共用 `ShipmentDocuments.vue` / `ShipmentDocumentPreview.vue`，原鉴权下载端点返回 Blob；首页排序在 `DashboardRepository.homeToday/homePendingShipments`，须先排序后截取10条。
+
+最新本地后端为 `.local/releases/backend/erp131-home-created-sort-20261208/backend.jar`，已在 `jiugeng-mvp` 重启，MySQL/8080 health UP，Vite5173可用；无新增迁移，旧产物/启动脚本已保留，数据和采集隔离不变。下文更早的本地运行包不再是当前入口，生产发布事实仍以 ERP-127/128 为准。定向检查及统一门禁待办见[状态报告](../08-project-management/STATUS_REPORT.md)顶部。
+
 ## ERP-127/128 已发布及配置验收完成（2026-12-08）
 
 本节为最终状态；下方未提交、待发布、待配置及待验收文字均为阶段历史，不覆盖本节。

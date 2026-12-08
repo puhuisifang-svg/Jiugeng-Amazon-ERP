@@ -44,6 +44,42 @@ import org.springframework.test.web.servlet.MockMvc;
 @ActiveProfiles("test")
 class DashboardControllerTest {
     @Test
+    void homeShipmentsUseCreationTimeBeforeLimitingWithStableTies() throws Exception {
+        String product = createProduct("SYN-HOME-SORT", "Synthetic home shipment sort");
+        String token = bearer(user("home-sort", "PRODUCT_MATERIAL"));
+        LocalDate today = LocalDate.now(ZoneId.of("Asia/Shanghai"));
+        for (String kind : new String[]{"today-shipments", "pending-shipments"}) {
+            String table = kind.equals("today-shipments") ? "dashboard_today_shipment" : "dashboard_pending_shipment";
+            String[] ids = new String[11];
+            for (int i = 0; i < ids.length; i++) {
+                LocalDate date = kind.equals("today-shipments") ? today : today.plusDays(i + 1);
+                String body = mvc.perform(post("/api/v1/dashboard-maintenance/" + kind)
+                        .header("Authorization", token).header("Idempotency-Key", "home-sort-" + kind + i)
+                        .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(
+                                shipment(date, product, 5, 2, date.atTime(i + 1, 0)))))
+                        .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+                ids[i] = json.readTree(body).path("id").asText();
+                jdbc.update("UPDATE " + table + " SET created_at=?,updated_at=? WHERE id=?",
+                        java.sql.Timestamp.valueOf(LocalDateTime.of(2026, 1, 1, 12, i)),
+                        java.sql.Timestamp.valueOf(LocalDateTime.of(2026, 2, 1, 12, 10 - i)), ids[i]);
+            }
+            String home = mvc.perform(get("/api/v1/dashboard/" + kind).header("Authorization", token))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.totalCount").value(11))
+                    .andExpect(jsonPath("$.truncated").value(true)).andExpect(jsonPath("$.items.length()").value(10))
+                    .andReturn().getResponse().getContentAsString();
+            JsonNode items = json.readTree(home).path("items");
+            for (int i = 0; i < 10; i++) assertThat(items.get(i).path("id").asText()).isEqualTo(ids[10 - i]);
+
+            jdbc.update("UPDATE " + table + " SET created_at=? WHERE id=?",
+                    java.sql.Timestamp.valueOf(LocalDateTime.of(2026, 1, 1, 12, 9)), ids[10]);
+            var tiedIds = java.util.stream.Stream.of(ids[9], ids[10]).sorted().toList();
+            mvc.perform(get("/api/v1/dashboard/" + kind).header("Authorization", token))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].id").value(tiedIds.get(0)))
+                    .andExpect(jsonPath("$.items[1].id").value(tiedIds.get(1)));
+        }
+    }
+
+    @Test
     void pendingManagementPagesUseCreationTimeDescendingRatherThanPlannedDateOrUpdateTime() throws Exception {
         String product = createProduct("SYN-SORT", "Synthetic shipment sort"), token = bearer(user("pending-sort", "PRODUCT_MATERIAL"));
         LocalDate today = LocalDate.now(ZoneId.of("Asia/Shanghai"));

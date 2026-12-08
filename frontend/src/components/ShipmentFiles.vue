@@ -4,9 +4,18 @@ import { ref, watch } from 'vue'
 import { dashboardApi, type ShipmentDocument } from '@/api/dashboard'
 import { ApiError } from '@/api/client'
 import SuccessToast from './SuccessToast.vue'
+import ShipmentDocumentPreview from './ShipmentDocumentPreview.vue'
 
 const props = defineProps<{ shipmentId: string; scope: 'today-shipments' | 'pending-shipments'; kind: ShipmentDocument['kind']; editable?: boolean }>()
 const files = ref<ShipmentDocument[]>([]); const loading = ref(false); const busy = ref(false); const error = ref(''); const success = ref('')
+const preview = ref<ShipmentDocument>()
+const previewLoader = ref<(signal: AbortSignal) => Promise<Blob>>()
+function open(file: ShipmentDocument) {
+  if (preview.value || busy.value) return
+  const { scope, shipmentId } = props
+  previewLoader.value = signal => dashboardApi.documentBlob(scope, shipmentId, file.id, signal)
+  preview.value = file
+}
 let sequence = 0
 async function load() {
   const request = ++sequence; loading.value = true; error.value = ''
@@ -14,7 +23,7 @@ async function load() {
   catch { if (request === sequence) error.value = '文件加载失败，请重试。' }
   finally { if (request === sequence) loading.value = false }
 }
-watch(() => [props.scope, props.shipmentId, props.kind], () => { files.value = []; void load() }, { immediate: true })
+watch(() => [props.scope, props.shipmentId, props.kind], () => { preview.value = undefined; files.value = []; void load() }, { immediate: true })
 async function upload(file: File) {
   if (!file || busy.value) return
   error.value = ''; success.value = ''
@@ -22,12 +31,6 @@ async function upload(file: File) {
   busy.value = true
   try { const document = await dashboardApi.uploadDocument(props.shipmentId, props.kind, file); files.value.unshift(document); success.value = '标签上传成功。' }
   catch (e) { error.value = e instanceof ApiError ? e.message : '上传失败，请重试。' ; return false }
-  finally { busy.value = false }
-}
-async function download(file: ShipmentDocument) {
-  busy.value = true; error.value = ''
-  try { await dashboardApi.downloadDocument(props.scope, props.shipmentId, file) }
-  catch (e) { error.value = e instanceof ApiError ? e.message : '下载失败，请重试。' }
   finally { busy.value = false }
 }
 </script>
@@ -46,9 +49,9 @@ async function download(file: ShipmentDocument) {
       class="shipment-file-link"
       :disabled="busy"
       :title="file.fileName"
-      @click="download(file)"
+      @click="open(file)"
     >
-      ↓ {{ file.fileName }}
+      {{ file.fileName }}
     </button>
     <SingleFileUpload
       v-if="editable"
@@ -72,6 +75,12 @@ async function download(file: ShipmentDocument) {
         重新加载
       </button>
     </p>
+    <ShipmentDocumentPreview
+      v-if="preview && previewLoader"
+      :file-name="preview.fileName"
+      :load-blob="previewLoader"
+      @close="preview = undefined"
+    />
     <SuccessToast :message="success" />
   </div>
 </template>

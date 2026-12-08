@@ -114,7 +114,7 @@ class DashboardRepository {
 
     List<TodayShipment> homeToday(LocalDate date) {
         return jdbc.sql(todaySelect() + " WHERE status='ACTIVE' AND ship_date=:date"
-                + " ORDER BY latest_ship_at,product_code_snapshot,id LIMIT 10")
+                + " ORDER BY created_at DESC,id LIMIT 10")
                 .param("date", date).query(this::mapToday).list();
     }
 
@@ -125,7 +125,7 @@ class DashboardRepository {
 
     List<PendingShipment> homePendingShipments() {
         return jdbc.sql(pendingShipmentSelect() + " WHERE status='PENDING'"
-                + " ORDER BY planned_ship_date,latest_ship_at,product_code_snapshot,id LIMIT 10")
+                + " ORDER BY created_at DESC,id LIMIT 10")
                 .query(this::mapPendingShipment).list();
     }
 

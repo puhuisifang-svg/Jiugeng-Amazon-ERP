@@ -1,3 +1,16 @@
+## ERP-127/128 已发布及配置验收完成（2026-12-08）
+
+本节为最终状态；下方未提交、待发布、待配置及待验收文字均为阶段历史，不覆盖本节。
+
+- 功能提交 `6c6682de80024efd6d523857d97f30baa5cb5059`，受保护 [PR #49](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/pull/49) 已合入；应用 SHA `9026c2e0440f68dba93071c88eb770469d391721`。[Production 47991388701](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/actions/runs/47991388701) 及实际 Deploy 步骤 success；postdeploy `ok:true, issues:[]`，两个公网 version.json 均HTTP200匹配。短信05:10:29 UTC accepted，仅代表受理，不代表手机送达，未重复发送。
+- 精确候选新CLI预检通过；十工具已锁内备份安装，恢复目录 `/srv/jiugeng/recovery/erp127128-20261208T050246Z`。先暂存配置、保持旧进程不重启，再由新应用受控激活；无新增数据库迁移、未清除业务数据或预算台账。
+- 独立云助手最终回执 `t-bj075fq9t1o7k74`，13:12:57 CST Exit0：SHA匹配、PID187860、HEALTH UP；文件及实际进程均为 Apify=true、daily=3、product=0.03、public=true。本地采集保持禁用，不自动充值。
+- systemd单调时间换算激活时间为2026-12-08 05:09:53 UTC；最终SQL显式设置会话时区UTC。先前CST日期解析及本地MySQL时区混用的时间过滤统计无效，不用作新增付费证据，也不将显示的9条旧非PRODUCT运行当作新增。
+- 来源迁移在首次调度tick完成，不是进程启动即刻完成：13:10:42尚未观察到迁移，13:11:55已完成；最终启用 PRODUCT/apify=9、STORE/public=30、WATCH_NOVELTY/public=430（店铺发现持续新增）。ENABLED_NONPRODUCT_APIFY=0；自激活起 NEW_NONPRODUCT_PAID_RUNS=0。
+- 暂停计划数量保持：CANDIDATE/public=1，STORE/public=1，WATCH_NOVELTY/public=1539、apify=8。没有把暂停计划重新启用。当天预留US$0.9800保留，预留不等于供应商实际收费。
+- 最终只读快照：激活后STORE/public成功3、重试1、运行1、排队25；WATCH/public排队430、CANDIDATE/public排队1。已验证来源切换和付费隔离，不宣称所有网页抓取成功；网页反爬、物流候选歧义及未执行生产OSS探针仍是既有边界。
+- 主机配置与现场核验由授权协助会话在独占槽完成；PJM负责精确候选、受保护合并及发布闭环。本次仅追加脱敏文档，不因文档SHA变化重复应用部署或短信，不包含运单号码或凭据。
+
 # ERP-127/128：物流识别与监控预算调整
 
 - Owner / 当前写入者：Codex；PJM 已授予独占本地写槽，线上只读诊断已结束。

@@ -1,3 +1,13 @@
+## ERP-124/125 生产配置阻塞解除（2026-12-08，Codex协助）
+
+用户授权协助处理发布阻塞，PJM授予独占配置槽并暂停提交/合并/主机操作。分支 `feature/ERP-122-shipment-supplier-ui`，候选提交 `5ee437e9c993a4f582eaf650df8699fcb1eafd1c`，PR #46尚未合并。阻塞为生产缺少供应商凭据及先前外部Spring配置建议不兼容现有预检；不是已执行部署后的应用故障。PJM已将生产说明改为供应商专用环境变量，配置前候选预检 `47874985671` 返回 `ok:true, issues:[]`，CI `47874993844` 五项通过。
+
+2026-12-08 09:46:53–55（北京时间），通过已登录阿里云云助手，在现有部署锁内备份并原子更新 `/etc/jiugeng/backend.env`，仅新增快递100与Apify专用变量；未增加外部Spring/JVM覆盖。传输使用服务器临时证书加密，凭据未写入仓库或输出。配置/备份均root所有、0600；原有非供应商配置逐行比较一致。备份保留于 `/srv/jiugeng/recovery/erp125-provider-20261208/backend.env.before`。云助手执行 `t-bj075f7w5m2kl4w` ExitCode 0；输出 `CONFIG_INSTALLED=OK NON_PROVIDER_SETTINGS_UNCHANGED=true`，三项凭据均仅验证present。
+
+非敏感参数：Apify `enabled=false`，每日US$1，商品单次US$0.03、店铺单次US$0.50、店铺3页。执行 `systemctl is-active jiugeng mysql caddy` 均active；`curl --noproxy '*' --max-time 5 -fsS http://127.0.0.1:8080/actuator/health` 返回 `{"status":"UP"}`。本步骤无重启、迁移或收费调用，主机工具未变。当前UTC日已为12月8日；本地继续禁用，12月7日预算不跨日结转。
+
+本条仅解除部署前配置缺失，不声明新功能上线。PJM接管后需复核预检、合并部署并确认V115成功；随后协调管理员在锁内启用生产Apify、重启并验证实际配置/预算台账，最终回执应区分部署成功与监控启用。此条由PJM接管归档；仅文档改动，复用应用CI证据，`git diff --check`通过，无其他未提交文件。
+
 ## ERP-122/125 配置兼容修正（2026-12-08，PJM接管）
 
 PJM依据用户再次明确要求接管本轮累计发布。原交接建议的 `SPRING_CONFIG_ADDITIONAL_LOCATION` 被现有存储备份预检拒绝；已改生产说明和示例为供应商专用 `ERP_*` 环境变量，不放宽主机规则、不修改应用配置摘要。新增 `ProviderEnvironmentTest` 实际实例化两家供应商组件，验证凭据、开关及全部预算/分页值（使用非默认值避免假通过），禁用开关也验证通过；无网络请求。命令：后端 `JAVA_HOME=/opt/homebrew/opt/openjdk@21 ./mvnw -q -Dtest=ProviderEnvironmentTest test`，退出0。

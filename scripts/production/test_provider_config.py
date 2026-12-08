@@ -13,8 +13,9 @@ from provider_config import (CONFIG_PATH, FIELDS, NAMES, assess_config, collect_
 from release_control import preflight, write_report
 from test_release_checks import CONTRACT, healthy
 
-POLICY = {'schema': 1, 'providers': {'kuaidi100': 'required', 'apify': 'staged'}}
+POLICY = {'schema': 1, 'providers': {'kuaidi100': 'required', 'apify': 'staged', 'amazon_public': 'enabled'}}
 VALUES = {
+    'ERP_COLLECTION_AMAZON_ENABLED': 'true',
     'ERP_LOGISTICS_KUAIDI100_CUSTOMER': 'test-customer-ONLY',
     'ERP_LOGISTICS_KUAIDI100_KEY': 'test-key-ONLY',
     'ERP_COLLECTION_APIFY_TOKEN': 'test-token-ONLY',
@@ -64,6 +65,20 @@ class ProviderConfigTest(unittest.TestCase):
         self.assertEqual(field_status('TRUE', ('boolean', None)), 'invalid')
         self.assertEqual(field_status('changeme', ('secret', None)), 'invalid')
         self.assertEqual(field_status('0.01', ('decimal', '0.03')), 'valid')
+
+    def test_authorized_daily_three_dollar_ceiling_preserves_per_run_cap(self):
+        daily = FIELDS['apify']['ERP_COLLECTION_APIFY_DAILY_LIMIT_USD']
+        self.assertEqual(field_status('3', daily), 'valid')
+        self.assertEqual(field_status('3.001', daily), 'invalid')
+        self.assertEqual(assess_config(ready({**VALUES, 'ERP_COLLECTION_APIFY_DAILY_LIMIT_USD': '3'}), POLICY)[0], [])
+        self.assertEqual(field_status('0.031', FIELDS['apify']['ERP_COLLECTION_APIFY_PRODUCT_LIMIT_USD']), 'invalid')
+
+    def test_public_source_must_be_enabled_and_loaded_but_old_policy_can_roll_back(self):
+        disabled = {**VALUES, 'ERP_COLLECTION_AMAZON_ENABLED': 'false'}
+        self.assertTrue(any('CONFIG_ACTIVATION: amazon_public' in issue for issue in assess_config(ready(disabled), POLICY)[0]))
+        self.assertTrue(any('CONFIG_NOT_LOADED: ERP_COLLECTION_AMAZON_ENABLED' in issue for issue in assess_config(ready(VALUES, disabled), POLICY, after=True)[0]))
+        legacy = {'schema': 1, 'providers': {'kuaidi100': 'required', 'apify': 'staged'}}
+        self.assertEqual(assess_config(ready(disabled), legacy)[0], [])
 
     def test_postdeploy_requires_loaded_values_including_secret_rotations(self):
         for key in NAMES:
@@ -125,17 +140,17 @@ class ProviderConfigTest(unittest.TestCase):
             rendered = (Path(d)/'report').read_text() + (Path(d)/'summary').read_text() + out.getvalue()
             self.assertIn('pending_activation', rendered)
             for key, value in VALUES.items():
-                if FIELDS['apify'].get(key, FIELDS['kuaidi100'].get(key))[0] == 'secret':
+                if next(fields[key] for fields in FIELDS.values() if key in fields)[0] == 'secret':
                     self.assertNotIn(value, rendered)
                     self.assertNotIn(hashlib.sha256(value.encode()).hexdigest(), rendered)
 
     def test_policy_tracks_current_application_properties_and_packaged_requirements(self):
         repo = Path(__file__).resolve().parents[2]
-        self.assertEqual(requirements(repo)['providerConfig'], POLICY)
+        self.assertEqual(requirements(repo)['providerConfig'], {**POLICY, 'providers': {**POLICY['providers'], 'apify': 'enabled'}})
         java = repo/'deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/java'
         properties = set()
         for path in java.rglob('*.java'):
-            properties.update(re.findall(r'\$\{(erp\.(?:collection\.apify|logistics\.kuaidi100)\.[a-z.-]+):', path.read_text()))
+            properties.update(re.findall(r'\$\{(erp\.(?:collection\.(?:apify|amazon)|logistics\.kuaidi100)\.[a-z.-]+):', path.read_text()))
         names = {p.upper().replace('.', '_').replace('-', '_') for p in properties}
         self.assertEqual(names, NAMES, 'New provider property must be added to host validation and release policy')
 

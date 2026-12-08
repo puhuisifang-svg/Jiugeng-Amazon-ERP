@@ -9,10 +9,13 @@ FIELDS = {
         'ERP_LOGISTICS_KUAIDI100_CUSTOMER': ('secret', None),
         'ERP_LOGISTICS_KUAIDI100_KEY': ('secret', None),
     },
+    'amazon_public': {
+        'ERP_COLLECTION_AMAZON_ENABLED': ('boolean', None),
+    },
     'apify': {
         'ERP_COLLECTION_APIFY_TOKEN': ('secret', None),
         'ERP_COLLECTION_APIFY_ENABLED': ('boolean', None),
-        'ERP_COLLECTION_APIFY_DAILY_LIMIT_USD': ('decimal', '1'),
+        'ERP_COLLECTION_APIFY_DAILY_LIMIT_USD': ('decimal', '3'),
         'ERP_COLLECTION_APIFY_PRODUCT_LIMIT_USD': ('decimal', '0.03'),
         'ERP_COLLECTION_APIFY_STORE_LIMIT_USD': ('decimal', '0.50'),
         'ERP_COLLECTION_APIFY_STORE_PAGES': ('integer', '3'),
@@ -24,7 +27,8 @@ NAMES = {name for fields in FIELDS.values() for name in fields}
 def validate_policy(policy):
     if (not isinstance(policy, dict) or set(policy) != {'schema', 'providers'}
             or policy['schema'] != 1 or not isinstance(policy['providers'], dict)
-            or set(policy['providers']) != set(FIELDS)
+            or set(policy['providers']) not in ({'kuaidi100', 'apify'}, set(FIELDS))
+            or ('amazon_public' in policy['providers'] and policy['providers']['amazon_public'] not in ('enabled', 'disabled'))
             or policy['providers']['kuaidi100'] != 'required'
             or policy['providers']['apify'] not in ('staged', 'enabled', 'disabled')):
         raise ValueError('Invalid provider policy; review provider-requirements.json (no secrets)')
@@ -58,8 +62,9 @@ def snapshot(env, invalid=()):
         statuses = {name: ('invalid' if name in invalid else field_status(env.get(name), rule))
                     for name, rule in fields.items()}
         result[provider] = {'fields': statuses}
-        if provider == 'apify':
-            result[provider]['enabled'] = {'true': True, 'false': False}.get(env.get('ERP_COLLECTION_APIFY_ENABLED'))
+        if provider in ('apify', 'amazon_public'):
+            key = 'ERP_COLLECTION_APIFY_ENABLED' if provider == 'apify' else 'ERP_COLLECTION_AMAZON_ENABLED'
+            result[provider]['enabled'] = {'true': True, 'false': False}.get(env.get(key))
     return result
 
 
@@ -85,7 +90,7 @@ def read_environment(path):
         if normalized.startswith('spring') or key in ('JAVA_TOOL_OPTIONS', 'JDK_JAVA_OPTIONS', '_JAVA_OPTIONS'):
             safe_sources = False
         if key not in NAMES:
-            if normalized.startswith(('erplogisticskuaidi100', 'erpcollectionapify')):
+            if normalized.startswith(('erplogisticskuaidi100', 'erpcollectionapify', 'erpcollectionamazon')):
                 safe_sources = False  # Includes misspellings; don't echo unknown input.
             continue
         if key in env or not sep:
@@ -135,9 +140,9 @@ def assess_config(report, policy, *, after=False):
             if after and report.get('runtimeMatches', {}).get(name) is not True:
                 bad = True
                 issues.append('CONFIG_NOT_LOADED: ' + name + '; inspect service environment and controlled restart; do not replay deployment')
-        if provider == 'apify' and mode in ('enabled', 'disabled') and info.get('enabled') is not (mode == 'enabled'):
+        if provider in ('apify', 'amazon_public') and mode in ('enabled', 'disabled') and info.get('enabled') is not (mode == 'enabled'):
             bad = True
-            issues.append('CONFIG_ACTIVATION: apify; expected ' + mode + '; follow migration/budget cutover procedure')
+            issues.append('CONFIG_ACTIVATION: ' + provider + '; expected ' + mode + '; follow migration/budget cutover procedure')
         states[provider] = ('blocked' if bad else 'pending_activation' if provider == 'apify'
                             and info.get('enabled') is False else 'configured')
     return issues, states

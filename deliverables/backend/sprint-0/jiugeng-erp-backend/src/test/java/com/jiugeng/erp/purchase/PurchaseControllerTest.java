@@ -481,6 +481,16 @@ class PurchaseControllerTest {
             .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("PURCHASE_SHIPMENT_NOT_FOUND"));
     }
 
+    @Test void carrierIdentificationRequiresWritePermissionAndExistingOrder() throws Exception {
+        String token=login("identify-"+UUID.randomUUID().toString().substring(0,8),"PRODUCT_MATERIAL");
+        String id=createOrder(token,"MATERIAL",materialId,"2","3").path("id").asText();
+        String denied=login("identify-denied","SELECTION");
+        String body=json(Map.of("trackingNumber","TEST123"));
+        mvc.perform(post("/api/v1/purchases/manage/{id}/tracking/identify",id).header("Authorization",bearer(denied)).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isForbidden());
+        mvc.perform(post("/api/v1/purchases/manage/missing/tracking/identify").header("Authorization",bearer(token)).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isNotFound());
+        mvc.perform(post("/api/v1/purchases/manage/{id}/tracking/identify",id).header("Authorization",bearer(token)).contentType(MediaType.APPLICATION_JSON).content(json(Map.of("trackingNumber","invalid value")))).andExpect(status().isBadRequest());
+    }
+
     private JsonNode createOrder(String token,String type,String itemId,String quantity,String price)throws Exception{
         Map<String,Object> request=Map.of("orderType",type,"supplierId",supplierId,"currency","CNY","lines",List.of(Map.of("itemId",itemId,"quantity",quantity,"unitPrice",price)));
         String body=mvc.perform(post("/api/v1/purchases/orders").header("Authorization",bearer(token)).contentType(MediaType.APPLICATION_JSON).content(json(request)))

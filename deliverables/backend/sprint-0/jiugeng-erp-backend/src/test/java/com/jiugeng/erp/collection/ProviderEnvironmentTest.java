@@ -19,7 +19,8 @@ class ProviderEnvironmentTest {
             "ERP_LOGISTICS_KUAIDI100_KEY", "synthetic-key",
             "ERP_COLLECTION_APIFY_TOKEN", "synthetic-token",
             "ERP_COLLECTION_APIFY_ENABLED", "true",
-            "ERP_COLLECTION_APIFY_DAILY_LIMIT_USD", "0.9",
+            "ERP_COLLECTION_AMAZON_ENABLED", "true",
+            "ERP_COLLECTION_APIFY_DAILY_LIMIT_USD", "3",
             "ERP_COLLECTION_APIFY_PRODUCT_LIMIT_USD", "0.02",
             "ERP_COLLECTION_APIFY_STORE_LIMIT_USD", "0.4",
             "ERP_COLLECTION_APIFY_STORE_PAGES", "2");
@@ -27,8 +28,9 @@ class ProviderEnvironmentTest {
             assertThat(context).hasNotFailed();
             ApifyAdapter adapter = context.getBean(ApifyAdapter.class);
             assertThat(adapter.approved()).isTrue();
+            assertThat(context.getBean(AmazonPublicAdapter.class).approved()).isTrue();
             assertThat(ReflectionTestUtils.getField(adapter, "token")).isEqualTo("synthetic-token");
-            assertThat(ReflectionTestUtils.getField(adapter, "dailyLimit")).isEqualTo(new BigDecimal("0.9"));
+            assertThat(ReflectionTestUtils.getField(adapter, "dailyLimit")).isEqualTo(new BigDecimal("3"));
             assertThat(ReflectionTestUtils.getField(adapter, "productLimit")).isEqualTo(new BigDecimal("0.02"));
             assertThat(ReflectionTestUtils.getField(adapter, "storeLimit")).isEqualTo(new BigDecimal("0.4"));
             assertThat(ReflectionTestUtils.getField(adapter, "storePages")).isEqualTo(2);
@@ -49,6 +51,6 @@ class ProviderEnvironmentTest {
                 new SystemEnvironmentPropertySource("provider-test", env)))
             .withBean(ObjectMapper.class, ObjectMapper::new)
             .withBean(ApifyRuns.class, () -> mock(ApifyRuns.class))
-            .withUserConfiguration(ApifyAdapter.class, logistics);
+            .withUserConfiguration(ApifyAdapter.class, AmazonPublicAdapter.class, logistics);
     }
 }

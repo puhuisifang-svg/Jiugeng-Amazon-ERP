@@ -13,8 +13,8 @@ async function load() {
  if (fetching) return
  fetching = true
  try {
-  const status = await apiRequest<{ sources: { provider: string; approved: boolean }[] }>('/v1/collection/status')
-  enabled.value = status.sources.some(s => ['amazon-public-us','apify-amazon-us'].includes(s.provider) && s.approved)
+  const status = await apiRequest<{ sources: { provider: string; approved: boolean; kinds:string[] }[] }>('/v1/collection/status')
+  enabled.value = status.sources.some(s => ['amazon-public-us','apify-amazon-us'].includes(s.provider) && s.approved && s.kinds.includes(props.kind))
   const next = await apiRequest<State[]>(`/v1/collection/targets?kind=${props.kind}`)
   const changed = next.some(n => ['SUCCEEDED','PARTIAL'].includes(n.status ?? '') && states.value.some(old => old.targetId === n.targetId && (old.createdAt !== n.createdAt || old.status !== n.status)))
   error.value = ''; incompatible.value = false
@@ -33,7 +33,7 @@ onBeforeUnmount(() => clearInterval(timer))
 <template>
   <article class="panel compact-panel">
     <strong>亚马逊前台自动监控 · {{ enabled ? '已启用' : '未启用' }}</strong>
-    <p>添加后自动采集，后续每日更新。未观测字段保留历史值；公开搜索未出现的商品不会据此判为下架。</p>
+    <p>{{ kind==='PRODUCT'?'产品监控优先使用 Apify；':'上新监控使用网页采集，不占用 Apify 额度；' }}添加后自动采集，后续按计划更新。未观测字段保留历史值；公开搜索未出现的商品不会据此判为下架。</p>
     <p
       v-if="error"
       role="alert"

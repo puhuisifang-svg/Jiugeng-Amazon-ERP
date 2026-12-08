@@ -10,7 +10,7 @@ vi.mock('@/api/monitoring',()=>({monitoringApi:{list:vi.fn(async()=>({items:[{id
 it('shows selected update progress separately from availability and polls through completion',async()=>{
  vi.useFakeTimers()
  let status='SUCCEEDED',createdAt='2026-10-27T00:00:00Z',reason=''
- vi.mocked(apiRequest).mockImplementation(async path=>path==='/v1/collection/status'?{sources:[{provider:'amazon-public-us',approved:true}]}:path.startsWith('/v1/collection/targets')?[{targetId:'one',status,createdAt,reason}]:undefined)
+ vi.mocked(apiRequest).mockImplementation(async path=>path==='/v1/collection/status'?{sources:[{provider:'amazon-public-us',approved:true,kinds:['PRODUCT','STORE','WATCH_NOVELTY']}]}:path.startsWith('/v1/collection/targets')?[{targetId:'one',status,createdAt,reason}]:undefined)
  const router=createRouter({history:createMemoryHistory(),routes:[{path:'/product-monitoring',component:ProductMonitoringView}]});await router.push('/product-monitoring');await router.isReady()
  const w=mount(ProductMonitoringView,{global:{plugins:[router]}})
  try{

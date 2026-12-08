@@ -97,3 +97,5 @@
 | DEL-067 | 2026-12-07 | Codex | ERP-124采购物流与ERP-125 Apify监控 | v0.1 | In Review | PJM待复核 | [本地实施与联调记录](../deliverables/pjm/ERP124_125_INTEGRATIONS_LOCAL_2026-12-07.md)；22项后端/27项前端定向测试、真实API及本地入库通过；未提交/发布，累计全量门禁待交接 |
 
 | DEL-068 | 2026-12-07 | Codex → PJM | ERP-122/123/124/125累计发布交接 | v1.0 | In Review | PJM待复核/发布 | [正式交接](../deliverables/pjm/ERP122_125_RELEASE_HANDOFF_2026-12-07.md)；后端497项含1既有跳过、前端887项、浏览器20项通过，工具52项复用；本地Apify关闭、生产配置/预算切换要求；未提交/部署 |
+
+| DEL-069 | 2026-12-08 | Codex | ERP-127物流识别与ERP-128产品监控预算 | v0.1 | In Review（本地未发布） | PJM待复核 | [本地实施与诊断](../deliverables/pjm/ERP127_128_TRACKING_MONITORING_LOCAL_2026-12-08.md)；用户已授权发布；后端507通过/1专用OSS跳过，前端898、全工具64通过；29项未提交，由PJM提交/合并/配置同步/部署 |

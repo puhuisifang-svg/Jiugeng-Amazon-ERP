@@ -6,6 +6,13 @@ import org.junit.jupiter.api.Test;
 
 class ApifyAdapterTest {
     final ObjectMapper json=new ObjectMapper();final Instant at=Instant.parse("2026-12-01T00:00:00Z");
+    @Test void rejectsStoreAndNoveltyBeforeAnyReservationOrPaidRequest() {
+        var runs=org.mockito.Mockito.mock(ApifyRuns.class);
+        var service=new ApifyAdapter(json,runs,"synthetic-token",true,new java.math.BigDecimal("3"),new java.math.BigDecimal("0.03"),new java.math.BigDecimal("0.50"),3);
+        assertThat(service.kinds()).containsExactly("PRODUCT");
+        for(String kind:java.util.List.of("STORE","WATCH_NOVELTY"))assertThatThrownBy(()->service.collect(new CollectionAdapter.Target(kind,"synthetic","B0TEST0001",1),"synthetic-job")).hasMessageContaining("仅用于产品监控");
+        org.mockito.Mockito.verifyNoInteractions(runs);
+    }
     @Test void mapsObservedFieldsWithoutInventingMissingPriceOrAvailability() throws Exception {
         var items=json.readTree("[{\"asin\":\"B0TEST0001\",\"statusMessage\":\"FOUND\",\"title\":\"Synthetic item\",\"imageUrls\":[\"https://example.com/image.jpg\"],\"rating\":4.5,\"reviewCount\":20,\"productDetails\":{\"Date First Available\":\"November 1, 2026\"}}]");
         var result=ApifyAdapter.productObservation(json,"B0TEST0001",items,at);

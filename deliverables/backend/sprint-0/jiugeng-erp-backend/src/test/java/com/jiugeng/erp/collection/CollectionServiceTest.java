@@ -19,7 +19,7 @@ class CollectionServiceTest {
     @TestConfiguration static class Config {@Bean SyntheticAdapter syntheticAdapter(){return new SyntheticAdapter();}}
     static class SyntheticAdapter implements CollectionAdapter {
         String source="synthetic-contract-test";Observation result;Runnable during=()->{};RuntimeException failure;boolean authorized=true;
-        public String provider(){return source;}public Set<String> kinds(){return Set.of("STORE","WATCH_NOVELTY");}public boolean approved(){return authorized;}
+        public String provider(){return source;}public Set<String> kinds(){return Set.of("PRODUCT","STORE","WATCH_NOVELTY");}public boolean approved(){return authorized;}
         public Observation collect(Target target){during.run();if(failure!=null)throw failure;return result;}
     }
     @BeforeEach void setup(){
@@ -27,13 +27,56 @@ class CollectionServiceTest {
         inventoryComplete=true;adapter.source="synthetic-contract-test";adapter.authorized=true;adapter.failure=null;adapter.during=()->{};
         store=UUID.randomUUID().toString();jdbc.update("INSERT INTO watch_store(id,store_key,store_key_normalized,store_name,source_url,created_by) VALUES(?,?,?,'Synthetic store','https://example.com/store','test')",store,store,store);
     }
-    @Test void apifyPendingPollDoesNotSpendAnAttemptOrCreateAnotherJob() throws Exception {
-        adapter.source="apify-amazon-us";service.enqueue("STORE",store);
+    @Test void pendingPollDoesNotSpendAnAttemptOrCreateAnotherJob() throws Exception {
+        adapter.source="amazon-public-us";service.enqueue("STORE",store);
         adapter.failure=new CollectionAdapter.CollectionPending();
         service.tick();var job=service.jobs().get(0);
         assertThat(job.status()).isEqualTo("RETRY");assertThat(job.attempts()).isZero();
         service.enqueue("STORE",store);assertThat(service.jobs()).hasSize(1);
-        assertThat(service.schedules().get(0).provider()).isEqualTo("apify-amazon-us");
+        assertThat(service.schedules().get(0).provider()).isEqualTo("amazon-public-us");
+    }
+    @Test void oldStoreApifySchedulesMoveToPublicAndFencePendingJobs() throws Exception {
+        adapter.source="amazon-public-us";service.enqueue("STORE",store);
+        adapter.failure=new CollectionAdapter.CollectionPending();service.tick();
+        String oldJob=service.jobs().get(0).id();long version=service.schedules().get(0).version();
+        jdbc.update("UPDATE collection_schedule SET provider='apify-amazon-us'");
+        service.tick();
+        assertThat(service.schedules().get(0).provider()).isEqualTo("amazon-public-us");
+        assertThat(service.schedules().get(0).version()).isEqualTo(version+1);
+        assertThat(jdbc.queryForObject("SELECT status FROM collection_job WHERE id=?",String.class,oldJob)).isEqualTo("CANCELLED");
+        assertThat(service.jobs()).hasSize(2);
+        assertThat(service.jobs()).extracting(CollectionService.Job::status).containsExactlyInAnyOrder("CANCELLED","RETRY");
+        service.tick();assertThat(service.jobs()).hasSize(2);
+    }
+    @Test void productJobsAreClaimedBeforeStoreBacklogAndReusePendingRun() {
+        String product=UUID.randomUUID().toString(),asin="T"+UUID.randomUUID().toString().replace("-", "").substring(0,9).toUpperCase();
+        jdbc.update("INSERT INTO monitor_target(id,marketplace,asin,tags_json,remark) VALUES(?,'US',?,'[]','')",product,asin);
+        service.configure("STORE",store,adapter.source,true,null);
+        service.configure("PRODUCT",product,adapter.source,true,null);
+        var seen=new ArrayList<String>();
+        adapter.failure=new CollectionAdapter.CollectionPending();
+        adapter.during=()->seen.add(jdbc.queryForObject("SELECT s.kind FROM collection_job j JOIN collection_schedule s ON s.id=j.schedule_id WHERE j.status='RUNNING'",String.class));
+        service.tick();assertThat(seen).containsExactly("PRODUCT");
+        var job=service.jobs().stream().filter(j->j.status().equals("RETRY")).findFirst().orElseThrow();
+        assertThat(job.attempts()).isZero();
+        jdbc.update("UPDATE collection_job SET available_at=TIMESTAMP '2000-01-01 00:00:00' WHERE id=?",job.id());
+        service.tick();assertThat(seen).containsExactly("PRODUCT","PRODUCT");assertThat(service.jobs()).hasSize(2);
+    }
+    @Test void enabledPublicProductScheduleMigratesToApifyWithoutMigratingStores() {
+        String product=UUID.randomUUID().toString(),asin="T"+UUID.randomUUID().toString().replace("-", "").substring(0,9).toUpperCase();
+        jdbc.update("INSERT INTO monitor_target(id,marketplace,asin,tags_json,remark) VALUES(?,'US',?,'[]','')",product,asin);
+        adapter.source="amazon-public-us";service.enqueue("PRODUCT",product);service.enqueue("STORE",store);
+        adapter.source="apify-amazon-us";adapter.failure=new CollectionAdapter.CollectionPending();service.tick();
+        assertThat(service.schedules().stream().filter(s->s.kind().equals("PRODUCT")).findFirst().orElseThrow().provider()).isEqualTo("apify-amazon-us");
+        assertThat(service.schedules().stream().filter(s->s.kind().equals("STORE")).findFirst().orElseThrow().provider()).isEqualTo("amazon-public-us");
+        assertThat(service.jobs()).hasSize(1);assertThat(service.jobs().get(0).attempts()).isZero();
+        service.enqueue("PRODUCT",product);service.tick();assertThat(service.jobs()).hasSize(1);
+    }
+    @Test void pausedSchedulesStayPausedAndApifyCannotBeExplicitlySelectedForStores() {
+        adapter.source="amazon-public-us";service.configure("STORE",store,adapter.source,false,null);
+        jdbc.update("UPDATE collection_schedule SET provider='apify-amazon-us'");service.tick();
+        assertThat(service.schedules().get(0).enabled()).isFalse();assertThat(service.jobs()).isEmpty();
+        assertThatThrownBy(()->service.configure("STORE",store,"apify-amazon-us",true,null)).isInstanceOf(ResponseStatusException.class);
     }
     @Test void apifyRunReservationSurvivesRetryAndLimitsDailyExposure() {
         jdbc.update("DELETE FROM collection_external_run");

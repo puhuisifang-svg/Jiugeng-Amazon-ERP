@@ -30,11 +30,12 @@ class ApifyAdapter implements CollectionAdapter {
         this.json=json;this.runs=runs;this.token=token;this.enabled=enabled;this.dailyLimit=dailyLimit;this.productLimit=productLimit;this.storeLimit=storeLimit;this.storePages=Math.max(1,Math.min(100,storePages));
     }
     public String provider(){return SOURCE;}
-    public Set<String> kinds(){return Set.of("PRODUCT","STORE","WATCH_NOVELTY");}
+    public Set<String> kinds(){return Set.of("PRODUCT");}
     public boolean approved(){return enabled&&!token.isBlank();}
     public Observation collect(Target target){throw failure("Apify采集缺少任务标识，未发起付费请求",false);}
     @Override public Observation collect(Target target,String jobId) {
         if(!approved())throw failure("Apify尚未配置或已停用",false);
+        if(!kinds().contains(target.kind()))throw failure("Apify仅用于产品监控，上新监控使用网页采集",false);
         boolean store=target.kind().equals("STORE");
         if(!target.key().matches(store?"[A-Z0-9]{5,30}":"[A-Z0-9]{10}"))throw failure("亚马逊商品或店铺标识无效",false);
         String actor=store?STORE_ACTOR:PRODUCT_ACTOR;

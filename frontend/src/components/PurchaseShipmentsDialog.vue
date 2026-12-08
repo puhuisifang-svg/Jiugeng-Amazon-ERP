@@ -5,6 +5,7 @@ import {confirmAction} from '@/state/uiConfirmation'
 import {computed,onMounted,onBeforeUnmount,reactive,ref} from 'vue'
 import AccessDialog from './AccessDialog.vue'
 import DatePicker from './DatePicker.vue'
+import ShipmentCarrierFields from './ShipmentCarrierFields.vue'
 import SingleFileUpload from './SingleFileUpload.vue'
 import PurchaseItemImage from './PurchaseItemImage.vue'
 import TableViewport from './TableViewport.vue'
@@ -205,17 +206,12 @@ onMounted(()=>{if(pending.value){Object.assign(form,pending.value);pending.value
           :disabled="locked"
           class="purchase-fields"
         >
-          <label>物流公司<input
-            v-model="form.carrier"
-            maxlength="100"
-            placeholder="例如：顺丰、德邦"
-          ></label>
-          <label>运单号<input
-            v-model="form.trackingNumber"
-            maxlength="64"
-            pattern="[A-Za-z0-9-]{1,64}"
-            placeholder="填写运单号，或上传下方运单图片"
-          ></label>
+          <ShipmentCarrierFields
+            v-model:carrier="form.carrier"
+            v-model:tracking-number="form.trackingNumber"
+            :order-id="id"
+            :disabled="locked"
+          />
           <label>发货日期<DatePicker
             v-model="form.shippedOn"
             type="date"
@@ -369,6 +365,7 @@ onMounted(()=>{if(pending.value){Object.assign(form,pending.value);pending.value
 .shipment-upload>.single-file-upload{flex:1;min-width:220px}
 #app .purchase-shipments-dialog .shipment-remove{color:#b42318;background:transparent;border:0;font-size:12px;min-height:24px;cursor:pointer}
 .shipment-quantity-table{min-width:480px}
+.purchase-shipments-dialog .shipment-form,.purchase-shipments-dialog .purchase-fields,.purchase-shipments-dialog .purchase-fields>*{min-width:0;max-width:100%}
 .shipment-quantity-table th:first-child{width:50%}
 .shipment-quantity-input{display:flex;align-items:center;gap:8px}
 .shipment-quantity-input>span{color:#7b8799;font-size:12px;white-space:nowrap}

@@ -17,7 +17,7 @@ export function useCollectionStatus(kind: 'PRODUCT' | 'STORE' | 'WATCH_NOVELTY',
   }
   function label(id: string) {
     const current=state(id)
-    if(current?.status==='FAILED'&&current.reason?.includes('今日采集额度'))return '今日额度已用完'
+    if(current?.status==='FAILED'&&(current.reason?.includes('今日采集额度')||current.reason?.includes('今日采集预算')))return '今日预算已预留完'
     if(current?.status==='RETRY'&&current.reason?.includes('Apify'))return '采集中…'
     return labels[current?.status ?? ''] ?? '等待首次采集'
   }
@@ -26,9 +26,9 @@ export function useCollectionStatus(kind: 'PRODUCT' | 'STORE' | 'WATCH_NOVELTY',
     if (fetching || stopped || runtimeConfig.authMode === 'mock') return
     fetching = true
     try {
-      const [source, next] = await Promise.all([apiRequest<{ sources: { provider: string; approved: boolean }[] }>('/v1/collection/status'), apiRequest<CollectionState[]>(`/v1/collection/targets?kind=${kind}`)])
+      const [source, next] = await Promise.all([apiRequest<{ sources: { provider: string; approved: boolean; kinds: string[] }[] }>('/v1/collection/status'), apiRequest<CollectionState[]>(`/v1/collection/targets?kind=${kind}`)])
       if (stopped) return
-      enabled.value = source.sources.some(s => ['amazon-public-us','apify-amazon-us'].includes(s.provider) && s.approved)
+      enabled.value = source.sources.some(s => ['amazon-public-us','apify-amazon-us'].includes(s.provider) && s.approved && s.kinds.includes(kind))
       const changed = next.some(n => ['SUCCEEDED', 'PARTIAL'].includes(n.status ?? '') && (!rawState(n.targetId) || rawState(n.targetId)?.createdAt !== n.createdAt || rawState(n.targetId)?.status !== n.status))
       states.value = next; error.value = ''
       for (const n of next) {

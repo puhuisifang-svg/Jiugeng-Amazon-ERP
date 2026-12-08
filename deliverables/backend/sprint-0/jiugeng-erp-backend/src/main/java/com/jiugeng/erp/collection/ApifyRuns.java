@@ -24,7 +24,7 @@ class ApifyRuns {
             var used=jdbc.sql("SELECT COALESCE(SUM(reserved_usd),0) FROM collection_external_run WHERE created_at>=:start")
                 .param("start",Timestamp.from(start)).query(BigDecimal.class).single();
             if(maximum.signum()<=0||daily.signum()<=0||used.add(maximum).compareTo(daily)>0)
-                throw new CollectionAdapter.CollectionFailure("Apify今日采集额度已达到保护上限，请调整额度或明日重试",false,0);
+                throw new CollectionAdapter.CollectionFailure("今日采集预算预留已达保护上限（已预留 US$"+used.toPlainString()+"，上限 US$"+daily.toPlainString()+"）；这不代表账户余额耗尽，可调整日限额或 UTC 次日重试",false,0);
             jdbc.sql("INSERT INTO collection_external_run(job_id,actor,reserved_usd,state) VALUES(:job,:actor,:cost,'STARTING')")
                 .param("job",job).param("actor",actor).param("cost",maximum).update();
             return new Run(null,"STARTING",Instant.now(),true);

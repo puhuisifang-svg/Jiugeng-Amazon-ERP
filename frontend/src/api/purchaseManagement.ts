@@ -11,7 +11,8 @@ export interface ShipmentSummary {id:string;carrier:string;trackingNumber:string
 export function purchaseWaybills(order:PurchaseOrder,rows:ShipmentSummary[]=[]):ShipmentSummary[]{
  return rows.length?rows:order.trackingNumber?[{id:'legacy',carrier:order.carrier||'',trackingNumber:order.trackingNumber,imageId:order.waybillImageId??null,completed:order.status==='COMPLETED'}]:[]
 }
-export interface TrackingResult {carrier:string;trackingNumber:string;state:string;message:string;events:{time:string;context:string}[];queriedAt:string}
+export interface CarrierIdentification { autoFill: boolean;candidates:{code:string;name:string}[];message:string}
+export interface TrackingResult {carrier:string;carrierCode?:string;trackingNumber:string;state:string;message:string;events:{time:string;context:string}[];queriedAt:string}
 export interface ShipmentEdit extends ShipmentInput {shipmentVersion:number}
 export interface ShipmentInput {requestId:string;version:number;carrier:string;trackingNumber:string;imageId:string|null;shippedOn:string;packageCount:number;remark:string;lines:{orderLineId:string;quantity:number}[]}
 export interface Page<T>{items:T[];total:number;page:number;size:number}
@@ -26,6 +27,7 @@ export const purchaseManagementApi={
  checks:(id:string)=>apiRequest<string[]>(`${base}/${id}/checks`),
  history:(id:string,page=0,size=20)=>apiRequest<Page<ProductHistoryDto>>(`${base}/${id}/history?page=${page}&size=${size}`),
  receipts:(id:string,page=0,size=20)=>apiRequest<Page<{receipt:PurchaseReceipt;shipmentId:string|null}>>(`${base}/${id}/receipts?page=${page}&size=${size}`),
+ identifyCarrier:(id:string,trackingNumber:string)=>apiRequest<CarrierIdentification>(`${base}/${id}/tracking/identify`,post({trackingNumber})),
  tracking:(id:string,shipmentId:string,carrierCode='',phone='')=>apiRequest<TrackingResult>(`${base}/${id}/shipments/${shipmentId}/tracking`,post({carrierCode,phone})),
  shipmentSummaries:(ids:string[])=>apiRequest<Record<string,ShipmentSummary[]>>(`${base}/shipment-summaries`,post(ids)),
  editShipment:(id:string,shipmentId:string,input:ShipmentEdit)=>apiRequest<PurchaseShipment[]>(`${base}/${id}/shipments/${shipmentId}`,{method:'PUT',body:JSON.stringify(input)}),

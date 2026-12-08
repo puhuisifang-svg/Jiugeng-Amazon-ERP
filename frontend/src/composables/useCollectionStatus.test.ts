@@ -15,6 +15,12 @@ async function setup() {
 beforeEach(()=>{vi.useFakeTimers();vi.clearAllMocks();next=[row()];vi.mocked(apiRequest).mockImplementation(async(path)=>path==='/v1/collection/status'?{sources:[{provider:'amazon-public-us',approved:true}]}:path.includes('/targets')?next:undefined)})
 afterEach(()=>vi.useRealTimers())
 describe('manual collection feedback',()=>{
+ it('recognizes Apify and distinguishes budget protection from collection errors',async()=>{
+  vi.mocked(apiRequest).mockImplementation(async(path)=>path==='/v1/collection/status'?{sources:[{provider:'apify-amazon-us',approved:true}]}:next)
+  next=[{...row('s1','FAILED','new'),reason:'Apify今日采集额度已达到保护上限，请调整额度或明日重试'}]
+  const w=await setup();expect(status.enabled.value).toBe(true);expect(status.label('s1')).toBe('今日额度已用完')
+  next=[{...row('s1','RETRY','new'),reason:'Apify正在采集'}];await status.refresh();expect(status.label('s1')).toBe('采集中…');expect(status.pending('s1')).toBe(true);w.unmount()
+ })
  it('keeps queued feedback over the previous completion and prevents duplicate submissions',async()=>{
   const w=await setup();await status.collect('s1')
   expect(status.label('s1')).toBe('排队中…');expect(status.pending('s1')).toBe(true)

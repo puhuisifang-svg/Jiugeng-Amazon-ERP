@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import '@/styles/purchaseManagement.css'
-import {purchaseManagementApi as management,blankPurchaseFilters,type PurchaseSave,type ShipmentSummary} from '@/api/purchaseManagement'
+import {purchaseManagementApi as management,blankPurchaseFilters,purchaseWaybills,type PurchaseSave,type ShipmentSummary} from '@/api/purchaseManagement'
 import {readPurchasePending,writePurchasePending} from '@/ui/purchasePending'
 import {validMaterialQuantity} from '@/ui/materialQuantity'
 import PurchaseLineRemarkEditor from '@/components/PurchaseLineRemarkEditor.vue'
@@ -8,6 +8,7 @@ import MonitoringPencil from '@/components/MonitoringPencil.vue'
 import {createRequestId} from '@/utils/requestId'
 import PurchasePicker from '@/components/PurchasePicker.vue'
 import RowMoreActions from '@/components/RowMoreActions.vue'
+import PurchaseTrackingDialog from '@/components/PurchaseTrackingDialog.vue'
 import PurchaseShipmentsDialog from '@/components/PurchaseShipmentsDialog.vue'
 import SupplierDetailDialog from '@/components/SupplierDetailDialog.vue'
 import { beijingDate } from '@/utils/dateTime'
@@ -35,6 +36,7 @@ import { domainApi, type SupplierDto } from '@/api/domain'
 import { purchaseApi, type PurchaseOrder, type PurchaseOrderInput, type PurchaseOrderType, type PurchaseReferenceItem, type PurchaseStatus } from '@/api/purchases'
 import { session } from '@/state/session'
 
+const tracking=ref<{orderId:string;shipment:ShipmentSummary}>()
 const route = useRoute(); const router = useRouter()
 const detailId=ref(''),supplierDetailId=ref(''),shipmentId=ref(''),pickSupplier=ref(false),pickLine=ref<number>(),copyFrom=ref(''),initialForm=ref(''),conflict=ref<PurchaseOrder>(),pendingSave=ref<PurchaseSave|undefined>(readPurchasePending('save')),capable=ref(false),counts=ref<Record<string,number>>({}),exportBusy=ref(false)
 const pickFilterSupplier=ref(false),filterSupplierNames=ref<Record<string,string>>({})
@@ -579,12 +581,22 @@ watch(pageCount, value => { if (page.value > value) page.value = value })
                   >
                     <div class="purchase-logistics-summary">
                       <div
-                        v-for="waybill in (orderShipments[order.id]||[]).slice(0,2)"
+                        v-for="waybill in purchaseWaybills(order,orderShipments[order.id])"
                         :key="waybill.id"
                         class="purchase-waybill-row"
                       >
                         <span>{{ waybill.carrier || '运单' }} <small>{{ waybill.completed?'已收齐':'待收货' }}</small></span>
-                        <span class="purchase-tracking-number">{{ waybill.trackingNumber || '图片运单' }}</span>
+                        <button
+                          v-if="waybill.trackingNumber"
+                          type="button"
+                          class="text-link purchase-tracking-link"
+                          @click="tracking={orderId:order.id,shipment:waybill}"
+                        >
+                          {{ waybill.trackingNumber }}
+                        </button><span
+                          v-else
+                          class="purchase-tracking-number"
+                        >图片运单</span>
                       </div>
                       <span
                         v-if="(orderShipments[order.id]?.length||0)>2"
@@ -1041,6 +1053,12 @@ watch(pageCount, value => { if (page.value > value) page.value = value })
       v-if="supplierDetailId"
       :id="supplierDetailId"
       @close="supplierDetailId=''"
+    />
+    <PurchaseTrackingDialog
+      v-if="tracking"
+      :order-id="tracking.orderId"
+      :shipment="tracking.shipment"
+      @close="tracking=undefined"
     />
     <PurchaseShipmentsDialog
       v-if="shipmentId"

@@ -1,0 +1,30 @@
+name: Release result
+on:
+  workflow_run:
+    workflows: [Production, Retry tested deployment]
+    types: [completed]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  report:
+    if: github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.repository.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      # Use trusted default-branch reporter, never execute an artifact or PR script.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Publish final result for success, failure or cancellation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/production/release_result.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: release-result-${{ github.event.workflow_run.id }}-${{ github.event.workflow_run.run_attempt }}
+          path: release-result/
+          if-no-files-found: warn
+          retention-days: 30

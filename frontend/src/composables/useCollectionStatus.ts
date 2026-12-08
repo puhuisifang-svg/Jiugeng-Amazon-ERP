@@ -15,7 +15,12 @@ export function useCollectionStatus(kind: 'PRODUCT' | 'STORE' | 'WATCH_NOVELTY',
     if (request && !request.observed) return { targetId: id, createdAt: null, status: request.submitting ? 'SUBMITTING' : Date.now() - request.started < 120000 ? 'QUEUED' : 'UNKNOWN', reason: '更新请求已提交，正在等待采集任务启动；超过两分钟未启动时请刷新状态或重试。' }
     return raw
   }
-  function label(id: string) { return labels[state(id)?.status ?? ''] ?? '等待首次采集' }
+  function label(id: string) {
+    const current=state(id)
+    if(current?.status==='FAILED'&&current.reason?.includes('今日采集额度'))return '今日额度已用完'
+    if(current?.status==='RETRY'&&current.reason?.includes('Apify'))return '采集中…'
+    return labels[current?.status ?? ''] ?? '等待首次采集'
+  }
   function pending(id: string) { return [...active, 'SUBMITTING'].includes(state(id)?.status ?? '') }
   async function refresh() {
     if (fetching || stopped || runtimeConfig.authMode === 'mock') return
@@ -23,7 +28,7 @@ export function useCollectionStatus(kind: 'PRODUCT' | 'STORE' | 'WATCH_NOVELTY',
     try {
       const [source, next] = await Promise.all([apiRequest<{ sources: { provider: string; approved: boolean }[] }>('/v1/collection/status'), apiRequest<CollectionState[]>(`/v1/collection/targets?kind=${kind}`)])
       if (stopped) return
-      enabled.value = source.sources.some(s => s.provider === 'amazon-public-us' && s.approved)
+      enabled.value = source.sources.some(s => ['amazon-public-us','apify-amazon-us'].includes(s.provider) && s.approved)
       const changed = next.some(n => ['SUCCEEDED', 'PARTIAL'].includes(n.status ?? '') && (!rawState(n.targetId) || rawState(n.targetId)?.createdAt !== n.createdAt || rawState(n.targetId)?.status !== n.status))
       states.value = next; error.value = ''
       for (const n of next) {

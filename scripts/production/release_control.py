@@ -1,5 +1,7 @@
 """Preflight and externally verified release receipts, without business data."""
 import argparse
+from contextlib import contextmanager
+from functools import partial
 import json
 import os
 from pathlib import Path
@@ -7,20 +9,48 @@ import re
 import subprocess
 import sys
 import tarfile
+import tempfile
 import time
 import urllib.parse
 import urllib.request
 import uuid
 
 from deploy_contract import assess, requirements, validate_contract
+from provider_config import assess_config
 
 
-def invoke(args, data=None, activation=False):
+def ssh_command(control_path=None):
     ssh = ['ssh', '-T', '-o', 'BatchMode=yes', '-o', 'IdentitiesOnly=yes',
            '-o', 'StrictHostKeyChecking=yes', '-o', 'ConnectTimeout=15',
            '-o', 'ServerAliveInterval=20', '-o', 'ServerAliveCountMax=3',
            '-o', 'UserKnownHostsFile=' + os.environ['DEPLOY_KNOWN_HOSTS_FILE'],
-           '-i', os.environ['DEPLOY_KEY_FILE'], 'erp-deploy@' + os.environ['DEPLOY_HOST']]
+           '-i', os.environ['DEPLOY_KEY_FILE']]
+    if control_path is not None:
+        ssh += ['-o', 'ControlMaster=auto', '-o', 'ControlPersist=60',
+                '-o', 'ControlPath=' + str(control_path)]
+    return [*ssh, 'erp-deploy@' + os.environ['DEPLOY_HOST']]
+
+
+@contextmanager
+def shared_connection():
+    # A private, short-lived socket; never share authentication across CI jobs.
+    with tempfile.TemporaryDirectory(prefix='erp-ssh-') as directory:
+        control_path = Path(directory) / 'control'
+        try:
+            yield partial(invoke, control_path=control_path)
+        finally:
+            if control_path.exists():
+                command = ssh_command(control_path)
+                try:
+                    subprocess.run([*command[:-1], '-O', 'exit', command[-1]],
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                   timeout=10, check=False)
+                except (OSError, subprocess.TimeoutExpired):
+                    pass  # Preserve the original result; idle master expires in 60 seconds.
+
+
+def invoke(args, data=None, activation=False, *, control_path=None):
+    ssh = ssh_command(control_path)
     result = subprocess.run([*ssh, ' '.join(args)], input=data or b'', stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE, timeout=900 if activation else 300)
     if result.returncode:
@@ -47,8 +77,11 @@ def archive_contract(path, revision):
 def preflight(contract, call=invoke, *, revision=None, after=False):
     report = json.loads(call(['stage-preflight']))
     issues = assess(report, contract, revision=revision, after=after)
+    states = {}
+    if contract['schema'] == 2:
+        _, states = assess_config(report.get('providerConfig'), contract['providerConfig'], after=after)
     return {'stage': 'postdeploy' if after else 'preflight', 'revision': revision,
-            'checkedAt': int(time.time()), 'ok': not issues, 'issues': issues, 'host': report}
+            'checkedAt': int(time.time()), 'ok': not issues, 'issues': issues, 'providers': states, 'host': report}
 
 
 def validate_origin(url):
@@ -104,7 +137,9 @@ def write_report(path, report):
             out.write('Passed\n' if report['ok'] else 'Blocked / not verified\n')
             for issue in report.get('issues', []):
                 out.write('- ' + issue + '\n')
-    print(json.dumps({k: report[k] for k in ('stage', 'ok', 'issues') if k in report}))
+            for provider, state in report.get('providers', {}).items():
+                out.write('- Provider `' + provider + '`: `' + state + '` (configuration only, not live API acceptance)\n')
+    print(json.dumps({k: report[k] for k in ('stage', 'ok', 'issues', 'providers') if k in report}))
 
 
 def main():

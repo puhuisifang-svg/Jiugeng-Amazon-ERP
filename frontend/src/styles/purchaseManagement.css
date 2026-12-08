@@ -175,3 +175,7 @@
 #app .purchase-grouped-table.ui-action-table .purchase-group-note{width:110px;min-width:110px;max-width:140px;padding-inline:10px;box-sizing:border-box}
 #app .purchase-grouped-table.ui-action-table .purchase-logistics-cell{width:140px;min-width:130px;max-width:160px;white-space:normal;overflow-wrap:anywhere;box-sizing:border-box}
 #app .purchase-grouped-table.ui-action-table .purchase-logistics-summary{max-width:140px;min-width:0}
+
+/* ERP-124: tracking numbers remain recognisable links in both purchase lists. */
+#app .purchase-ui .purchase-tracking-link{display:block;padding:0;border:0;background:transparent;box-shadow:none;color:#246bd3;font-size:13px;text-align:left;overflow-wrap:anywhere;white-space:normal;text-decoration:underline;text-underline-offset:3px;min-height:28px}
+.dashboard-purchase-logistics{width:150px}

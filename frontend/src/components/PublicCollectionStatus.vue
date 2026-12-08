@@ -5,7 +5,7 @@ const props = defineProps<{ kind: 'PRODUCT' | 'STORE'; targets: { id: string; la
 const emit = defineEmits<{ updated: [] }>()
 interface State { targetId: string; status: string | null; reason: string | null; nextAt: string; createdAt: string; enabled: boolean }
 const states = ref<State[]>([]), error = ref(''), busy = ref(''), enabled = ref(false)
-const labels: Record<string,string> = { QUEUED:'等待采集', RUNNING:'正在读取亚马逊前台', RETRY:'等待重试', FAILED:'采集失败', PARTIAL:'采集不完整', SUCCEEDED:'采集成功', CANCELLED:'任务已取消' }
+const labels: Record<string,string> = { QUEUED:'等待采集', RUNNING:'正在采集亚马逊数据', RETRY:'等待重试', FAILED:'采集失败', PARTIAL:'采集不完整', SUCCEEDED:'采集成功', CANCELLED:'任务已取消' }
 let timer: ReturnType<typeof setInterval> | undefined
 let fetching = false
 const incompatible = ref(false)
@@ -14,7 +14,7 @@ async function load() {
  fetching = true
  try {
   const status = await apiRequest<{ sources: { provider: string; approved: boolean }[] }>('/v1/collection/status')
-  enabled.value = status.sources.some(s => s.provider === 'amazon-public-us' && s.approved)
+  enabled.value = status.sources.some(s => ['amazon-public-us','apify-amazon-us'].includes(s.provider) && s.approved)
   const next = await apiRequest<State[]>(`/v1/collection/targets?kind=${props.kind}`)
   const changed = next.some(n => ['SUCCEEDED','PARTIAL'].includes(n.status ?? '') && states.value.some(old => old.targetId === n.targetId && (old.createdAt !== n.createdAt || old.status !== n.status)))
   error.value = ''; incompatible.value = false

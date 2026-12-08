@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AccessDialog from '@/components/AccessDialog.vue'
 import DevelopmentImage from '@/components/development/DevelopmentImage.vue'
 import ImagePreviewDialog from '@/components/ImagePreviewDialog.vue'
 import { beijingDateTime, beijingDate } from '@/utils/dateTime'
@@ -45,6 +46,35 @@ let loadSequence = 0
 const canDispatch = computed(() => session.canAccess(['dashboard.shipments.manage']))
 const selectedIds = ref<string[]>([]); const dispatchTarget = ref<TodayShipment[]>(); const dispatchKeys = new Map<string, string>()
 const dispatching = ref(false); const dispatchError = ref(''); const dispatchSuccess = ref('')
+const transferTarget = ref<PendingShipment>()
+const transferring = ref(false), transferError = ref(''), transferSuccess = ref('')
+let transferKey = '', transferLatest = ''
+function openTransfer(item: PendingShipment) {
+  if (!canDispatch.value || transferring.value || item.status !== 'PENDING' || !item.variantId || !item.customerProduct) return
+  transferTarget.value = { ...item }; transferKey = createRequestId(); transferLatest = `${beijingDate()}T23:59`
+  transferError.value = ''; transferSuccess.value = ''
+}
+async function confirmTransfer() {
+  const item = transferTarget.value
+  if (!item || transferring.value || !canDispatch.value) return
+  transferring.value = true; transferError.value = ''
+  try {
+    const result = await dashboardApi.transferToToday(item.id, {
+      quantity: item.quantity, boxCount: item.boxCount, remark: item.remark,
+      latestShipTime: transferLatest, imageId: item.imageId, version: item.version,
+    }, transferKey)
+    ++loadSequence
+    const pending = slices.value['pending-shipments']
+    if (pending) { pending.items = pending.items.filter(row => row.id !== item.id); pending.totalCount = Math.max(0, pending.totalCount - 1) }
+    const today = slices.value['today-shipments']
+    if (today && today.businessDate === result.shipDate && !today.items.some(row => row.id === result.id)) {
+      today.items.unshift(result); today.totalCount += 1
+    }
+    transferTarget.value = undefined; transferSuccess.value = '已转入今日发货，请在今日发货中查看。'
+    await load(true)
+  } catch (e) { transferError.value = e instanceof ApiError ? e.message : '转入结果暂未确认，请重试确认本次操作。' }
+  finally { transferring.value = false }
+}
 const todayItems = computed(() => (slices.value['today-shipments']?.items ?? []) as TodayShipment[])
 const selectableShipments = computed(() => todayItems.value.filter(item => item.variantId && item.customerProduct))
 const selectedShipments = computed(() => selectableShipments.value.filter(item => selectedIds.value.includes(item.id)))
@@ -124,7 +154,7 @@ async function load(silent = false) {
   }
   finally { if (!silent && sequence === loadSequence) loading.value = false }
 }
-function onFocus() { if (formal && !dispatching.value && !dispatchTarget.value && !purchaseBusy.value) { void load(true); void purchaseList.value?.reload() } }
+function onFocus() { if (formal && !dispatching.value && !dispatchTarget.value && !transferTarget.value && !transferring.value && !purchaseBusy.value) { void load(true); void purchaseList.value?.reload() } }
 onMounted(() => {
   void load(); window.addEventListener('focus', onFocus)
   if (formal) refreshTimer = window.setInterval(onFocus, 60_000)
@@ -135,6 +165,7 @@ onBeforeUnmount(() => { window.clearInterval(refreshTimer); window.removeEventLi
 <template>
   <section class="page-stack">
     <SuccessToast :message="dispatchSuccess" />
+    <SuccessToast :message="transferSuccess" />
     <SuccessToast
       :message="exportError"
       tone="error"
@@ -261,7 +292,9 @@ onBeforeUnmount(() => { window.clearInterval(refreshTimer); window.removeEventLi
                       >
                     </th><th v-if="active === 'pending-shipments'">
                       计划 / 最晚日期
-                    </th><th>产品图片</th><th>产品名称 / SKU</th><th>发货数量</th><th>发货箱数</th><th>备注</th><th>商品标签</th><th>外箱标签</th><th>说明书下载</th>
+                    </th><th>产品图片</th><th>产品名称 / SKU</th><th>发货数量</th><th>发货箱数</th><th>备注</th><th>商品标签</th><th>外箱标签</th><th>说明书下载</th><th v-if="active === 'pending-shipments' && canDispatch">
+                      操作
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
@@ -274,7 +307,39 @@ onBeforeUnmount(() => { window.clearInterval(refreshTimer); window.removeEventLi
                     :selected="selectedIds.includes(item.id)"
                     :disabled="dispatching || exporting"
                     @select="toggleSelection"
-                  />
+                  >
+                    <template
+                      v-if="active === 'pending-shipments' && canDispatch"
+                      #actions
+                    >
+                      <button
+                        type="button"
+                        class="home-transfer-button"
+                        :disabled="transferring || !(item as PendingShipment).variantId || !(item as PendingShipment).customerProduct || (item as PendingShipment).status !== 'PENDING'"
+                        :title="!(item as PendingShipment).variantId || !(item as PendingShipment).customerProduct ? '请先在待发货管理中补选客户商品' : '转入今天的发货安排'"
+                        @click="openTransfer(item as PendingShipment)"
+                      >
+                        <svg
+                          viewBox="0 0 24 24"
+                          aria-hidden="true"
+                          focusable="false"
+                        >
+                          <path d="M3 6h11v11H3zM14 10h4l3 4v3h-7" />
+                          <circle
+                            cx="7"
+                            cy="18"
+                            r="2"
+                          />
+                          <circle
+                            cx="18"
+                            cy="18"
+                            r="2"
+                          />
+                        </svg>
+                        <span>今日发货</span>
+                      </button>
+                    </template>
+                  </DashboardShipmentRow>
                 </tbody>
               </table>
             </TableViewport>
@@ -498,7 +563,70 @@ onBeforeUnmount(() => { window.clearInterval(refreshTimer); window.removeEventLi
         alt="产品图案原图"
       />
     </ImagePreviewDialog>
+    <AccessDialog
+      v-if="transferTarget"
+      title="转到今日发货"
+      :busy="transferring"
+      @close="transferTarget = undefined"
+    >
+      <form
+        id="home-transfer-form"
+        class="home-transfer-form"
+        @submit.prevent="confirmTransfer"
+      >
+        <strong>{{ transferTarget.productName }}</strong>
+        <p class="muted">
+          {{ transferTarget.customerProduct?.customerName }} · {{ transferTarget.productCode }}
+        </p>
+        <dl>
+          <div><dt>发货数量</dt><dd>{{ number(transferTarget.quantity) }} {{ shipmentUnit(transferTarget.quantityUnit) }}</dd></div>
+          <div><dt>发货箱数</dt><dd>{{ transferTarget.boxCount }} 箱</dd></div>
+          <div><dt>备注</dt><dd>{{ transferTarget.remark || '—' }}</dd></div>
+        </dl>
+        <p class="muted">
+          加入今天的发货安排，保留原数量、箱数和备注。确认后仍需在今日发货中完成发货操作。
+        </p>
+        <p
+          v-if="transferError"
+          class="data-state data-state--error"
+          role="alert"
+        >
+          {{ transferError }}
+        </p>
+      </form>
+      <template #footer>
+        <button
+          type="button"
+          :disabled="transferring"
+          @click="transferTarget = undefined"
+        >
+          取消
+        </button>
+        <button
+          type="submit"
+          form="home-transfer-form"
+          class="ui-button-primary"
+          :disabled="transferring"
+        >
+          {{ transferring ? '正在转入…' : '确认转入今日发货' }}
+        </button>
+      </template>
+    </AccessDialog>
   </section>
 </template>
 
-<style scoped>.dev-home-cover{width:84px;height:84px;flex-shrink:0}</style>
+<style scoped>
+.dev-home-cover{width:84px;height:84px;flex-shrink:0}
+.dashboard-shipment-table .home-transfer-button{display:inline-flex;align-items:center;justify-content:center;gap:6px;box-sizing:border-box;min-height:var(--ui-control-height,32px);padding:5px 10px;border:0;border-radius:var(--ui-field-radius,4px);background:#21834a;color:white;font-size:13px;font-weight:inherit;line-height:inherit;white-space:nowrap;vertical-align:middle;box-shadow:none;cursor:pointer}
+.home-transfer-button svg{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.dashboard-shipment-table .home-transfer-button:hover:not(:disabled){background:#196c3b}
+.dashboard-shipment-table .home-transfer-button:focus-visible{outline:2px solid #21834a;outline-offset:2px}
+.dashboard-shipment-table .home-transfer-button:disabled{opacity:.55;cursor:not-allowed}
+.home-transfer-form{font-size:14px;overflow-wrap:anywhere}
+.home-transfer-form>strong{font-size:16px}
+.home-transfer-form p{margin:8px 0;line-height:1.6}
+.home-transfer-form dl{margin:14px 0;padding:12px;border:1px solid var(--line);border-radius:6px;background:#f7f9fc;display:grid;gap:10px}
+.home-transfer-form dl>div{display:grid;grid-template-columns:72px minmax(0,1fr);gap:12px}
+.home-transfer-form dt{color:var(--muted)}
+.home-transfer-form dd{margin:0;white-space:pre-wrap}
+</style>

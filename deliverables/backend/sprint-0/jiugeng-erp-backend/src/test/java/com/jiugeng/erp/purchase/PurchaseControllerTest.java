@@ -471,6 +471,16 @@ class PurchaseControllerTest {
         String denied=login("unified-denied","SELECTION");mvc.perform(put("/api/v1/purchases/manage/{id}/shipments/{sid}",id,sid).header("Authorization",bearer(denied)).contentType(MediaType.APPLICATION_JSON).content(json(edit))).andExpect(status().isForbidden());
     }
 
+    @Test void trackingRequiresReadPermissionAndMatchingOrder() throws Exception {
+        String token=login("tracking-"+UUID.randomUUID().toString().substring(0,8),"PRODUCT_MATERIAL");
+        JsonNode order=createOrder(token,"MATERIAL",materialId,"2","3");String id=order.path("id").asText();
+        String denied=login("tracking-denied","SELECTION");
+        mvc.perform(post("/api/v1/purchases/manage/{id}/shipments/missing/tracking",id).header("Authorization",bearer(denied)).contentType(MediaType.APPLICATION_JSON).content("{}"))
+            .andExpect(status().isForbidden());
+        mvc.perform(post("/api/v1/purchases/manage/{id}/shipments/missing/tracking",id).header("Authorization",bearer(token)).contentType(MediaType.APPLICATION_JSON).content("{}"))
+            .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("PURCHASE_SHIPMENT_NOT_FOUND"));
+    }
+
     private JsonNode createOrder(String token,String type,String itemId,String quantity,String price)throws Exception{
         Map<String,Object> request=Map.of("orderType",type,"supplierId",supplierId,"currency","CNY","lines",List.of(Map.of("itemId",itemId,"quantity",quantity,"unitPrice",price)));
         String body=mvc.perform(post("/api/v1/purchases/orders").header("Authorization",bearer(token)).contentType(MediaType.APPLICATION_JSON).content(json(request)))

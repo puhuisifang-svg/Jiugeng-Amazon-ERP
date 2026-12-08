@@ -123,7 +123,18 @@ class ChecksTest(unittest.TestCase):
             cwd = Path(d)/'release'; cwd.mkdir()
             secrets = Path(d)/'secrets'; secrets.mkdir(); (secrets/'mysql_app_password').touch()
             self.assertTrue(default_storage_sources({}, argv, cwd, secrets))
+            self.assertTrue(default_storage_sources({
+                'ERP_LOGISTICS_KUAIDI100_CUSTOMER': 'synthetic-customer',
+                'ERP_LOGISTICS_KUAIDI100_KEY': 'synthetic-key',
+                'ERP_COLLECTION_APIFY_TOKEN': 'synthetic-token',
+                'ERP_COLLECTION_APIFY_ENABLED': 'false',
+                'ERP_COLLECTION_APIFY_DAILY_LIMIT_USD': '1',
+                'ERP_COLLECTION_APIFY_PRODUCT_LIMIT_USD': '0.03',
+                'ERP_COLLECTION_APIFY_STORE_LIMIT_USD': '0.50',
+                'ERP_COLLECTION_APIFY_STORE_PAGES': '3',
+            }, argv, cwd, secrets))
             for env in ({'ERP_DEVELOPMENT_STORAGE_DIR':'/elsewhere'}, {'APP_DEVELOPMENT_STORAGEDIR':'/elsewhere'},
+                        {'SPRING_CONFIG_ADDITIONAL_LOCATION':'file:/etc/jiugeng/integrations.properties'},
                         {'SPRING_CONFIG_IMPORT':'file:/elsewhere'}, {'JAVA_TOOL_OPTIONS':'-Dapp.development.storage-dir=/elsewhere'},
                         {'SPRING_APPLICATION_JSON':'{}'}):
                 self.assertFalse(default_storage_sources(env, argv, cwd, secrets))

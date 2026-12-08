@@ -98,5 +98,15 @@ function date(value: string) { return beijingDate(value) }
         class="muted"
       >{{ error ? '无法读取说明书' : '加载中…' }}</span>
     </td>
+    <td
+      v-if="$slots.actions"
+      class="shipment-home-action-cell"
+    >
+      <slot name="actions" />
+    </td>
   </tr>
 </template>
+
+<style scoped>
+.shipment-home-action-cell{vertical-align:middle;white-space:nowrap}
+</style>

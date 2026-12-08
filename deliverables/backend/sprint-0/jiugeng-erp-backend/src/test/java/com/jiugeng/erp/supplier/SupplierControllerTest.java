@@ -49,6 +49,29 @@ class SupplierControllerTest {
     }
 
     @Test
+    void supplierPagesUseCreationTimeDescendingRatherThanNameOrUpdateTime() throws Exception {
+        String token = bearer(createUserAndLogin("supplier-sort", "PRODUCT_MATERIAL"));
+        String[] ids = new String[3];
+        for (int i = 0; i < 3; i++) {
+            Map<String, Object> input = supplier("Synthetic sort " + i, null, null, null);
+            input.put("wechatId", "synthetic-sort-" + i);
+            String body = mvc.perform(post("/api/v1/suppliers").header("Authorization", token)
+                    .contentType(MediaType.APPLICATION_JSON).content(json(input)))
+                    .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+            ids[i] = objectMapper.readTree(body).path("id").asText();
+            jdbc.update("UPDATE supplier SET created_at=?,updated_at=? WHERE id=?",
+                    java.sql.Timestamp.valueOf("2026-01-0" + (i+1) + " 12:00:00"),
+                    java.sql.Timestamp.valueOf("2026-02-0" + (3-i) + " 12:00:00"), ids[i]);
+        }
+        for (int page = 0; page < 3; page++) {
+            mvc.perform(get("/api/v1/suppliers").header("Authorization", token)
+                    .param("q", "Synthetic sort").param("page", String.valueOf(page)).param("size", "1"))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.totalCount").value(3))
+                    .andExpect(jsonPath("$.items[0].id").value(ids[2-page]));
+        }
+    }
+
+    @Test
     void productMaterialRoleCanMaintainSuppliersWithOptimisticLockingAndSafeAudit() throws Exception {
         String token = createUserAndLogin("supplier-owner", "PRODUCT_MATERIAL");
         String createdBody = mvc.perform(post("/api/v1/suppliers")

@@ -58,6 +58,46 @@ class LabelControllerTest {
     byte[] download(String id,String token) throws Exception {
         return mvc.perform(get(ROOT+"/exports/"+id+"/pdf").header("Authorization",token)).andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray();
     }
+    @Test void draftUsesAllocationSnapshotBeforeCustomerDefaultAndFallsBackToOrderNumber() throws Exception {
+        var f=fixture();String token=login("ADMIN");
+        jdbc.update("UPDATE customer SET addresses=? WHERE id=?",json.writeValueAsString(List.of(Map.of("contactPerson","客户默认联系人","phone","","address","江苏省南京市合成路","defaultAddress",true))),f.customer());
+        mvc.perform(get(ROOT+"/shipments/"+f.shipment()+"/draft").header("Authorization",token)).andExpect(status().isOk())
+            .andExpect(jsonPath("$.recipient").value("客户默认联系人")).andExpect(jsonPath("$.deliveryAddress").value("江苏省南京市合成路"));
+        String order=UUID.randomUUID().toString(),line=UUID.randomUUID().toString(),allocation=UUID.randomUUID().toString();
+        String cp=jdbc.queryForObject("SELECT customer_product_id FROM dashboard_today_shipment WHERE id=?",String.class,f.shipment());
+        jdbc.update("INSERT INTO customer_order(id,order_number,customer_id,customer_name,source,status,invoice_required,order_date,delivery_date,payload,invoice_title_snapshot,net_amount,tax_amount,total_amount) VALUES(?,'SYN-ORDER',?,'合成客户','OFFLINE','CONFIRMED',FALSE,CURRENT_DATE,CURRENT_DATE,'{}','{}',0,0,0)",order,f.customer());
+        jdbc.update("INSERT INTO customer_order_line(id,order_id,position_index,customer_product_id,quantity,payload) VALUES(?,?,0,?,80,'{}')",line,order,cp);
+        var item=new com.jiugeng.erp.customer.OrderFulfillment.Item(line,new java.math.BigDecimal("80"),2,java.time.LocalDate.now(),java.time.LocalDate.now(),"");
+        var a=new com.jiugeng.erp.customer.OrderFulfillment.Allocation(allocation,order,"SYN-ORDER",line,"合成产品","套","SYN",null,null,item,"TODAY",null,f.shipment(),"订单收货人","13800138000","广东省东莞市合成路1号","SYN-CONTRACT","",0);
+        jdbc.update("INSERT INTO customer_order_allocation(id,order_id,line_id,quantity,state,request_key,request_hash,payload) VALUES(?,?,?,80,'TODAY','test','test',?)",allocation,order,line,json.writeValueAsString(a));
+        jdbc.update("UPDATE dashboard_today_shipment SET order_allocation_id=? WHERE id=?",allocation,f.shipment());
+        mvc.perform(get(ROOT+"/shipments/"+f.shipment()+"/draft").header("Authorization",token)).andExpect(status().isOk())
+            .andExpect(jsonPath("$.recipient").value("订单收货人")).andExpect(jsonPath("$.deliveryAddress").value("广东省东莞市合成路1号")).andExpect(jsonPath("$.orderReference").value("SYN-CONTRACT"));
+        var payload=json.valueToTree(a);((com.fasterxml.jackson.databind.node.ObjectNode)payload).put("reference","");
+        jdbc.update("UPDATE customer_order_allocation SET payload=? WHERE id=?",json.writeValueAsString(payload),allocation);
+        mvc.perform(get(ROOT+"/shipments/"+f.shipment()+"/draft").header("Authorization",token)).andExpect(status().isOk()).andExpect(jsonPath("$.orderReference").value("SYN-ORDER"));
+    }
+    @Test void generatedFilesAreIsolatedPerShipmentDownloadableAndRetrySafe() throws Exception {
+        var a=fixture();var b=fixture();String token=login("ADMIN");var ta=template(a,token);var tb=template(b,token);
+        var ea=batch(a,ta).items().getFirst();var eb=batch(b,tb).items().getFirst();
+        eb=new Entry(eb.shipmentId(),eb.shipmentVersion(),eb.templateId(),eb.templateVersion(),eb.productName(),eb.customerCode(),"另一个收货人","SYN-OTHER-CONTRACT",eb.destination(),"","");
+        var request=new Batch(List.of(ea,eb),UUID.randomUUID().toString());
+        var saved=generate(request,token);assertThat(generate(request,token).id()).isEqualTo(saved.id());
+        for(var f:List.of(a,b)) {
+            var response=mvc.perform(get("/api/v1/shipment-documents/today-shipments/"+f.shipment()).param("kind","CARTON_LABEL").header("Authorization",token))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1)).andReturn().getResponse();
+            String document=json.readTree(response.getContentAsString()).get(0).path("id").asText();
+            byte[] bytes=mvc.perform(get("/api/v1/shipment-documents/today-shipments/"+f.shipment()+"/"+document+"/download").header("Authorization",token))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray();
+            try(var pdf=Loader.loadPDF(bytes)) {
+                assertThat(pdf.getNumberOfPages()).isEqualTo(2);
+                String text=new PDFTextStripper().getText(pdf);
+                assertThat(text).contains(f.equals(a)?"SYN-ORDER-001":"SYN-OTHER-CONTRACT").doesNotContain(f.equals(a)?"SYN-OTHER-CONTRACT":"SYN-ORDER-001");
+                for(var name:pdf.getPage(0).getResources().getFontNames())assertThat(pdf.getPage(0).getResources().getFont(name).isEmbedded()).isTrue();
+            }
+            mvc.perform(get("/api/v1/shipment-documents/today-shipments/"+(f.equals(a)?b:a).shipment()+"/"+document+"/download").header("Authorization",token)).andExpect(status().isNotFound());
+        }
+    }
     @Test void singlePageSettingPersistsAndCountsActualPagesWithoutChangingBoxTotals() throws Exception {
         var f=fixture();var other=fixture();String token=login("ADMIN");var t=template(f,token);var byBox=template(other,token);
         var c=config();var single=new Config(c.title(),c.titleSize(),c.color(),c.defaultDestination(),c.rows(),true);
@@ -81,6 +121,8 @@ class LabelControllerTest {
         var combined=new Batch(List.of(one.items().getFirst(),batch(other,byBox).items().getFirst()),UUID.randomUUID().toString());
         var saved=generate(combined,token);assertThat(saved.pages()).isEqualTo(3);
         try(var doc=Loader.loadPDF(download(saved.id(),token))) { assertThat(doc.getNumberOfPages()).isEqualTo(3); }
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM dashboard_shipment_document",Long.class)).isEqualTo(2);
+        try(var doc=Loader.loadPDF(jdbc.queryForObject("SELECT content FROM dashboard_shipment_document WHERE today_shipment_id=?",byte[].class,f.shipment()))){assertThat(doc.getNumberOfPages()).isOne();}
         // Old configurations lacking the new flag retain the original by-box behavior.
         var legacy=json.valueToTree(config());((com.fasterxml.jackson.databind.node.ObjectNode)legacy).remove("singlePage");
         jdbc.update("UPDATE carton_label_template SET config=? WHERE id=?",json.writeValueAsString(legacy),byBox.id());

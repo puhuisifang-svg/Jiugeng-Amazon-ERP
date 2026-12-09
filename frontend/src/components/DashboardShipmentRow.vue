@@ -9,7 +9,7 @@ import { domainApi, type ProductDetailDto } from '@/api/domain'
 import type { TodayShipment, PendingShipment } from '@/api/dashboard'
 import ShipmentProductImage from './ShipmentProductImage.vue'
 import ShipmentDocuments from './ShipmentDocuments.vue'
-const props = defineProps<{ item: TodayShipment | PendingShipment; scope: 'today-shipments' | 'pending-shipments'; selected?: boolean; selectable?: boolean; disabled?: boolean }>()
+const props = defineProps<{ item: TodayShipment | PendingShipment; scope: 'today-shipments' | 'pending-shipments'; selected?: boolean; selectable?: boolean; disabled?: boolean; dateRowspan?: number }>()
 const emit = defineEmits<{ select: [id: string] }>()
 const product = ref<ProductDetailDto>(); const error = ref('')
 watch(() => props.item.productId, async (id, _old, cleanup) => {
@@ -35,10 +35,12 @@ function date(value: string) { return beijingDate(value) }
       >
     </td>
     <td
-      v-if="scope === 'pending-shipments'"
+      v-if="dateRowspan !== 0"
+      :rowspan="dateRowspan ?? 1"
       class="shipment-date-cell"
     >
-      {{ 'plannedShipDate' in item ? item.plannedShipDate : '' }}<small class="shipment-deadline">最晚 {{ date(item.latestShipAt) }}</small>
+      {{ 'plannedShipDate' in item ? item.plannedShipDate : item.shipDate }}<small class="shipment-deadline">最晚 {{ date(item.latestShipAt) }}</small>
+      <small v-if="item.orderAllocation"><RouterLink :to="`/orders/customers/${item.orderAllocation.orderId}`">{{ item.orderAllocation.orderNumber }}</RouterLink></small>
     </td>
     <td>
       <ShipmentProductImage
@@ -60,7 +62,7 @@ function date(value: string) { return beijingDate(value) }
       /><small v-if="item.customerProduct">客户：{{ item.customerProduct.customerName }} · 客户编码：{{ item.customerProduct.customerProductCode || '未填' }}</small><small v-else>历史记录 · 未绑定客户商品</small><small>{{ item.variantId ? `SKU：${item.productCode}` : '历史父体记录 · 待补选 SKU' }}</small><small
         v-if="error"
         role="alert"
-      >{{ error }}</small><small v-if="item.orderAllocation"><RouterLink :to="`/orders/customers/${item.orderAllocation.orderId}`">订单：{{ item.orderAllocation.orderNumber }}</RouterLink></small>
+      >{{ error }}</small>
     </td>
     <td class="shipment-quantity">
       {{ item.quantity.toLocaleString('zh-CN') }} <small>{{ shipmentUnit(item.quantityUnit) }}</small>

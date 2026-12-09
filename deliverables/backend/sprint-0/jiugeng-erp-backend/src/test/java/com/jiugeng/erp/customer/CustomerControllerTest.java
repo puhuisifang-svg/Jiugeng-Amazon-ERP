@@ -68,6 +68,23 @@ class CustomerControllerTest {
         assertThat(jdbc.queryForObject("SELECT status FROM catalog_image_asset WHERE id=?",String.class,image)).isEqualTo("PENDING");
     }
 
+    @Test void appendAddressPreservesCustomerFieldsDefaultsAndIsRetrySafe() throws Exception {
+        String token=login("ADMIN");var input=customer("合成追加地址客户");
+        input.put("address","原地址");input.put("remark","保留备注");
+        String id=body(write(token,"",null,input).andExpect(status().isOk())).path("id").asText();
+        String url="/api/v1/customers/"+id+"/addresses";
+        var address=Map.of("contactPerson","新收货人","phone","13800138001","address","广东省东莞市合成路1号","defaultAddress",true);
+        for(int retry=0;retry<2;retry++)mvc.perform(post(url).header("Authorization",token).contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsString(address)))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.addresses.length()").value(2))
+            .andExpect(jsonPath("$.addresses[0].defaultAddress").value(false)).andExpect(jsonPath("$.addresses[1].defaultAddress").value(true))
+            .andExpect(jsonPath("$.version").value(1)).andExpect(jsonPath("$.remark").value("保留备注"));
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM audit_event WHERE action='CUSTOMER_ADDRESS_ADD' AND resource_id=?",Long.class,id)).isOne();
+        mvc.perform(post(url).header("Authorization",token).contentType(MediaType.APPLICATION_JSON).content("{\"address\":\" \"}" )).andExpect(status().isBadRequest());
+        mvc.perform(post(url).header("Authorization",login("SELECTION")).contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsString(address))).andExpect(status().isForbidden());
+        jdbc.update("UPDATE customer SET status='DISABLED' WHERE id=?",id);
+        mvc.perform(post(url).header("Authorization",token).contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsString(address))).andExpect(status().isConflict());
+    }
+
     @Test void addressBookPreservesLegacyAndValidatesDefaultsAndVersions() throws Exception {
         String token=login("ADMIN");var input=customer("合成地址客户");
         input.put("address","合成旧地址");input.put("contactPerson","合成联系人");input.put("phone","13800138000");

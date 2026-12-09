@@ -73,7 +73,7 @@ describe('DashboardView in formal mode', () => {
     expect(wrapper.text()).toContain('1,200 套')
     expect(wrapper.text()).toContain('仅展示前 10 条')
     expect(wrapper.text()).toContain('当日安排，不代表已确认出库')
-    expect(wrapper.findAll('th').map(th => th.text())).toEqual(['', '产品图片', '产品名称 / SKU', '发货数量', '发货箱数', '备注', '标签 / 说明书'])
+    expect(wrapper.findAll('th').map(th => th.text())).toEqual(['', '发货 / 最晚日期', '产品图片', '产品名称 / SKU', '发货数量', '发货箱数', '备注', '标签 / 说明书'])
     wrapper.unmount()
   })
 })

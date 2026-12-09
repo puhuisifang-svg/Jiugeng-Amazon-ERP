@@ -26,8 +26,8 @@ public abstract class JsonExternalImageSource implements ExternalImageSource {
         if(node.isTextual()&&image&&(node.asText().startsWith("https://")||node.asText().startsWith("http://")))result.add(node.asText());
         else if(node.isArray())node.forEach(n->collect(n,image,result));
         else if(node.isObject()){
-            boolean change="imageUrl".equals(node.path("field").asText());
-            node.fields().forEachRemaining(e->collect(e.getValue(),image||change||e.getKey().equals("imageUrl")||e.getKey().equals("image_url")||e.getKey().equals("image"),result));
+            boolean change=Set.of("imageUrl","imageUrls").contains(node.path("field").asText());
+            node.fields().forEachRemaining(e->collect(e.getValue(),image||change||e.getKey().equals("imageUrl")||e.getKey().equals("imageUrls")||e.getKey().equals("image_url")||e.getKey().equals("image"),result));
         }
     }
 }

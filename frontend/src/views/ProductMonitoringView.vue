@@ -4,7 +4,8 @@ import { beijingDateTimeInput, beijingInputToIso } from '@/utils/dateTime'
 import { createRequestId } from '@/utils/requestId'
 
 import { vSingleSelect } from '@/directives/singleSelect'
-import ProductImagePreview from '@/components/ProductImagePreview.vue'
+import MonitorImageGallery from '@/components/MonitorImageGallery.vue'
+import { monitorImages } from '@/utils/monitorImages'
 import DatePicker from '@/components/DatePicker.vue'
 import { launchApi } from '@/api/launch'
 import { useCollectionStatus } from '@/composables/useCollectionStatus'
@@ -124,7 +125,7 @@ async function toggleMonitor(row:MonitorTarget){if(row.enabled&&!await confirmAc
 async function remove(row:MonitorTarget){if(await confirmAction(`移除 ${row.asin}？将停止监控，历史记录保留，重新添加相同 ASIN 可恢复。`))await batch('REMOVE',[row])}
 async function updateSelected(){if(!selectedRows.value.length||busy.value)return;busy.value=true;notice.value='';error.value='';let count=0,skipped=0;const failed:string[]=[];
  try{for(const row of [...selectedRows.value]){if(!row.enabled||collection.pending(row.id)){skipped++;continue}if(await collection.collect(row.id))count++;else failed.push(row.asin)}notice.value=`已提交 ${count} 条更新${skipped?`，跳过 ${skipped} 条暂停或采集中的商品`:''}`;if(failed.length)error.value=`提交失败：${failed.join('、')}`}finally{busy.value=false}}
-const changeLabels:Record<string,string>={...fieldLabels,rating:'星级评分',ratingCount:'评分数',smallCategoryRank:'小类目排名',largeCategoryRank:'大类目排名',listedAt:'上架时间',dimensions:'尺寸',weight:'重量'}
+const changeLabels:Record<string,string>={...fieldLabels,imageUrls:'商品图片',rating:'星级评分',ratingCount:'评分数',smallCategoryRank:'小类目排名',largeCategoryRank:'大类目排名',listedAt:'上架时间',dimensions:'尺寸',weight:'重量'}
 function changes(row:MonitorTarget){return row.latestChanges?.length?row.latestChanges.map(c=>`${changeLabels[c.field]??c.field}变化`).join('、'):'暂无变动'}
 async function saveColumns() {
   busy.value = true; notice.value = String(); error.value = ''
@@ -351,14 +352,10 @@ onMounted(async () => { await load(); try { columns.value = (await monitoringApi
                     />
                   </td>
                   <td class="fixed-image">
-                    <ProductImagePreview
-                      v-if="row.fields.imageUrl"
-                      :src="row.fields.imageUrl"
+                    <MonitorImageGallery
+                      :images="monitorImages(row.fields)"
                       :alt="row.asin + ' 商品图片'"
-                    /><span
-                      v-else
-                      class="monitor-image-empty"
-                    >暂无图片</span>
+                    />
                   </td>
                   <td class="fixed-title">
                     <RouterLink :to="`/product-monitoring/${row.id}`">

@@ -1,10 +1,10 @@
 import { apiRequest } from './client'
 
-export interface MonitorFields { title?: string | null; brand?: string | null; imageUrl?: string | null; bullets?: string[] | null; price?: number | null; currency?: string | null; availability?: 'AVAILABLE' | 'UNAVAILABLE' | null }
+export interface MonitorFields { title?: string | null; brand?: string | null; imageUrl?: string | null; imageUrls?: string[] | null; bullets?: string[] | null; price?: number | null; currency?: string | null; availability?: 'AVAILABLE' | 'UNAVAILABLE' | null }
 export interface MonitorFields { rating?:string|null; ratingCount?:string|null; smallCategoryRank?:string|null; largeCategoryRank?:string|null; listedAt?:string|null; dimensions?:string|null; weight?:string|null }
 export type FieldName = 'title'|'brand'|'imageUrl'|'bullets'|'price'|'currency'|'availability'
 export interface MonitorTarget { id: string; marketplace: string; asin: string; enabled: boolean; ownerId: string | null; ownerName: string | null; tags: string[]; remark: string; version: number; fields: MonitorFields; source: string | null; observedAt: string | null; lastStatus: string; lastReason: string | null; lastAttemptAt: string | null; createdAt: string; followed: boolean; sales30Days?:number|null; latestChanges?:{field:string;before:unknown;after:unknown}[] }
-export interface MonitorSnapshot { id: string; targetId: string; requestId: string; observedAt: string; recordedAt: string; source: string; quality: string; decision: string; reason: string; fields: MonitorFields; changes: { field: FieldName; before: unknown; after: unknown }[] }
+export interface MonitorSnapshot { id: string; targetId: string; requestId: string; observedAt: string; recordedAt: string; source: string; quality: string; decision: string; reason: string; fields: MonitorFields; changes: { field: FieldName | 'imageUrls'; before: unknown; after: unknown }[] }
 export interface MonitorPage<T> { items: T[]; total: number; activeCount: number; limit: number }
 export interface MonitorResult { asin: string; id: string | null; status: string; message: string }
 export interface MonitorDetail { target: MonitorTarget; snapshots: MonitorSnapshot[] }

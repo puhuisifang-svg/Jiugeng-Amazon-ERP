@@ -154,6 +154,28 @@ class MonitoringControllerTest {
         assertThat(snapshot.fields().has("price")).isFalse();assertThat(snapshot.changes().size()).isEqualTo(1);assertThat(snapshot.changes().get(0).path("field").asText()).isEqualTo("title");
     }
 
+    @Test void gallerySurvivesPartialObservationsAndTracksSecondaryImageChanges() throws Exception {
+        String token=login("ADMIN"),id=create(token,"B0TEST0998");
+        var observed=mapper.createObjectNode().put("title","Synthetic gallery");
+        observed.putArray("imageUrls").add("https://example.com/a.jpg").add("https://example.com/b.jpg").add("https://example.com/b.jpg");
+        tx.executeWithoutResult(t->monitoring.snapshotValidated(id,new MonitoringTypes.SnapshotInput("gallery-1",0,java.time.Instant.parse("2026-01-01T00:00:00Z"),"EXTERNAL:apify-amazon-us","PARTIAL",observed,"Observed images"),true));
+        mvc.perform(get(ROOT+"/"+id).header("Authorization",token)).andExpect(jsonPath("$.target.fields.imageUrls.length()").value(2)).andExpect(jsonPath("$.target.fields.imageUrl").value("https://example.com/a.jpg"));
+        var title=mapper.createObjectNode().put("title","Updated title");
+        tx.executeWithoutResult(t->monitoring.snapshotValidated(id,new MonitoringTypes.SnapshotInput("gallery-2",1,java.time.Instant.parse("2026-01-02T00:00:00Z"),"EXTERNAL:apify-amazon-us","PARTIAL",title,"Images not observed"),true));
+        mvc.perform(get(ROOT+"/"+id).header("Authorization",token)).andExpect(jsonPath("$.target.fields.imageUrls.length()").value(2));
+        observed.putArray("imageUrls").add("https://example.com/a.jpg").add("https://example.com/c.jpg");
+        observed.put("title","Updated title");
+        var changed=tx.execute(t->monitoring.snapshotValidated(id,new MonitoringTypes.SnapshotInput("gallery-3",2,java.time.Instant.parse("2026-01-03T00:00:00Z"),"EXTERNAL:apify-amazon-us","PARTIAL",observed,"Observed images"),true));
+        assertThat(changed.changes()).hasSize(1);
+        assertThat(changed.changes().get(0).path("field").asText()).isEqualTo("imageUrls");
+        mvc.perform(get(ROOT+"/"+id+"/snapshots").header("Authorization",token)).andExpect(jsonPath("$.items[0].fields.imageUrls[1]").value("https://example.com/c.jpg"));
+        var invalid=mapper.createObjectNode();invalid.putArray("imageUrls").add("javascript:alert(1)");
+        org.assertj.core.api.Assertions.assertThatThrownBy(()->tx.executeWithoutResult(t->monitoring.snapshotValidated(id,new MonitoringTypes.SnapshotInput("gallery-bad",3,java.time.Instant.parse("2026-01-04T00:00:00Z"),"EXTERNAL:apify-amazon-us","PARTIAL",invalid,"Invalid images"),true))).isInstanceOf(MonitoringException.class);
+        mvc.perform(get(ROOT+"/"+id).header("Authorization",token)).andExpect(jsonPath("$.target.version").value(3)).andExpect(jsonPath("$.target.fields.imageUrls[1]").value("https://example.com/c.jpg"));
+        var old=tx.execute(t->monitoring.snapshotValidated(id,new MonitoringTypes.SnapshotInput("gallery-old",3,java.time.Instant.parse("2026-01-01T12:00:00Z"),"EXTERNAL:apify-amazon-us","PARTIAL",observed,"Old observation"),true));
+        assertThat(old.decision()).isEqualTo("OUT_OF_ORDER");
+    }
+
     private Map<String,Object> fields(String title,int price){Map<String,Object> f=new LinkedHashMap<>();f.put("title",title);f.put("brand",null);f.put("imageUrl",null);f.put("bullets",List.of("One","Two"));f.put("price",price);f.put("currency","USD");f.put("availability","AVAILABLE");return f;}
     private JsonNode snapshot(String token,String id,long version,String at,String quality,Object fields,String source)throws Exception {
         return mapper.readTree(mvc.perform(post(ROOT+"/"+id+"/snapshots").header("Authorization",token).contentType(MediaType.APPLICATION_JSON).content(json(Map.of("requestId",UUID.randomUUID().toString(),"version",version,"observedAt",at,"quality",quality,"source",source,"fields",fields,"reason","test observation")))).andExpect(status().isOk()).andReturn().getResponse().getContentAsString());

@@ -27,6 +27,17 @@ class LabelPdf {
             throw LabelService.invalid("标签包含字体不支持的字符，请使用常用中英文或数字");
         } catch(IOException e) { throw new IllegalStateException("外箱标 PDF 生成失败",e); }
     }
+    List<byte[]> split(byte[] content,List<Snapshot> items) {
+        var result=new ArrayList<byte[]>();int offset=0;
+        try(var source=org.apache.pdfbox.Loader.loadPDF(content)) {
+            for(var item:items)try(var single=new PDDocument();var out=new ByteArrayOutputStream()) {
+                for(int n=0;n<item.pages();n++)single.importPage(source.getPage(offset++));
+                single.save(out);result.add(out.toByteArray());
+            }
+            if(offset!=source.getNumberOfPages())throw new IllegalStateException("外箱标签页数不一致");
+            return result;
+        }catch(IOException e){throw new IllegalStateException("外箱标签关联失败，请重试",e);}
+    }
     private void draw(PDPageContentStream cs,PDType0Font font,Snapshot s) throws IOException {
         float x=3*MM,w=94*MM,top=97*MM;
         var entry=s.entry();var config=s.template().config();

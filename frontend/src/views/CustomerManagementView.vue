@@ -690,7 +690,7 @@ watch(()=>[props.kind,route.query.editCustomer,route.query.section],async()=>{
                 > 默认地址</label>
                 <button
                   type="button"
-                  class="danger-button business-remove"
+                  class="customer-address-remove"
                   @click="removeAddress(index)"
                 >
                   移除地址
@@ -1067,7 +1067,7 @@ small { display: block; margin-top: 6px; color: #68758c; }
 </style>
 
 <style scoped>
-.customer-address-card{grid-template-columns:repeat(2,minmax(0,1fr))}.customer-address-actions{display:flex;align-items:center;justify-content:space-between;gap:12px}.customer-address-actions label{display:flex;align-items:center;gap:6px}.customer-address-actions input{width:auto;min-height:0;height:auto}.customer-title-card small{font-weight:400;color:var(--muted)}
+.customer-address-card{grid-template-columns:repeat(2,minmax(0,1fr))}.customer-address-actions{flex-wrap:wrap;display:flex;align-items:center;justify-content:space-between;gap:12px}.customer-address-actions label{display:flex;align-items:center;gap:6px}.customer-address-actions input{width:auto;min-height:0;height:auto}.customer-title-card small{font-weight:400;color:var(--muted)}
 @media(max-width:640px){.customer-address-card{grid-template-columns:minmax(0,1fr)}}
 </style>
 
@@ -1107,4 +1107,8 @@ small { display: block; margin-top: 6px; color: #68758c; }
  .customer-products-workspace .customer-workspace-selector :deep(.single-select-trigger){flex:1;min-width:0;width:0;max-width:none}
  #app .customer-products-workspace .customer-selection-summary{flex-basis:100%;margin-left:0}
 }
+</style>
+
+<style scoped>
+#app .business-dialog .customer-address-remove{display:inline-flex;align-items:center;justify-content:center;flex:none;width:auto;min-height:32px;padding:4px 12px;border:1px solid #edcbc7;border-radius:4px;background:#fff;color:#b42318;font-size:13px;line-height:20px;white-space:nowrap;cursor:pointer}#app .business-dialog .customer-address-remove:hover{background:#fff1f0;border-color:#d99b95}#app .business-dialog .customer-address-remove:focus-visible{outline:2px solid #b42318;outline-offset:2px}
 </style>

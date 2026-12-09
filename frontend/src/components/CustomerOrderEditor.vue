@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import CustomerAddressDialog from './CustomerAddressDialog.vue'
+import { session } from '@/state/session'
 import { vPhone } from '@/directives/phone'
 import { beijingDate } from '@/utils/dateTime'
 
@@ -21,7 +23,12 @@ const form = reactive<OrderInput>(props.initial ? { ...JSON.parse(JSON.stringify
 const initialSnapshot = ref(JSON.stringify(form)), discard = ref(false), localError = ref(''), selecting = ref(false)
 const customers = ref<Customer[]>([]), chosen = ref<Customer>(), pickerOpen=ref(false)
 const productReferences = ref<Record<string, { customerProductCode: string; skuCode: string; productId: string; variantId: string }>>(Object.fromEntries((props.initial?.lines ?? []).map(l => [l.details.customerProductId, { customerProductCode: l.product?.customerProductCode ?? '', skuCode: l.skuCode ?? '', productId:l.product?.productId??'', variantId:l.product?.variantId??'' }])))
-const addressIndex = ref('')
+const addressIndex = ref(''), addressOpen = ref(false)
+function addressSaved(customer: Customer, index: number) {
+  chosen.value = customer
+  customers.value = customers.value.map(c => c.id === customer.id ? customer : c)
+  addressIndex.value = String(index); chooseAddress(); addressOpen.value = false
+}
 const addresses = computed(() => customerAddresses(chosen.value))
 function chooseAddress() {
   if(addressIndex.value==='') return
@@ -52,15 +59,15 @@ function addProducts(products:CustomerProduct[]) {
  pickerOpen.value=false
 }
 watch(() => form.deliveryDate, date => { form.lines.forEach(line => { line.deliveryDate = date }) })
-function close() { if (props.busy) return; if (initialSnapshot.value !== JSON.stringify(form)) discard.value = true; else emit('close') }
+function close() { if (props.busy || addressOpen.value) return; if (initialSnapshot.value !== JSON.stringify(form)) discard.value = true; else emit('close') }
 function submit() {
-  if (props.busy || selecting.value) return
+  if (props.busy || selecting.value || addressOpen.value) return
   if (!form.lines.length || form.lines.some(l => !invoiceAmounts(l.quantity, l.netUnitPrice, l.taxRate))) { localError.value = '请添加商品并检查数量、单价和税率。'; return }
   if (form.invoiceRequired && !form.invoiceTitle?.trim()) { localError.value = '请选择发票抬头；无需开票可将“是否需要开票”改为“否”。'; return }
   localError.value = ''
   emit('save', structuredClone({ ...form, lines: form.lines.map(l => ({ ...l })) }))
 }
-onBeforeRouteLeave(() => { if (props.busy) return false; if (initialSnapshot.value !== JSON.stringify(form)) { discard.value = true; return false } return true })
+onBeforeRouteLeave(() => { if (props.busy || addressOpen.value) return false; if (initialSnapshot.value !== JSON.stringify(form)) { discard.value = true; return false } return true })
 onMounted(async () => {
   returnFocus=document.activeElement as HTMLElement;modal.value?.showModal()
   await searchCustomers()
@@ -166,6 +173,15 @@ onMounted(async () => {
           >{{ t.invoiceTitle }} · {{ t.taxNumber }}</option></select></label>
           <h3 class="order-section-title">
             收货信息（选填）
+            <button
+              v-if="session.canAccess(['customers.write'])"
+              type="button"
+              class="order-add-address"
+              :disabled="!chosen || chosen.status !== 'ACTIVE'"
+              @click="addressOpen=true"
+            >
+              ＋ 新增收货地址
+            </button>
           </h3>
           <label class="form-wide">选择收货地址<select
             v-model="addressIndex"
@@ -333,6 +349,12 @@ onMounted(async () => {
         </button>
       </footer>
     </form>
+    <CustomerAddressDialog
+      v-if="addressOpen && chosen"
+      :customer="chosen"
+      @close="addressOpen=false"
+      @saved="addressSaved"
+    />
     <CustomerOrderProductPicker
       v-if="pickerOpen"
       :customer-id="form.customerId"
@@ -349,4 +371,8 @@ onMounted(async () => {
 .order-editor .form-wide,.order-section-title,.order-line-toolbar,.order-line-hint{grid-column:1 / -1}.order-section-title{border-bottom:1px solid var(--line);padding:6px 0 8px;margin:0;font-size:14px}.order-line-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px}.order-line-toolbar h3{margin:0}.order-line-toolbar small{font-weight:400;color:var(--muted);margin-left:8px}.order-line-hint{margin:0;color:var(--muted);font-size:12px}.order-lines-scroll{max-height:380px}.order-lines-scroll table{table-layout:fixed;width:1626px}.order-lines-scroll th{position:sticky;top:0;background:#f5f7fa;z-index:2}.order-lines-scroll td:first-child,.order-lines-scroll th:first-child{position:sticky;left:0;background:white;z-index:1}.order-lines-scroll td:last-child,.order-lines-scroll th:last-child{position:sticky;right:0;background:white;z-index:1}.order-lines-scroll th:first-child,.order-lines-scroll th:last-child{background:#f5f7fa;z-index:3}.order-editor .order-line-remove{background:transparent;color:#b42318;padding:0 4px;min-height:28px}.order-lines-empty{text-align:center;color:var(--muted);height:80px}.order-editor .shipping-address{grid-column:3}.order-editor .operation-form{grid-template-columns:repeat(3,minmax(0,1fr))}
 @media(max-width:800px){.order-editor .operation-form{grid-template-columns:repeat(2,minmax(0,1fr))}.order-editor .shipping-address{grid-column:1 / -1}.order-lines-scroll td:first-child,.order-lines-scroll th:first-child,.order-lines-scroll td:last-child,.order-lines-scroll th:last-child{position:static}}
 @media(max-width:640px){.order-editor{max-height:calc(100dvh - 24px);padding:12px}}
+</style>
+
+<style scoped>
+.order-section-title{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}#app .order-editor .order-add-address{background:white;color:#2563b5;border:1px solid #b7cff0;min-height:32px;padding:4px 10px;font-size:13px;border-radius:4px}
 </style>

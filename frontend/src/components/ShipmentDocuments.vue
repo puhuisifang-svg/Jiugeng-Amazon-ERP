@@ -50,7 +50,7 @@ defineProps<{
 .shipment-document-group{display:grid;grid-template-columns:56px minmax(0,1fr);align-items:start;gap:8px}
 .shipment-document-kind{color:var(--muted);line-height:28px;white-space:nowrap}
 .shipment-documents :deep(.shipment-files){min-width:0;max-width:none;gap:4px}
-.shipment-documents :deep(.shipment-file-link){display:block;width:100%;max-width:100%;min-height:28px;padding:3px 5px;border:0;border-radius:4px;background:transparent;color:var(--accent);font-size:13px;text-align:left;white-space:normal;overflow-wrap:anywhere;line-height:20px;cursor:pointer}
-.shipment-documents :deep(.shipment-file-link:hover){background:#edf4fd;text-decoration:underline}
+.shipment-documents :deep(.shipment-file-link){display:block;width:100%;max-width:100%;min-height:28px;padding:3px 5px;border:0;border-radius:4px;background:transparent;color:#21834a;font-weight:700;font-size:13px;text-align:left;white-space:normal;overflow-wrap:anywhere;line-height:20px;cursor:pointer}
+.shipment-documents :deep(.shipment-file-link:hover){background:#eef8f1;text-decoration:underline}
 .shipment-documents :deep(.muted),.shipment-document-unavailable{line-height:28px;color:var(--muted);font-size:12px}
 </style>

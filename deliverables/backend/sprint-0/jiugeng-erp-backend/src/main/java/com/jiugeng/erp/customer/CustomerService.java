@@ -81,6 +81,25 @@ class CustomerService implements CustomerProductLookup {
             .orElseThrow(()->new CustomerException(404,"CUSTOMER_PRODUCT_NOT_FOUND","客户商品不存在"));
     }
     @Transactional
+    CustomerView addAddress(String id,Address input,AuthenticatedActor actor) {
+        jdbc.sql("SELECT id FROM customer WHERE id=:id FOR UPDATE").param("id",id).query(String.class).optional()
+            .orElseThrow(()->new CustomerException(404,"CUSTOMER_NOT_FOUND","客户不存在"));
+        var before=getCustomer(id);
+        if(before.status()!=Status.ACTIVE)throw new CustomerException(409,"CUSTOMER_DISABLED","客户已停用，不能新增收货地址");
+        var value=CustomerAddresses.normalize(List.of(input)).getFirst();
+        // Exact duplicates are safe retries, including a lost success response.
+        if(before.addresses().stream().anyMatch(a->Objects.equals(a.contactPerson(),value.contactPerson())&&Objects.equals(a.phone(),value.phone())&&Objects.equals(a.address(),value.address())))return before;
+        if(before.addresses().size()>=50)throw new CustomerException(400,"CUSTOMER_ADDRESS_LIMIT","每个客户最多50个收货地址");
+        var entries=new ArrayList<Address>();
+        for(var a:before.addresses())entries.add(new Address(a.contactPerson(),a.phone(),a.address(),a.defaultAddress()&&!input.defaultAddress()));
+        entries.add(new Address(value.contactPerson(),value.phone(),value.address(),input.defaultAddress()||entries.isEmpty()));
+        var normalized=CustomerAddresses.normalize(entries);
+        jdbc.sql("UPDATE customer SET addresses=:addresses,address=:address,version=version+1,updated_by=:actor,updated_at=CURRENT_TIMESTAMP WHERE id=:id")
+            .param("addresses",CustomerAddresses.encode(normalized)).param("address",normalized.stream().filter(Address::defaultAddress).findFirst().orElseThrow().address())
+            .param("actor",actor.userId()).param("id",id).update();
+        var after=getCustomer(id);audit(actor,"CUSTOMER_ADDRESS_ADD","CUSTOMER",id,customerAudit(before),customerAudit(after));return after;
+    }
+    @Transactional
     CustomerView saveCustomer(String id,CustomerInput input,AuthenticatedActor actor) {
         if(!com.jiugeng.erp.ChinaPhone.mobile(input.phone()))throw new CustomerException(400,"PHONE_INVALID","请填写有效的中国大陆手机号");
         if(!com.jiugeng.erp.ChinaPhone.contact(input.registeredPhone()))throw new CustomerException(400,"PHONE_INVALID",com.jiugeng.erp.ChinaPhone.MESSAGE);

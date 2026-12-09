@@ -40,6 +40,15 @@ class OrderFulfillmentService implements OrderFulfillment {
     @Override @Transactional(readOnly=true)
     public List<Allocation> allocations(String orderId) { orders.get(orderId);return jdbc.sql("SELECT id FROM customer_order_allocation WHERE order_id=:id ORDER BY created_at,id").param("id",orderId).query(String.class).list().stream().map(this::get).toList(); }
     @Override @Transactional(readOnly=true)
+    public String customerOrderReference(String allocationId) {
+        String payload=jdbc.sql("SELECT o.payload FROM customer_order o JOIN customer_order_allocation a ON a.order_id=o.id WHERE a.id=:id")
+            .param("id",allocationId).query(String.class).optional().orElseThrow(()->invalid("发货安排不存在"));
+        var details=orders.read(payload,com.fasterxml.jackson.databind.JsonNode.class);
+        String external=text(details.path("externalNumber").asText(""));
+        // Older customer orders used contractNumber for the same customer-entered reference.
+        return external.isEmpty()?text(details.path("contractNumber").asText("")):external;
+    }
+    @Override @Transactional(readOnly=true)
     public Allocation get(String id) {return jdbc.sql("SELECT * FROM customer_order_allocation WHERE id=:id").param("id",id).query((r,n)-> {
         var a=orders.read(r.getString("payload"),Allocation.class);var d=a.details();
         return new Allocation(a.id(),a.orderId(),a.orderNumber(),a.lineId(),a.name(),a.unit(),a.skuCode(),a.product(),a.namePresentation(),new Item(d.lineId(),r.getBigDecimal("quantity"),d.boxCount(),d.plannedDate(),d.latestDate(),d.remark()),r.getString("state"),r.getString("pending_id"),r.getString("today_id"),a.recipient(),a.phone(),a.address(),a.reference(),r.getString("logistics"),r.getLong("version"));

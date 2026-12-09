@@ -1,3 +1,26 @@
+## ERP-138 统一验证通过，正式交接发布（2026-12-09）
+
+用户已授权提交远端 main 并上线。后端 `./mvnw clean verify`：519通过、1既有外部OSS条件跳过、0失败/错误；前端 `pnpm quality`：191文件933项通过，lint/type/build通过。Safari合成真实组件完成三种视口的针对性检查、删除反馈、客户订单号默认值及生成后附件更新核验；无业务数据写入。`git diff --check`通过。
+
+分支 `fix/ERP-138-shipment-carton-labels`，基线/HEAD `2d8685bd59242963b564368839b23aebce9500cb`；全部未提交，16项应用文件及本轮文档均属ERP-138，无无关修改。无迁移/生产配置变更，本地持久服务保留。正式消息交接后PJM独占写槽，负责提交/受保护合并/部署/双入口版本及最终回执；Codex不追踪线上发布。详见[正式交接](../../deliverables/pjm/ERP138_RELEASE_HANDOFF_2026-12-09.md)。下方本地阶段“未授权／待统一验证”仅为历史记录；尚未声称已合并或上线。
+
+## ERP-138 首页日期对齐与外箱标签管理（2026-12-09，本地实现）
+
+
+### 同轮追加：重新生成替换附件、客户订单号（2026-12-09）
+
+- 重新生成时，在同一事务中替换当前发货/客户商品的旧自动生成外箱附件；通过历史导出ID派生的确定性附件ID识别，不按文件名猜测，不误删手动上传文件。导出历史PDF保留，新内容可直接从列表打印，旧请求重试不恢复旧附件。
+- 合同号读取 OrderFulfillment 公开边界 `customerOrderReference`，取客户订单当前 `externalNumber`（旧记录兼容 `contractNumber`），不使用系统 `orderNumber`。历史导出曾带入相同系统订单号时清空该默认值；前端当前客户订单号优先，仍允许手动修改。
+- 必要定向检查：`./mvnw -Dtest=LabelControllerTest,LabelFileNameTest package` 11项通过；`pnpm exec vitest run src/components/CartonLabelExport.test.ts` 9项通过；`pnpm exec vue-tsc --noEmit`、相关2文件eslint通过。曾有1项文案断言随提示调整更新后通过，无剩余失败。
+- 本地运行包更新为 `.local/releases/backend/erp138-carton-replacement-20261209/backend.jar`；保留上一包和启动脚本，无迁移。完整门禁及UI验收仍在正式交接统一做，未提交/未发布。
+
+- PJM 已分配 ERP-138、授予 Codex 独占写槽；基线 `2d8685bd59242963b564368839b23aebce9500cb`，分支 `fix/ERP-138-shipment-carton-labels`。全部未提交，本轮未获发布指令，不推送、不部署。
+- 首页今日/待发货合并计划日期改为垂直居中。新生成的逐发货外箱附件及单商品导出下载名称为 `MM-dd-数量单位-产品名称-外箱标_100x100.pdf`，日期取发货计划日期、名称取生成快照，数量不补无意义小数，SET 显示套；清理文件名非法字符并限制长度。多商品合并 PDF 保留批量文件名，各商品关联附件分别命名，既存附件不批量改名。
+- 今日发货管理每个外箱标签旁增加红色删除入口，复用确认弹窗，确认及请求期间防重复点击；成功反馈并刷新同发货附件，失败保留列表。后端沿用 shipments.manage 权限、ACTIVE 状态锁及发货/产品/SKU/客户商品/文件类型匹配检查，删除追加审计。只移除该附件关联，其他标签及不可变生成历史保留；不扩展为对象存储清理。
+- 定向验证：前端 `pnpm exec vitest run src/components/ShipmentFiles.test.ts src/components/CartonLabelExport.test.ts` 2 文件16项通过；`pnpm exec vue-tsc --noEmit` 通过；7个变动前端文件 `pnpm exec eslint ... --max-warnings=0` 通过。后端 `./mvnw -Dtest=LabelControllerTest,LabelFileNameTest test` 11项通过；文件名补充200字符边界后 `./mvnw -Dtest=LabelFileNameTest package` 2项通过并打包。没有迁移/生产配置变更。
+- 本地运行包更新至 `.local/releases/backend/erp138-shipment-carton-labels-20261209/backend.jar`，旧运行包及启动器副本保留，MySQL 数据及本地对象存储隔离配置保持。健康检查与前端 HTTP200 见本轮记录。
+- 待本轮用户要求正式交接时统一执行受影响完整门禁、浏览器/UI验收；当前未声称完整回归、业务验收或已上线。详见 `deliverables/pjm/ERP138_LOCAL_2026-12-09.md`。
+
 ## ERP-132～137 已发布：最终回执（2026-12-09，PJM）
 
 本节为当前结论；下方“未提交／待部署／本地未发布”均为保留的历史阶段记录。

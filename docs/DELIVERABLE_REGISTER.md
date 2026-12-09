@@ -103,3 +103,5 @@
 | DEL-070 | 2026-12-08 | Codex → PJM | ERP-129/130/131首页刷新、发货文件预览打印及创建时间排序发布交接 | v1.0 | In Review | PJM待复核/发布 | [正式交接](../deliverables/pjm/ERP129_131_RELEASE_HANDOFF_2026-12-08.md)；后端508通过/1跳过、前端906通过，Safari预览打印已验；全部未提交、待PJM提交/合并/部署 |
 
 | DEL-071 | 2026-12-09 | Codex → PJM | ERP-132～137 文件、监控图片、日期分组、客户地址及外箱标发布交接 | v1.0 | In Review | PJM待复核/发布 | [正式交接](../deliverables/pjm/ERP132_137_RELEASE_HANDOFF_2026-12-09.md)；后端516通过/1专用OSS跳过、前端928项通过，Safari合成预览打印已验；未提交/部署 |
+
+| DEL-072 | 2026-12-09 | Codex → PJM | ERP-138 首页日期对齐、外箱附件命名/删除/再生成替换与客户订单号发布交接 | v1.0 | In Review | PJM待复核/发布 | [正式交接](../deliverables/pjm/ERP138_RELEASE_HANDOFF_2026-12-09.md)；后端519通过/1条件跳过、前端933项通过、Safari合成UI已验；未提交/部署 |

@@ -57,7 +57,7 @@ async function generate() {
     busy.value = false; return
   }
   try {
-    downloadLabelBlob(await cartonLabelsApi.download(saved.value.id), `外箱标_100x100_${saved.value.id.slice(0, 8)}.pdf`)
+    downloadLabelBlob(await cartonLabelsApi.download(saved.value.id), saved.value.fileName ?? `外箱标_100x100_${saved.value.id.slice(0, 8)}.pdf`)
   } catch { error.value = '标签已生成并关联到发货记录，下载失败。可点击“再次下载原文件”，或从列表打开打印。' }
   await Promise.all(drafts.value.map(async d => {
     try { histories.value[d.shipmentId] = await cartonLabelsApi.history(d.shipmentId) }
@@ -67,7 +67,7 @@ async function generate() {
 }
 async function download(item: LabelExport) {
   if (busy.value) return; busy.value = true; error.value = ''
-  try { downloadLabelBlob(await cartonLabelsApi.download(item.id), `外箱标_100x100_${item.id.slice(0, 8)}.pdf`) }
+  try { downloadLabelBlob(await cartonLabelsApi.download(item.id), item.fileName ?? `外箱标_100x100_${item.id.slice(0, 8)}.pdf`) }
   catch (e) { error.value = e instanceof Error ? e.message : '下载失败' } finally { busy.value = false }
 }
 onMounted(async () => {
@@ -82,7 +82,7 @@ onMounted(async () => {
       templateDestinations.set(index, selected?.config.defaultDestination ?? '')
       return { shipmentId: d.shipmentId, shipmentVersion: d.shipmentVersion, templateId: selected?.id ?? '', templateVersion: selected?.version ?? 0,
         productName: d.previous?.productName ?? d.productName, customerCode: d.previous?.customerCode ?? d.customerCode, purchaser: firstFilled(d.previous?.purchaser, d.recipient),
-        contractNo: firstFilled(d.previous?.contractNo, d.orderReference), destination: firstFilled(d.previous?.destination, shortDestination(d.deliveryAddress), selected?.config.defaultDestination),
+        contractNo: firstFilled(d.orderReference, d.previous?.contractNo), destination: firstFilled(d.previous?.destination, shortDestination(d.deliveryAddress), selected?.config.defaultDestination),
         carrier: d.previous?.carrier ?? '', trackingNo: d.previous?.trackingNo ?? '' }
     })
     initial.value = JSON.stringify(entries.value)
@@ -131,7 +131,7 @@ onBeforeUnmount(clearPreview)
       v-if="saved"
       role="status"
     >
-      已生成 {{ saved.pages }} 页，并分别关联到发货记录的外箱标签。可在列表打开打印，也可再次下载。
+      已生成 {{ saved.pages }} 页，并更新发货记录的外箱标签。可在列表打开打印，也可再次下载。
     </p>
     <button
       v-if="pending && !busy"
@@ -197,10 +197,10 @@ onBeforeUnmount(clearPreview)
               maxlength="64"
               placeholder="自动带出收货人，可修改"
             ></label>
-            <label>合同号 / 订单号（可选）<input
+            <label>合同号 / 客户订单号（可选）<input
               v-model="entry.contractNo"
               maxlength="64"
-              placeholder="手动输入合同号或订单号"
+              placeholder="带出客户订单号，可手动修改"
             ></label><label>收货地点（可选）<input
               v-model="entry.destination"
               maxlength="150"

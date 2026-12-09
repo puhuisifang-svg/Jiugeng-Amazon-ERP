@@ -40,8 +40,8 @@ class ShipmentDocumentController {
         if (scope.equals("today-shipments")) {
             return jdbc.query("SELECT id,product_id,status,variant_id,customer_product_id FROM dashboard_today_shipment WHERE id=?" + (writing ? " FOR UPDATE" : ""), (rs,n) -> {
                 if (writing && !rs.getString("status").equals("ACTIVE"))
-                    throw new DashboardException(409,"SHIPMENT_STATE_INVALID","仅有效的今日发货记录可以上传标签");
-                if(writing && (rs.getString("variant_id")==null || rs.getString("customer_product_id")==null))throw new DashboardException(409,"SHIPMENT_SKU_REQUIRED","请先编辑补选客户商品后再上传标签");
+                    throw new DashboardException(409,"SHIPMENT_STATE_INVALID","仅有效的今日发货记录可以管理标签");
+                if(writing && (rs.getString("variant_id")==null || rs.getString("customer_product_id")==null))throw new DashboardException(409,"SHIPMENT_SKU_REQUIRED","请先编辑补选客户商品后再管理标签");
                 return new Owner(rs.getString("id"),rs.getString("product_id"),rs.getString("variant_id"),rs.getString("customer_product_id"));
             },id).stream().findFirst().orElseThrow(() -> missing());
         }
@@ -87,6 +87,23 @@ class ShipmentDocumentController {
         audit.record(new AuditTrail.BusinessOperation(actor.userId(),actor.loginName(),actor.displayName(),"SHIPMENT_DOCUMENT_UPLOAD","TODAY_SHIPMENT",shipmentId,true,
             null,Map.of("documentId",id,"kind",kind.name(),"fileName",name),"上传"+(kind==Kind.LABEL?"商品标签":"外箱标签")+"："+name));
         return list("today-shipments",shipmentId,kind).stream().filter(d->d.id().equals(id)).findFirst().orElseThrow();
+    }
+
+    @DeleteMapping("/today-shipments/{shipmentId}/{documentId}")
+    @PreAuthorize("hasAuthority('dashboard.shipments.manage')")
+    @Transactional
+    ResponseEntity<Void> deleteCartonLabel(@PathVariable String shipmentId, @PathVariable String documentId,
+                                         @AuthenticationPrincipal AuthenticatedActor actor) {
+        var owner = owner("today-shipments", shipmentId, true);
+        String name = jdbc.query("SELECT file_name FROM dashboard_shipment_document WHERE id=? AND today_shipment_id=? AND product_id=? AND kind='CARTON_LABEL' AND variant_id=? AND customer_product_id=? FOR UPDATE",
+            (rs,n) -> rs.getString(1), documentId, owner.todayId(), owner.productId(), owner.variantId(), owner.customerProductId())
+            .stream().findFirst().orElseThrow(this::missing);
+        jdbc.update("DELETE FROM dashboard_shipment_document WHERE id=?", documentId);
+        // Keep immutable export history and its stored PDF; only remove this shipment attachment.
+        audit.record(new AuditTrail.BusinessOperation(actor.userId(), actor.loginName(), actor.displayName(),
+            "SHIPMENT_DOCUMENT_DELETE", "TODAY_SHIPMENT", shipmentId, true,
+            Map.of("documentId", documentId, "kind", "CARTON_LABEL", "fileName", name), null, "删除外箱标签：" + name));
+        return ResponseEntity.noContent().build();
     }
 
     @GetMapping("/{scope}/{shipmentId}/{documentId}/download")

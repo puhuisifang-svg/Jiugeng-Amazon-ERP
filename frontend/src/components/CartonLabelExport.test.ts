@@ -16,7 +16,7 @@ beforeEach(() => {
     templates: [{ id: 't', customerId: 'c', name: '模板', config: defaultLabelConfig(), enabled: true, defaultTemplate: true, version: 1 }] })
   vi.mocked(cartonLabelsApi.history).mockResolvedValue([])
   vi.mocked(cartonLabelsApi.preview).mockResolvedValue(new Blob(['pdf']))
-  vi.mocked(cartonLabelsApi.generate).mockResolvedValue({ id: 'e', pages: 2, createdAt: '2026-01-01T00:00:00Z' })
+  vi.mocked(cartonLabelsApi.generate).mockResolvedValue({ id: 'e', pages: 2, createdAt: '2026-01-01T00:00:00Z', fileName: '01-01-80套-合成产品-外箱标_100x100.pdf' })
   vi.mocked(cartonLabelsApi.download).mockResolvedValue(new Blob(['pdf']))
 })
 it('requires preview, fills purchaser manually and saves/downloads a versioned batch', async () => {
@@ -27,12 +27,13 @@ it('requires preview, fills purchaser manually and saves/downloads a versioned b
   await wrapper.findAll('input')[0]!.setValue('合成采购人')
   await wrapper.findAll('button').find(b => b.text() === '应用到本批全部记录')!.trigger('click')
   await wrapper.get('input[placeholder="默认带出 SKU 名称，可手动修改"]').setValue('手动 SKU 名称')
-  await wrapper.get('input[placeholder="手动输入合同号或订单号"]').setValue('SYN-ORDER-001')
+  await wrapper.get('input[placeholder="带出客户订单号，可手动修改"]').setValue('SYN-ORDER-001')
   await wrapper.get('form').trigger('submit'); await flushPromises()
   expect(cartonLabelsApi.preview).toHaveBeenCalledWith(expect.objectContaining({ items: [expect.objectContaining({ productName: '手动 SKU 名称', contractNo: 'SYN-ORDER-001', purchaser: '合成采购人', templateId: 't', templateVersion: 1, shipmentVersion: 3 })] }))
   expect(wrapper.find('iframe').exists()).toBe(true)
   await generate().trigger('click'); await flushPromises()
   expect(cartonLabelsApi.generate).toHaveBeenCalledTimes(1); expect(downloadLabelBlob).toHaveBeenCalledTimes(1)
+  expect(downloadLabelBlob).toHaveBeenCalledWith(expect.any(Blob), '01-01-80套-合成产品-外箱标_100x100.pdf')
   await wrapper.findAll('button').find(b => b.text() === '关闭')!.trigger('click')
   expect(wrapper.emitted('close')).toHaveLength(1)
   wrapper.unmount()
@@ -98,6 +99,7 @@ it('notifies file lists even if download fails, and retries download without gen
  expect(listener).toHaveBeenCalledTimes(1);expect(w.text()).toContain('标签已生成并关联到发货记录，下载失败')
  await w.findAll('button').find(b=>b.text()==='再次下载原文件')!.trigger('click');await flushPromises()
  expect(cartonLabelsApi.generate).toHaveBeenCalledTimes(1);expect(downloadLabelBlob).toHaveBeenCalledTimes(1)
+  expect(downloadLabelBlob).toHaveBeenCalledWith(expect.any(Blob), '01-01-80套-合成产品-外箱标_100x100.pdf')
  window.removeEventListener('jiugeng:shipment-documents-changed',listener);w.unmount()
 })
 it('locks an uncertain export and retries exactly the same payload and request key',async()=>{
@@ -108,5 +110,35 @@ it('locks an uncertain export and retries exactly the same payload and request k
  expect(w.get('fieldset').attributes('disabled')).toBeDefined()
  await w.findAll('button').find(b=>b.text()==='重试确认生成结果')!.trigger('click');await flushPromises()
  expect(vi.mocked(cartonLabelsApi.generate).mock.calls[0]![0]).toEqual(vi.mocked(cartonLabelsApi.generate).mock.calls[1]![0])
- expect(w.text()).toContain('分别关联到发货记录');w.unmount()
+ expect(w.text()).toContain('更新发货记录的外箱标签');w.unmount()
+})
+
+it('prefers the current customer order number over a previous export value', async () => {
+  const draft = await cartonLabelsApi.draft('s')
+  Object.assign(draft, { orderReference: 'SYN-CUSTOMER-ORDER', previous: { contractNo: 'SYN-OLD-REFERENCE' } })
+  vi.mocked(cartonLabelsApi.draft).mockResolvedValue(draft)
+  const w = mount(CartonLabelExport, { props: { shipmentIds: ['s'] } }); await flushPromises()
+  expect(w.get<HTMLInputElement>('input[placeholder="带出客户订单号，可手动修改"]').element.value).toBe('SYN-CUSTOMER-ORDER')
+  await w.get('input[placeholder="带出客户订单号，可手动修改"]').setValue('SYN-MANUAL')
+  await w.get('form').trigger('submit'); await flushPromises()
+  expect(cartonLabelsApi.preview).toHaveBeenCalledWith(expect.objectContaining({ items: [expect.objectContaining({ contractNo: 'SYN-MANUAL' })] }))
+  w.unmount()
+})
+
+it('allows editing and regenerating with a new request key in the same dialog', async () => {
+  const w = mount(CartonLabelExport, { props: { shipmentIds: ['s'] } }); await flushPromises()
+  await w.get('form').trigger('submit'); await flushPromises()
+  const generate = () => w.findAll('button').find(b => b.text() === '确认生成并下载')!
+  await generate().trigger('click'); await flushPromises()
+  const firstKey = vi.mocked(cartonLabelsApi.generate).mock.calls[0]![0].requestKey
+  await w.get('input[placeholder="带出客户订单号，可手动修改"]').setValue('SYN-REVISED')
+  expect(generate().attributes('disabled')).toBeDefined()
+  await w.get('form').trigger('submit'); await flushPromises()
+  await generate().trigger('click'); await flushPromises()
+  const calls = vi.mocked(cartonLabelsApi.generate).mock.calls
+  expect(calls).toHaveLength(2)
+  expect(calls[1]![0].requestKey).not.toBe(firstKey)
+  expect(calls[1]![0].items[0]!.contractNo).toBe('SYN-REVISED')
+  expect(w.text()).toContain('更新发货记录的外箱标签')
+  w.unmount()
 })

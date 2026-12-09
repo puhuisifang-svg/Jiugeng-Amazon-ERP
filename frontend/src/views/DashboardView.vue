@@ -638,5 +638,5 @@ onBeforeUnmount(() => { window.removeEventListener('focus', onFocus); closeExpor
 
 <style scoped>
 .dashboard-shipment-table .home-shipment-group + .home-shipment-group :deep(tr:first-child > td){border-top:2px solid var(--line)}
-.dashboard-shipment-table :deep(.shipment-date-cell){min-width:150px;vertical-align:top;padding-top:18px}
+.dashboard-shipment-table :deep(.shipment-date-cell){min-width:150px;vertical-align:middle}
 </style>

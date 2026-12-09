@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import SingleFileUpload from '@/components/SingleFileUpload.vue'
-import { ref, watch } from 'vue'
+import { ref, watch, onBeforeUnmount } from 'vue'
+import { onShipmentDocumentsChanged } from '@/utils/shipmentDocuments'
 import { dashboardApi, type ShipmentDocument } from '@/api/dashboard'
 import { ApiError } from '@/api/client'
 import SuccessToast from './SuccessToast.vue'
@@ -24,6 +25,10 @@ async function load() {
   finally { if (request === sequence) loading.value = false }
 }
 watch(() => [props.scope, props.shipmentId, props.kind], () => { preview.value = undefined; files.value = []; void load() }, { immediate: true })
+const unsubscribe = onShipmentDocumentsChanged(ids => {
+  if (props.scope === 'today-shipments' && props.kind === 'CARTON_LABEL' && ids.includes(props.shipmentId)) void load()
+})
+onBeforeUnmount(() => { unsubscribe(); sequence++ })
 async function upload(file: File) {
   if (!file || busy.value) return
   error.value = ''; success.value = ''

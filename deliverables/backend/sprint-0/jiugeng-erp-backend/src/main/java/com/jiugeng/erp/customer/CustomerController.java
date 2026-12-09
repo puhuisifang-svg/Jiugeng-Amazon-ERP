@@ -29,6 +29,10 @@ class CustomerController {
     CustomerView update(@PathVariable String id, @Valid @RequestBody CustomerInput input, @AuthenticationPrincipal AuthenticatedActor actor) {
         return service.saveCustomer(id,input,actor);
     }
+    @PostMapping("/{id}/addresses") @PreAuthorize("hasAuthority('customers.write')")
+    CustomerView addAddress(@PathVariable String id,@Valid @RequestBody Address address,@AuthenticationPrincipal AuthenticatedActor actor) {
+        return service.addAddress(id,address,actor);
+    }
     @GetMapping("/products") @PreAuthorize("hasAuthority('customers.read')")
     Page<ProductView> products(@RequestParam(defaultValue="") @Size(max=128) String q,
         @RequestParam(defaultValue="") @Size(max=36) String customerId, @RequestParam(required=false) Status status,

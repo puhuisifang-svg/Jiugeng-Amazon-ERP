@@ -3,7 +3,8 @@ import AuthenticatedCatalogImage from '@/components/AuthenticatedCatalogImage.vu
 import { beijingDateTime } from '@/utils/dateTime'
 
 
-import ProductImagePreview from './ProductImagePreview.vue'
+import MonitorImageGallery from './MonitorImageGallery.vue'
+import { monitorImages } from '@/utils/monitorImages'
 import { session } from '@/state/session'
 import { computed, ref, watch } from 'vue'
 import type { MonitorTarget, MonitorSnapshot, MonitorFields } from '@/api/monitoring'
@@ -13,7 +14,7 @@ const props=defineProps<{target:MonitorTarget;history:MonitorSnapshot[];historyP
 const emit=defineEmits<{toggle:[];collect:[];manual:[];page:[number];edit:[field:'remark'|'sales30Days',event:Event]}>()
 const tab=ref('overview')
 watch(()=>props.target.id,()=>{tab.value='overview'})
-const labels:Record<string,string>={title:'标题',brand:'品牌',imageUrl:'商品主图',bullets:'五点描述',price:'价格',currency:'币种',availability:'可售状态',rating:'星级评分',ratingCount:'评分数',smallCategoryRank:'小类目排名',largeCategoryRank:'大类目排名',listedAt:'亚马逊首次可用日期',dimensions:'产品尺寸',weight:'重量'}
+const labels:Record<string,string>={title:'标题',brand:'品牌',imageUrl:'商品主图',imageUrls:'商品图片',bullets:'五点描述',price:'价格',currency:'币种',availability:'可售状态',rating:'星级评分',ratingCount:'评分数',smallCategoryRank:'小类目排名',largeCategoryRank:'大类目排名',listedAt:'亚马逊首次可用日期',dimensions:'产品尺寸',weight:'重量'}
 const decisions:Record<string,string>={PENDING:'等待首次采集',BASELINE:'首次建档',SOURCE_BASELINE:'来源切换',CHANGED:'发现变化',UNCHANGED:'无变化',PARTIAL:'部分观测',FAILED:'更新失败',OUT_OF_ORDER:'旧观测未采纳'}
 const groups=[{title:'商品资料',fields:['brand','listedAt','dimensions','weight']},{title:'类目排名',fields:['smallCategoryRank','largeCategoryRank']}]
 const time=(value:string|null)=>value?beijingDateTime(value):'—'
@@ -35,17 +36,11 @@ function fieldValue(field:keyof MonitorFields){return value(props.target.fields[
 <template>
   <div class="product-monitor-detail">
     <article class="panel pmd-hero">
-      <ProductImagePreview
-        v-if="target.fields.imageUrl"
+      <MonitorImageGallery
         class="pmd-image"
-        :src="target.fields.imageUrl"
+        :images="monitorImages(target.fields)"
         :alt="target.asin + ' 商品图片'"
-      /><div
-        v-else
-        class="pmd-image pmd-image-empty"
-      >
-        暂无图片
-      </div>
+      />
       <div class="pmd-identity">
         <div class="pmd-meta">
           <span
@@ -134,6 +129,14 @@ function fieldValue(field:keyof MonitorFields){return value(props.target.fields[
       </button>
     </nav>
     <template v-if="tab==='overview'">
+      <section class="panel pmd-card">
+        <h3>商品图片 <small>（{{ monitorImages(target.fields).length }} 张）</small></h3>
+        <MonitorImageGallery
+          expanded
+          :images="monitorImages(target.fields)"
+          :alt="target.asin + ' 商品图片'"
+        />
+      </section>
       <div class="pmd-info-grid">
         <section
           v-for="group in groups"
@@ -235,16 +238,26 @@ function fieldValue(field:keyof MonitorFields){return value(props.target.fields[
           >
             <h4>{{ labels[change.field]||change.field }}</h4><div class="pmd-comparison">
               <div>
-                <span>变化前</span><AuthenticatedCatalogImage
-                  v-if="change.field==='imageUrl'&&image(change.before)"
+                <span>变化前</span><MonitorImageGallery
+                  v-if="change.field==='imageUrls' && Array.isArray(change.before)"
+                  expanded
+                  :images="change.before as string[]"
+                  alt="变化前商品图片"
+                /><AuthenticatedCatalogImage
+                  v-else-if="change.field==='imageUrl'&&image(change.before)"
                   :image-url="image(change.before)"
                   alt="变化前商品图片"
                 /><p v-else>
                   {{ value(change.before) }}
                 </p>
               </div><div>
-                <span>变化后</span><AuthenticatedCatalogImage
-                  v-if="change.field==='imageUrl'&&image(change.after)"
+                <span>变化后</span><MonitorImageGallery
+                  v-if="change.field==='imageUrls' && Array.isArray(change.after)"
+                  expanded
+                  :images="change.after as string[]"
+                  alt="变化后商品图片"
+                /><AuthenticatedCatalogImage
+                  v-else-if="change.field==='imageUrl'&&image(change.after)"
                   :image-url="image(change.after)"
                   alt="变化后商品图片"
                 /><p v-else>
@@ -260,8 +273,14 @@ function fieldValue(field:keyof MonitorFields){return value(props.target.fields[
                 :key="field.key"
               >
                 <dt>{{ field.label }}</dt><dd>
+                  <MonitorImageGallery
+                    v-if="field.key==='imageUrls' && Array.isArray(field.value)"
+                    expanded
+                    :images="field.value as string[]"
+                    alt="本次观测商品图片"
+                  />
                   <AuthenticatedCatalogImage
-                    v-if="field.key==='imageUrl'&&image(field.value)"
+                    v-else-if="field.key==='imageUrl'&&image(field.value)"
                     :image-url="image(field.value)"
                     alt="本次观测商品图片"
                   /><span v-else>{{ value(field.value) }}</span>

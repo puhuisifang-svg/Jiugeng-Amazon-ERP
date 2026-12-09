@@ -16,8 +16,20 @@ class ApifyAdapterTest {
     @Test void mapsObservedFieldsWithoutInventingMissingPriceOrAvailability() throws Exception {
         var items=json.readTree("[{\"asin\":\"B0TEST0001\",\"statusMessage\":\"FOUND\",\"title\":\"Synthetic item\",\"imageUrls\":[\"https://example.com/image.jpg\"],\"rating\":4.5,\"reviewCount\":20,\"productDetails\":{\"Date First Available\":\"November 1, 2026\"}}]");
         var result=ApifyAdapter.productObservation(json,"B0TEST0001",items,at);
+        assertThat(result.fields().path("imageUrl").asText()).isEqualTo("https://example.com/image.jpg");
         assertThat(result.quality()).isEqualTo("PARTIAL");assertThat(result.fields().has("price")).isFalse();assertThat(result.fields().has("availability")).isFalse();
         assertThat(result.fields().path("ratingCount").asText()).isEqualTo("20");assertThat(result.fields().path("listedAt").asText()).contains("2026");
+    }
+    @Test void preservesAllValidImagesInSourceOrderWithoutDuplicates() {
+        var item=json.createObjectNode().put("asin","B0TEST0001").put("statusMessage","FOUND").put("title","Synthetic");
+        item.putArray("imageUrls").add("javascript:invalid").add("https://example.com/one.jpg").add("https://example.com/two.jpg").add("https://example.com/one.jpg").add("https://example.com/three.jpg");
+        var result=ApifyAdapter.productObservation(json,"B0TEST0001",json.createArrayNode().add(item),at);
+        assertThat(result.fields().path("imageUrls")).hasSize(3);
+        assertThat(result.fields().path("imageUrl").asText()).isEqualTo("https://example.com/one.jpg");
+        assertThat(result.fields().path("imageUrls").get(2).asText()).isEqualTo("https://example.com/three.jpg");
+        item.putArray("imageUrls");
+        var missing=ApifyAdapter.productObservation(json,"B0TEST0001",json.createArrayNode().add(item),at);
+        assertThat(missing.fields().has("imageUrls")).isFalse();
     }
     @Test void handlesUsDollarSymbolAndAboutProductLabelsWithoutInventingZeroReviews() throws Exception {
         var item=json.createObjectNode().put("asin","B0TEST0001").put("statusMessage","FOUND").put("title","Synthetic").put("currency","$").put("price",12.99).put("rating",0).put("reviewCount",0);

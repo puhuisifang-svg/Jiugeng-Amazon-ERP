@@ -59,6 +59,7 @@ export const customersApi = {
   defaultCustomer: () => apiRequest<Customer | null>('/v1/customers/default'),
   list: (filters: Filters = {}) => apiRequest<CustomerPage<Customer>>(`/v1/customers?${query(filters)}`),
   products: (filters: Filters = {}) => apiRequest<CustomerPage<CustomerProduct>>(`/v1/customers/products?${query(filters)}`),
+  addAddress: (id: string, address: CustomerAddress) => apiRequest<Customer>(`/v1/customers/${encodeURIComponent(id)}/addresses`, { method: 'POST', body: JSON.stringify(address) }),
   save: (id: string | undefined, input: CustomerInput) => apiRequest<Customer>(`/v1/customers${id ? `/${encodeURIComponent(id)}` : ''}`, { method: id ? 'PUT' : 'POST', body: JSON.stringify(input) }),
   deleteProduct: (id: string, version: number) => apiRequest<void>(`/v1/customers/products/${encodeURIComponent(id)}?version=${version}`, { method: 'DELETE' }),
   saveProduct: (id: string | undefined, input: CustomerProductInput) => apiRequest<CustomerProduct>(`/v1/customers/products${id ? `/${encodeURIComponent(id)}` : ''}`, { method: id ? 'PUT' : 'POST', body: JSON.stringify(input) }),

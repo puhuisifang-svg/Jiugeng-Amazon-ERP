@@ -44,8 +44,16 @@ class ExternalImageService {
     }
     String register(String url,boolean lossless,String owner){
         String id=ImageHttpResponse.hash((lossless?"lossless:":"photo:")+url);
-        try{jdbc.sql("INSERT INTO catalog_external_image(id,source_url,lossless,created_by) VALUES(:id,:url,:lossless,:owner)").param("id",id).param("url",url).param("lossless",lossless).param("owner",owner).update();}
-        catch(org.springframework.dao.DuplicateKeyException ignored){}
+        // Use the same application clock as refresh's due/lease predicates. A DB session
+        // default may use a different zone from the JDBC connection (UTC).
+        Instant now=Instant.now();
+        try{jdbc.sql("INSERT INTO catalog_external_image(id,source_url,lossless,created_by,next_check_at,last_accessed_at) VALUES(:id,:url,:lossless,:owner,:now,:now)").param("id",id).param("url",url).param("lossless",lossless).param("owner",owner).param("now",now).update();}
+        catch(org.springframework.dao.DuplicateKeyException ignored){
+            // Recover never-started mirrors registered under the old DB default. Do not
+            // bypass a failed attempt's backoff, replace a good image, or take a live lease.
+            jdbc.sql("UPDATE catalog_external_image SET next_check_at=:now WHERE id=:id AND original_key IS NULL AND checked_at IS NULL AND failure_count=0 AND next_check_at>:now AND (lease_until IS NULL OR lease_until<:now)")
+                .param("id",id).param("now",now).update();
+        }
         return id;
     }
     void enqueue(String id){if(!queued.add(id))return;try{worker.execute(()->{try{refresh(id);}finally{queued.remove(id);}});}catch(RejectedExecutionException ignored){queued.remove(id);}}

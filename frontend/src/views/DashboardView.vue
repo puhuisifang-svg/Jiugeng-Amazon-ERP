@@ -17,6 +17,7 @@ import { dashboardApi, loadDashboardSummary, type DashboardHomeItem as Dashboard
 import AuthenticatedDashboardImage from '@/components/AuthenticatedDashboardImage.vue'
 import ShipmentProductImage from '@/components/ShipmentProductImage.vue'
 import DashboardShipmentRow from '@/components/DashboardShipmentRow.vue'
+import { homeShipmentGroups } from '@/utils/homeShipmentGroups'
 import TableViewport from '@/components/TableViewport.vue'
 import ContinuousWorklist from '@/components/ContinuousWorklist.vue'
 import { runtimeConfig } from '@/config/runtime'
@@ -41,6 +42,7 @@ const tabs: Array<{ kind: DashboardKind; label: string; route: string; empty: st
 ]
 const currentTab = computed(() => tabs.find(tab => tab.kind === active.value) ?? tabs[0]!)
 const currentSlice = computed(() => slices.value[active.value])
+const shipmentGroups = computed(() => active.value === 'pending-products' ? [] : homeShipmentGroups((currentSlice.value?.items ?? []) as (TodayShipment | PendingShipment)[]))
 let loadSequence = 0
 const canDispatch = computed(() => session.canAccess(['dashboard.shipments.manage']))
 const selectedIds = ref<string[]>([]); const dispatchTarget = ref<TodayShipment[]>(); const dispatchKeys = new Map<string, string>()
@@ -288,19 +290,24 @@ onBeforeUnmount(() => { window.removeEventListener('focus', onFocus); closeExpor
                         :disabled="dispatching || exporting"
                         @change="selectAll"
                       >
-                    </th><th v-if="active === 'pending-shipments'">
-                      计划 / 最晚日期
+                    </th><th>
+                      {{ active === 'pending-shipments' ? '计划 / 最晚日期' : '发货 / 最晚日期' }}
                     </th><th>产品图片</th><th>产品名称 / SKU</th><th>发货数量</th><th>发货箱数</th><th>备注</th><th>标签 / 说明书</th><th v-if="active === 'pending-shipments' && canDispatch">
                       操作
                     </th>
                   </tr>
                 </thead>
-                <tbody>
+                <tbody
+                  v-for="group in shipmentGroups"
+                  :key="group.key"
+                  class="home-shipment-group"
+                >
                   <DashboardShipmentRow
-                    v-for="item in currentSlice.items"
+                    v-for="(item, index) in group.items"
                     :key="item.id"
                     :item="(item as TodayShipment | PendingShipment)"
                     :scope="active"
+                    :date-rowspan="index === 0 ? group.items.length : 0"
                     :selectable="true"
                     :selected="selectedIds.includes(item.id)"
                     :disabled="dispatching || exporting"
@@ -627,4 +634,9 @@ onBeforeUnmount(() => { window.removeEventListener('focus', onFocus); closeExpor
 .home-transfer-form dl>div{display:grid;grid-template-columns:72px minmax(0,1fr);gap:12px}
 .home-transfer-form dt{color:var(--muted)}
 .home-transfer-form dd{margin:0;white-space:pre-wrap}
+</style>
+
+<style scoped>
+.dashboard-shipment-table .home-shipment-group + .home-shipment-group :deep(tr:first-child > td){border-top:2px solid var(--line)}
+.dashboard-shipment-table :deep(.shipment-date-cell){min-width:150px;vertical-align:top;padding-top:18px}
 </style>

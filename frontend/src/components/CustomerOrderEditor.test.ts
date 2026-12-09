@@ -2,8 +2,9 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { beforeEach, expect, it, vi } from 'vitest'
 import type { Customer, CustomerProduct } from '@/api/customers'
 import type { CustomerOrder } from '@/api/orders'
+vi.mock('@/state/session', () => ({ session: { canAccess: vi.fn(() => true) } }))
 vi.mock('vue-router', () => ({ onBeforeRouteLeave: vi.fn() }))
-vi.mock('@/api/customers', async (importOriginal) => ({ ...await importOriginal<typeof import('@/api/customers')>(), customersApi: { list: vi.fn(), defaultCustomer: vi.fn(), products: vi.fn() } }))
+vi.mock('@/api/customers', async (importOriginal) => ({ ...await importOriginal<typeof import('@/api/customers')>(), customersApi: { list: vi.fn(), defaultCustomer: vi.fn(), products: vi.fn(), addAddress: vi.fn() } }))
 import { customersApi } from '@/api/customers'
 import CustomerOrderEditor from './CustomerOrderEditor.vue'
 const customer = { id: 'c1', name: '合成客户', status: 'ACTIVE', contactPerson: '测试', phone: 'SYN', address: '测试地址', invoiceTitles: [{ invoiceTitle: '测试抬头', taxNumber: 'SYN-TAX' }] } as Customer
@@ -112,4 +113,26 @@ it('allows empty shipping details and blocks invoice orders without a title',asy
  await label('是否需要开票').get('select').setValue('false')
  await w.get('form').trigger('submit');expect(w.emitted('save')?.[0]?.[0]).toMatchObject({recipient:'',phone:'',address:'',invoiceRequired:false})
  w.unmount()
+})
+
+it('adds an address inside the order and selects it without discarding existing lines', async()=>{
+ const w=mount(CustomerOrderEditor,{props:{busy:false,error:''}});await flushPromises()
+ await w.findAll('button').find(b=>b.text()==='选择客户商品')!.trigger('click');await flushPromises()
+ w.findComponent({name:'CustomerOrderProductPicker'}).vm.$emit('confirm',[product]);await flushPromises()
+ await w.get('[aria-label="数量"]').setValue('3')
+ await w.get('.order-add-address').trigger('click')
+ const address={contactPerson:'新收货人',phone:'13800138001',address:'广东省东莞市合成路',defaultAddress:true}
+ const updated={...customer,addresses:[address]}
+ vi.mocked(customersApi.addAddress).mockResolvedValue(updated)
+ const child=w.getComponent({name:'CustomerAddressDialog'})
+ const label=(name:string)=>child.findAll('label').find(l=>l.text().startsWith(name))!
+ await label('收货人').get('input').setValue(address.contactPerson)
+ await label('联系电话').get('input').setValue(address.phone)
+ await label('详细地址').get('textarea').setValue(address.address)
+ await child.get('form').trigger('submit');await flushPromises()
+ expect(w.findComponent({name:'CustomerAddressDialog'}).exists()).toBe(false)
+ expect(w.get('[aria-label="数量"]').element).toHaveProperty('value','3')
+ expect(w.findAll('label').find(l=>l.text().startsWith('收货地址'))!.get('input').element.value).toBe(address.address)
+ expect(customersApi.addAddress).toHaveBeenCalledTimes(1)
+ expect(w.emitted('save')).toBeUndefined();w.unmount()
 })

@@ -84,6 +84,60 @@ class ImageDeliveryTest {
         jdbc.sql("INSERT INTO catalog_external_image_grant(image_id,actor_id,permission) VALUES(:id,:actor,'suppliers.write')").param("id",id).param("actor",actor.userId()).update();
         assertThatThrownBy(()->external.authorized(id,auth("products.write"),actor)).isInstanceOf(CatalogImageException.class);
     }
+    @Test void galleryImagesAreRecognizedWithoutGrantingUnrelatedImageAccess() throws Exception {
+        String target=UUID.randomUUID().toString();
+        String url="https://example.invalid/"+target+"-second.png",old="https://example.invalid/"+target+"-old.png";
+        var mapper=new com.fasterxml.jackson.databind.ObjectMapper();
+        var baseline=mapper.createObjectNode();baseline.putArray("imageUrls").add("https://example.invalid/cover.png").add(url);
+        jdbc.sql("INSERT INTO monitor_target(id,marketplace,asin,tags_json,remark,baseline_json) VALUES(:id,'US',:asin,'[]','',:baseline)")
+            .param("id",target).param("asin",target.substring(0,10)).param("baseline",mapper.writeValueAsString(baseline)).update();
+        var source=sources.stream().filter(x->x.permission().equals("monitoring.read")).findFirst().orElseThrow();
+        assertThat(source.contains(url)).isTrue();assertThat(source.contains(old)).isFalse();
+        String image=external.register(url,false,actor.userId());
+        external.authorized(image,auth("monitoring.read"),actor);
+        assertThatThrownBy(()->external.authorized(image,auth("products.read"),actor)).isInstanceOf(CatalogImageException.class);
+        // The same recursive source also recognizes historical image-array changes.
+        var change=mapper.createObjectNode().put("field","imageUrls");change.putArray("before").add(old);change.putArray("after").add(url);
+        var historical=new JsonExternalImageSource(jdbc,mapper,"monitoring.read","SELECT id,baseline_json document FROM monitor_target WHERE id='"+target+"'"){};
+        jdbc.sql("UPDATE monitor_target SET baseline_json=:doc WHERE id=:id").param("doc",mapper.writeValueAsString(mapper.createArrayNode().add(change))).param("id",target).update();
+        assertThat(historical.contains(old)).isTrue();
+        assertThat(historical.scan("",10).urls()).containsExactly(old,url);
+        jdbc.sql("DELETE FROM monitor_target WHERE id=:id").param("id",target).update();
+    }
+    @Test void recoversNeverStartedMirrorWithFutureDatabaseDefault()throws Exception{
+        String url="https://example.invalid/"+UUID.randomUUID()+".png";
+        Instant before=Instant.now();
+        String id=external.register(url,false,actor.userId());
+        assertThat(external.find(id).next()).isBetween(before.minusSeconds(1),Instant.now().plusSeconds(1));
+        // Reproduce the production clock mismatch without changing the shared DB time zone.
+        jdbc.sql("UPDATE catalog_external_image SET next_check_at=:future WHERE id=:id")
+            .param("future",Instant.now().plusSeconds(8*3600)).param("id",id).update();
+        when(fetcher.fetch(eq(url),any(),any())).thenReturn(new ExternalImageFetcher.Result(image(5),null,null,false));
+        external.refresh(id);
+        verify(fetcher,never()).fetch(eq(url),any(),any());
+        assertThat(external.register(url,false,actor.userId())).isEqualTo(id);
+        external.refresh(id);
+        var ready=external.find(id);
+        assertThat(ready.original()).isNotNull();assertThat(ready.thumbnail()).isNotNull();
+        assertThat(store.read(ready.thumbnail())).isNotEmpty();
+        external.register(url,false,actor.userId());
+        assertThat(external.find(id).next()).isEqualTo(ready.next());
+        assertThat(external.find(id).original()).isEqualTo(ready.original());
+    }
+    @Test void registrationDoesNotBypassBackoffOrActiveLease()throws Exception{
+        String url="https://example.invalid/"+UUID.randomUUID()+".png";
+        String id=external.register(url,false,actor.userId());
+        when(fetcher.fetch(eq(url),any(),any())).thenThrow(new IOException("synthetic source failure"));
+        external.refresh(id);var failed=external.find(id);
+        external.register(url,false,actor.userId());
+        assertThat(external.find(id).next()).isEqualTo(failed.next());
+        assertThat(external.find(id).failures()).isEqualTo(1);
+        Instant future=Instant.now().plusSeconds(600).truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+        jdbc.sql("UPDATE catalog_external_image SET failure_count=0,next_check_at=:future,lease_until=:future WHERE id=:id")
+            .param("future",future).param("id",id).update();
+        external.register(url,false,actor.userId());
+        assertThat(external.find(id).next()).isEqualTo(future);
+    }
     @Test void removesGeneratedVariantWhenItsDatabaseTransactionRollsBack()throws Exception{
         String id=asset(CatalogImageGateway.Purpose.SKU_MAIN);String[] generated=new String[1];
         new org.springframework.transaction.support.TransactionTemplate(transactions).executeWithoutResult(tx->{

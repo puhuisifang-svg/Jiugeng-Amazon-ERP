@@ -1,5 +1,6 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { notifyShipmentDocuments } from '@/utils/shipmentDocuments'
 import ShipmentFiles from './ShipmentFiles.vue'
 import ShipmentManuals from './ShipmentManuals.vue'
 import ShipmentProductImage from './ShipmentProductImage.vue'
@@ -74,4 +75,16 @@ describe('shipment files and previews', () => {
     expect(catalogApi.documents).not.toHaveBeenCalled()
     wrapper.unmount(); manuals.unmount()
   })
+})
+
+it('refreshes only the generated shipment carton files without a page reload',async()=>{
+ vi.mocked(dashboardApi.documents).mockResolvedValue([])
+ const w=mount(ShipmentFiles,{props:{shipmentId:'generated',scope:'today-shipments',kind:'CARTON_LABEL'},global:{stubs:{ShipmentDocumentPreview:true}}});await flushPromises()
+ const count=vi.mocked(dashboardApi.documents).mock.calls.length
+ notifyShipmentDocuments(['other']);await flushPromises();expect(dashboardApi.documents).toHaveBeenCalledTimes(count)
+ vi.mocked(dashboardApi.documents).mockResolvedValue([{...file,kind:'CARTON_LABEL',fileName:'外箱标.pdf'}])
+ notifyShipmentDocuments(['generated']);await flushPromises()
+ expect(w.text()).toContain('外箱标.pdf');await w.get('.shipment-file-link').trigger('click')
+ expect(w.findComponent(ShipmentDocumentPreview).exists()).toBe(true);w.unmount()
+ notifyShipmentDocuments(['generated']);expect(dashboardApi.documents).toHaveBeenCalledTimes(count+1)
 })

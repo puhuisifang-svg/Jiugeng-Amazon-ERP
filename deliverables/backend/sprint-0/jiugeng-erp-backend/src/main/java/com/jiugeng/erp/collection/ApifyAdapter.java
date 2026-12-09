@@ -102,7 +102,14 @@ class ApifyAdapter implements CollectionAdapter {
         ObjectNode fields=json.createObjectNode();
         copy(fields,item,"title","title",2000);copy(fields,item,"brand","brand",200);
         JsonNode images=item.path("imageUrls");
-        if(images.isArray())for(JsonNode image:images)if(validImage(image.asText())){fields.put("imageUrl",image.asText());break;}
+        if(images.isArray()) {
+            var urls=new java.util.LinkedHashSet<String>();
+            for(JsonNode image:images)if(image.isTextual()&&validImage(image.asText()))urls.add(image.asText());
+            if(!urls.isEmpty()) {
+                fields.put("imageUrl",urls.iterator().next());
+                var gallery=fields.putArray("imageUrls");urls.forEach(gallery::add);
+            }
+        }
         JsonNode features=item.path("features");
         if(features.isArray()&&!features.isEmpty()) {var bullets=fields.putArray("bullets");for(int i=0;i<Math.min(5,features.size());i++)if(features.get(i).isTextual())bullets.add(shorten(features.get(i).asText(),2000));}
         if(item.path("price").isNumber()&&Set.of("USD","$").contains(item.path("currency").asText()))price(fields,item.path("price").asText());

@@ -22,6 +22,7 @@ import org.springframework.transaction.annotation.Transactional;
 class MonitoringService {
     static final int LIMIT = 1000;
     static final List<String> FIELDS = List.of("title", "brand", "imageUrl", "bullets", "price", "currency", "availability");
+    static final List<String> GALLERY_FIELDS = List.of("imageUrls");
     static final List<String> EXTRA_FIELDS = List.of("rating", "ratingCount", "smallCategoryRank", "largeCategoryRank", "listedAt", "dimensions", "weight");
     static final List<String> COLUMNS = List.of("brand", "price", "availability", "owner", "tags", "updated", "source");
     private final JdbcClient jdbc;
@@ -166,6 +167,8 @@ class MonitoringService {
         if(partialPublic && (Objects.equals(target.source(),input.source()) || input.source().equals("EXTERNAL:apify-amazon-us"))) {
             promotedFields=(ObjectNode)target.fields().deepCopy();
             promotedFields.setAll((ObjectNode)fields);
+            // A legacy single-image observation must not leave another product image set attached.
+            if(fields.has("imageUrl")&&!fields.has("imageUrls")&&!Objects.equals(target.fields().get("imageUrl"),fields.get("imageUrl")))promotedFields.remove("imageUrls");
         }
         if(input.quality().equals("COMPLETE")||partialPublic) {
             if(target.observedAt()!=null && !input.observedAt().isAfter(target.observedAt())) decision="OUT_OF_ORDER";
@@ -174,7 +177,7 @@ class MonitoringService {
                 if(target.observedAt()==null) decision="BASELINE";
                 else if(!Objects.equals(target.source(),input.source())) decision="SOURCE_BASELINE";
                 else {
-                    for(String field:java.util.stream.Stream.concat(FIELDS.stream(),EXTRA_FIELDS.stream()).toList()) if((!partialPublic||fields.has(field))&&!Objects.equals(target.fields().get(field),fields.get(field))) {
+                    for(String field:java.util.stream.Stream.of(FIELDS,EXTRA_FIELDS,GALLERY_FIELDS).flatMap(List::stream).toList()) if((!partialPublic||fields.has(field))&&!Objects.equals(target.fields().get(field),fields.get(field))) {
                         ObjectNode change=mapper.createObjectNode();change.put("field",field);
                         change.set("before",target.fields().get(field));change.set("after",fields.get(field));changes.add(change);
                     }
@@ -218,8 +221,8 @@ class MonitoringService {
 
     private JsonNode validateFields(JsonNode fields,boolean complete) {
         require(fields!=null && fields.isObject(),"fields 必须为对象");
-        require(fields.size()<=FIELDS.size()+EXTRA_FIELDS.size(),"不支持的观测字段");
-        fields.fieldNames().forEachRemaining(k->require(FIELDS.contains(k)||EXTRA_FIELDS.contains(k),"不支持的观测字段："+k));
+        require(fields.size()<=FIELDS.size()+EXTRA_FIELDS.size()+GALLERY_FIELDS.size(),"不支持的观测字段");
+        fields.fieldNames().forEachRemaining(k->require(FIELDS.contains(k)||EXTRA_FIELDS.contains(k)||GALLERY_FIELDS.contains(k),"不支持的观测字段："+k));
         if(complete) { require(FIELDS.stream().allMatch(fields::has),"完整快照必须包含全部字段；明确未知请传 null，未观测应选部分快照"); require(FIELDS.stream().anyMatch(k->!fields.get(k).isNull()&&!k.equals("currency")),"空结果不能建立基线"); }
         ObjectNode normalized=(ObjectNode)fields.deepCopy();
         for(String field:List.of("title","brand","imageUrl","availability","currency")) {
@@ -234,6 +237,19 @@ class MonitoringService {
             }
             if(field.equals("currency")) require(s.equals("USD"),"美国站仅支持 USD");
             if(field.equals("availability")) require(Set.of("AVAILABLE","UNAVAILABLE").contains(s),"未知可售状态请使用 null");
+        }
+        JsonNode images=fields.get("imageUrls");
+        if(images!=null&&!images.isNull()) {
+            require(images.isArray()&&images.size()<=100,"商品图片最多100张");
+            var urls=new LinkedHashSet<String>();
+            for(JsonNode image:images){
+                require(image.isTextual(),"图片地址必须为文字");String url=text(image.asText(),2000);
+                try {var uri=java.net.URI.create(url);require("https".equalsIgnoreCase(uri.getScheme())&&uri.getHost()!=null&&uri.getUserInfo()==null,"图片必须为 HTTPS 地址");}
+                catch(IllegalArgumentException e){throw new MonitoringException(400,"无效图片地址");}
+                urls.add(url);
+            }
+            var gallery=mapper.createArrayNode();urls.forEach(gallery::add);normalized.set("imageUrls",gallery);
+            if(urls.isEmpty())normalized.putNull("imageUrl");else normalized.put("imageUrl",urls.iterator().next());
         }
         JsonNode bullets=fields.get("bullets");
         if(bullets!=null&&!bullets.isNull()) {

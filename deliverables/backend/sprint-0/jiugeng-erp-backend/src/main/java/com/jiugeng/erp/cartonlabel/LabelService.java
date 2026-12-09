@@ -15,6 +15,8 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 class LabelService {
     private com.jiugeng.erp.customer.OrderFulfillment orders;
+    private final com.jiugeng.erp.customer.CustomerShippingAddressLookup addresses;
+    private final com.jiugeng.erp.dashboard.ShipmentGeneratedDocuments shipmentDocuments;
     @org.springframework.beans.factory.annotation.Autowired
     void configureOrders(com.jiugeng.erp.customer.OrderFulfillment orders) {this.orders=orders;}
     private com.jiugeng.erp.objectstorage.PrivateObjectStorage objects =
@@ -22,7 +24,7 @@ class LabelService {
     @org.springframework.beans.factory.annotation.Autowired
     void configureStorage(com.jiugeng.erp.objectstorage.PrivateObjectStorage storage) { this.objects = storage; }
     private final JdbcClient jdbc;private final ObjectMapper json;private final AuditTrail audit;private final LabelPdf pdf;
-    LabelService(JdbcClient jdbc,ObjectMapper json,AuditTrail audit,LabelPdf pdf) {this.jdbc=jdbc;this.json=json;this.audit=audit;this.pdf=pdf;}
+    LabelService(JdbcClient jdbc,ObjectMapper json,AuditTrail audit,LabelPdf pdf,com.jiugeng.erp.customer.CustomerShippingAddressLookup addresses,com.jiugeng.erp.dashboard.ShipmentGeneratedDocuments shipmentDocuments) {this.jdbc=jdbc;this.json=json;this.audit=audit;this.pdf=pdf;this.addresses=addresses;this.shipmentDocuments=shipmentDocuments;}
     static Failure invalid(String message) {return new Failure(400,"CARTON_LABEL_INVALID",message);}
     private Failure conflict(String message) {return new Failure(409,"CARTON_LABEL_CONFLICT",message);}
     private Failure missing() {return new Failure(404,"CARTON_LABEL_NOT_FOUND","外箱标模板、发货记录或导出文件不存在");}
@@ -84,8 +86,10 @@ class LabelService {
         var previous=jdbc.sql("SELECT i.snapshot FROM carton_label_export_item i JOIN carton_label_export e ON e.id=i.export_id WHERE i.shipment_id=:id ORDER BY e.created_at DESC,e.id DESC LIMIT 1")
             .param("id",id).query(String.class).optional().map(text->decode(text,Snapshot.class)).filter(v->Objects.equals(v.customerProductId(),s.cp())).map(Snapshot::entry).orElse(null);
         String allocation=jdbc.sql("SELECT order_allocation_id FROM dashboard_today_shipment WHERE id=:id").param("id",id).query((r,n)->r.getString(1)).optional().orElse(null);
-        String reference=allocation==null?"":orders.get(allocation).reference();
-        return new Draft(s.id(),s.version(),s.customerId(),s.customerName(),s.productName(),s.customerCode(),s.quantity(),s.boxes(),s.unit(),templates(s.customerId()),previous,reference);
+        String reference="",recipient="",address="";
+        if(allocation!=null&&!allocation.isBlank()){var order=orders.get(allocation);reference=clean(order.reference());if(reference.isBlank())reference=order.orderNumber();recipient=order.recipient();address=order.address();}
+        else {var defaults=addresses.defaults(s.customerId());recipient=defaults.recipient();address=defaults.address();}
+        return new Draft(s.id(),s.version(),s.customerId(),s.customerName(),s.productName(),s.customerCode(),s.quantity(),s.boxes(),s.unit(),templates(s.customerId()),previous,reference,recipient,address);
     }
     private List<Snapshot> snapshots(Batch batch) {
         if(batch.items().stream().map(Entry::shipmentId).distinct().count()!=batch.items().size())throw invalid("不能重复选择同一发货记录");
@@ -134,6 +138,10 @@ class LabelService {
             .param("id",id).param("key",batch.requestKey()).param("hash",hash).param("pages",pages).param("bytes",content).param("actor",actor.userId()).update();
         for(var s:snapshots)jdbc.sql("INSERT INTO carton_label_export_item(export_id,shipment_id,snapshot) VALUES(:id,:shipment,:snapshot)")
             .param("id",id).param("shipment",s.entry().shipmentId()).param("snapshot",encode(s)).update();
+        var documents=pdf.split(content,snapshots);
+        for(int i=0;i<snapshots.size();i++) {
+            var s=snapshots.get(i);shipmentDocuments.attachCartonLabel(id,s.entry().shipmentId(),s.customerProductId(),documents.get(i),actor);
+        }
         audit.record(new AuditTrail.BusinessOperation(actor.userId(),actor.loginName(),actor.displayName(),"CARTON_LABEL_EXPORT","CARTON_LABEL",id,true,null,
             Map.of("pages",pages,"records",snapshots.size()),"生成外箱标 PDF；采购人及物流信息仅存业务快照，不写审计正文"));
         return export(id);

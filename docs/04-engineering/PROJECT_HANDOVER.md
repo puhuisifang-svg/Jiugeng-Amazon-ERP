@@ -1,3 +1,29 @@
+## ERP-132～137 统一验证及发布交接（2026-12-09）
+
+本轮累计应用门禁已通过：后端516通过/1专用OSS跳过，前端928项通过；Safari地址/图库/外箱标真实组件验收、生成后文件更新和系统打印入口已验。正式交接后PJM独占写槽，负责提交、受保护合并、部署、双入口版本和最终短信回执；Codex不追踪线上发布。
+
+分支`fix/ERP-132-133-files-monitor-images`，基线`85d13ba2422f36afaa8940e4050d2a90034a0147`，当前全部未提交，无无关修改。没有新迁移/生产配置变更，保留现有Apify预算和public来源。本地ERP137后端及Vite继续运行。详见[正式交接](../../deliverables/pjm/ERP132_137_RELEASE_HANDOFF_2026-12-09.md)。下方待统一验证文字为历史阶段记录，生产成功须由PJM另记。
+
+## ERP-136/137 客户地址与标签关联（2026-12-09，本地未发布）
+
+新增地址入口为CustomerOrderEditor → CustomerAddressDialog → `POST /api/v1/customers/{id}/addresses`，追加地址独立加锁，不覆盖整份客户。外箱标自动字段从LabelService.draft经OrderFulfillment发货快照读取，无订单时CustomerShippingAddressLookup取默认地址；地点简称在shortDestination处理。生成链路LabelService → LabelPdf.split → dashboard公开边界ShipmentGeneratedDocuments，整批历史与逐发货标签同时保存；前端shipmentDocuments事件只刷新对应附件。
+
+当前本地运行包 `.local/releases/backend/erp137-address-carton-label-20261209/backend.jar`，8080 health UP、5173 HTTP200；旧包/启动脚本已保留，数据库与私有配置保持。
+
+无迁移/新生产配置；旧历史不回填。PJM确认ERP-132–137同轮，Codex独占写槽；本地未提交未发布。测试和待统一验收项见[本地记录](../../deliverables/pjm/ERP132_133_FILES_MONITOR_IMAGES_LOCAL_2026-12-08.md#erp-136--erp-137-同轮追加2026-12-09)。
+
+## ERP-134/135 同轮本地追加（2026-12-09，未发布）
+
+PJM将首页同订单日期合并与监控多图并入ERP-132/133，沿用当前分支/独占写槽。首页分组在 `frontend/src/utils/homeShipmentGroups.ts` 与 `DashboardShipmentRow.vue`；监控图库贯通 `ApifyAdapter.productObservation`、`MonitoringService.validateFields`、`JsonExternalImageSource` 和 `MonitorImageGallery.vue`，不新增表。旧数据只有首图，副图待后续正常采集，不额外触发付费任务。
+
+新本地包 `.local/releases/backend/erp135-monitor-gallery-20261209/backend.jar`；旧包/启动脚本保留，MySQL及采集隔离不变。定向检查与待办见[本地记录](../../deliverables/pjm/ERP132_133_FILES_MONITOR_IMAGES_LOCAL_2026-12-08.md#erp-134--erp-135-同轮追加2026-12-09)。全部未提交/未发布；完整门禁与UI验收留至交接。
+
+## ERP-132/133 当前本地修改（2026-12-08，未发布）
+
+分支 `fix/ERP-132-133-files-monitor-images`，全部未提交。发货文件绿色加粗在共享 `ShipmentDocuments.vue`；产品监控图片加载失败排查入口为 `catalogmedia/ExternalImageService.register`、`catalog_external_image` 的首次调度时间与 JDBC/DB 时区，而非默认重新运行 Apify。已修正应用时间写入及未启动镜像恢复，保留失败退避和活动租约。
+
+本地最新运行包 `.local/releases/backend/erp133-monitor-images-20261208/backend.jar`，`jiugeng-mvp` 后端 health UP、Vite5173 HTTP200，旧包/启动脚本保留，无迁移及生产改动。定向测试通过，完整门禁与UI验收等待迭代交接。见[本地记录](../../deliverables/pjm/ERP132_133_FILES_MONITOR_IMAGES_LOCAL_2026-12-08.md)。下方已发布信息仍为生产版本依据。
+
 ## ERP-129/130/131 已发布（2026-12-08）
 
 当前结论为实际部署成功，下方未提交/待发布段落仅为阶段历史。

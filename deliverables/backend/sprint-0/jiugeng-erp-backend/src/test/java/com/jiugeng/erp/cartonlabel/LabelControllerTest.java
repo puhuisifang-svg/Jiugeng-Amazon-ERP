@@ -58,7 +58,7 @@ class LabelControllerTest {
     byte[] download(String id,String token) throws Exception {
         return mvc.perform(get(ROOT+"/exports/"+id+"/pdf").header("Authorization",token)).andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray();
     }
-    @Test void draftUsesAllocationSnapshotBeforeCustomerDefaultAndFallsBackToOrderNumber() throws Exception {
+    @Test void draftUsesCustomerOrderNumberWithoutSystemNumberFallback() throws Exception {
         var f=fixture();String token=login("ADMIN");
         jdbc.update("UPDATE customer SET addresses=? WHERE id=?",json.writeValueAsString(List.of(Map.of("contactPerson","客户默认联系人","phone","","address","江苏省南京市合成路","defaultAddress",true))),f.customer());
         mvc.perform(get(ROOT+"/shipments/"+f.shipment()+"/draft").header("Authorization",token)).andExpect(status().isOk())
@@ -71,11 +71,19 @@ class LabelControllerTest {
         var a=new com.jiugeng.erp.customer.OrderFulfillment.Allocation(allocation,order,"SYN-ORDER",line,"合成产品","套","SYN",null,null,item,"TODAY",null,f.shipment(),"订单收货人","13800138000","广东省东莞市合成路1号","SYN-CONTRACT","",0);
         jdbc.update("INSERT INTO customer_order_allocation(id,order_id,line_id,quantity,state,request_key,request_hash,payload) VALUES(?,?,?,80,'TODAY','test','test',?)",allocation,order,line,json.writeValueAsString(a));
         jdbc.update("UPDATE dashboard_today_shipment SET order_allocation_id=? WHERE id=?",allocation,f.shipment());
+        jdbc.update("UPDATE customer_order SET payload=? WHERE id=?",json.writeValueAsString(Map.of("externalNumber","SYN-CUSTOMER-ORDER","contractNumber","SYN-LEGACY")),order);
         mvc.perform(get(ROOT+"/shipments/"+f.shipment()+"/draft").header("Authorization",token)).andExpect(status().isOk())
-            .andExpect(jsonPath("$.recipient").value("订单收货人")).andExpect(jsonPath("$.deliveryAddress").value("广东省东莞市合成路1号")).andExpect(jsonPath("$.orderReference").value("SYN-CONTRACT"));
+            .andExpect(jsonPath("$.recipient").value("订单收货人")).andExpect(jsonPath("$.deliveryAddress").value("广东省东莞市合成路1号")).andExpect(jsonPath("$.orderReference").value("SYN-CUSTOMER-ORDER"));
         var payload=json.valueToTree(a);((com.fasterxml.jackson.databind.node.ObjectNode)payload).put("reference","");
         jdbc.update("UPDATE customer_order_allocation SET payload=? WHERE id=?",json.writeValueAsString(payload),allocation);
-        mvc.perform(get(ROOT+"/shipments/"+f.shipment()+"/draft").header("Authorization",token)).andExpect(status().isOk()).andExpect(jsonPath("$.orderReference").value("SYN-ORDER"));
+        mvc.perform(get(ROOT+"/shipments/"+f.shipment()+"/draft").header("Authorization",token)).andExpect(status().isOk()).andExpect(jsonPath("$.orderReference").value("SYN-CUSTOMER-ORDER"));
+        var t=template(f,token);var e=batch(f,t).items().getFirst();
+        generate(new Batch(List.of(new Entry(e.shipmentId(),e.shipmentVersion(),e.templateId(),e.templateVersion(),e.productName(),e.customerCode(),e.purchaser(),"SYN-ORDER",e.destination(),"","")),UUID.randomUUID().toString()),token);
+        jdbc.update("UPDATE customer_order SET payload=? WHERE id=?",json.writeValueAsString(Map.of("contractNumber","SYN-LEGACY")),order);
+        mvc.perform(get(ROOT+"/shipments/"+f.shipment()+"/draft").header("Authorization",token)).andExpect(status().isOk()).andExpect(jsonPath("$.orderReference").value("SYN-LEGACY"));
+        jdbc.update("UPDATE customer_order SET payload='{}' WHERE id=?",order);
+        mvc.perform(get(ROOT+"/shipments/"+f.shipment()+"/draft").header("Authorization",token)).andExpect(status().isOk())
+            .andExpect(jsonPath("$.orderReference").value("")).andExpect(jsonPath("$.previous.contractNo").value(""));
     }
     @Test void generatedFilesAreIsolatedPerShipmentDownloadableAndRetrySafe() throws Exception {
         var a=fixture();var b=fixture();String token=login("ADMIN");var ta=template(a,token);var tb=template(b,token);
@@ -212,6 +220,47 @@ class LabelControllerTest {
         mvc.perform(post(ROOT+"/preview").header("Authorization",token).contentType(MediaType.APPLICATION_JSON)
             .content(json.writeValueAsString(new Batch(List.of(tooLong),"long-text")))).andExpect(status().isBadRequest());
     }
+    @Test void namedAttachmentsCanBeDeletedWithoutLosingOtherFilesOrExportHistory() throws Exception {
+        var f=fixture();var other=fixture();String token=login("ADMIN"),reader=login("SELECTION");var t=template(f,token);
+        jdbc.update("UPDATE dashboard_today_shipment SET ship_date='2026-12-09',quantity=50 WHERE id=?",f.shipment());
+        var request=batch(f,t);var saved=generate(request,token);
+        var e=request.items().getFirst();
+        var changed=new Batch(List.of(new Entry(e.shipmentId(),e.shipmentVersion(),e.templateId(),e.templateVersion(),e.productName(),e.customerCode(),e.purchaser(),"SYN-REVISED",e.destination(),"","")),UUID.randomUUID().toString());
+        var newer=generate(changed,token);
+        String path="/api/v1/shipment-documents/today-shipments/"+f.shipment();
+        mvc.perform(get(path).param("kind","CARTON_LABEL").header("Authorization",token)).andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1));
+        String document=jdbc.queryForObject("SELECT id FROM dashboard_shipment_document WHERE today_shipment_id=?",String.class,f.shipment());
+        byte[] current=jdbc.queryForObject("SELECT content FROM dashboard_shipment_document WHERE id=?",byte[].class,document);
+        try(var pdf=Loader.loadPDF(current)){assertThat(new PDFTextStripper().getText(pdf)).contains("SYN-REVISED").doesNotContain("SYN-ORDER-001");}
+        mvc.perform(multipart(path).file(new org.springframework.mock.web.MockMultipartFile("file","手动外箱标.pdf","application/pdf","%PDF-synthetic".getBytes())).param("kind","CARTON_LABEL").header("Authorization",token)).andExpect(status().isOk());
+        generate(new Batch(changed.items(),UUID.randomUUID().toString()),token);
+        document=jdbc.queryForObject("SELECT id FROM dashboard_shipment_document WHERE today_shipment_id=? AND file_name<>'手动外箱标.pdf'",String.class,f.shipment());
+        String expected="12-09-50套-合成产品 黑色 457cm x 20cm-外箱标_100x100.pdf";
+        assertThat(saved.fileName()).isEqualTo(expected);
+        mvc.perform(get(path).param("kind","CARTON_LABEL").header("Authorization",token)).andExpect(status().isOk())
+            .andExpect(jsonPath("$.length()").value(2));
+        mvc.perform(delete(path+"/"+document)).andExpect(status().isUnauthorized());
+        mvc.perform(delete(path+"/"+document).header("Authorization",reader)).andExpect(status().isForbidden());
+        mvc.perform(delete("/api/v1/shipment-documents/today-shipments/"+other.shipment()+"/"+document).header("Authorization",token)).andExpect(status().isNotFound());
+        jdbc.update("UPDATE dashboard_shipment_document SET kind='LABEL' WHERE id=?",document);
+        mvc.perform(delete(path+"/"+document).header("Authorization",token)).andExpect(status().isNotFound());
+        jdbc.update("UPDATE dashboard_shipment_document SET kind='CARTON_LABEL',customer_product_id=NULL WHERE id=?",document);
+        mvc.perform(delete(path+"/"+document).header("Authorization",token)).andExpect(status().isNotFound());
+        jdbc.update("UPDATE dashboard_shipment_document SET customer_product_id=(SELECT customer_product_id FROM dashboard_today_shipment WHERE id=?) WHERE id=?",f.shipment(),document);
+        jdbc.update("UPDATE dashboard_today_shipment SET status='ARCHIVED' WHERE id=?",f.shipment());
+        mvc.perform(delete(path+"/"+document).header("Authorization",token)).andExpect(status().isConflict());
+        jdbc.update("UPDATE dashboard_today_shipment SET status='ACTIVE' WHERE id=?",f.shipment());
+        mvc.perform(delete(path+"/"+document).header("Authorization",token)).andExpect(status().isNoContent());
+        mvc.perform(delete(path+"/"+document).header("Authorization",token)).andExpect(status().isNotFound());
+        mvc.perform(get(path+"/"+document+"/download").header("Authorization",token)).andExpect(status().isNotFound());
+        assertThat(generate(request,token).id()).isEqualTo(saved.id());
+        mvc.perform(get(path).param("kind","CARTON_LABEL").header("Authorization",token)).andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1));
+        assertThat(download(saved.id(),token)).isNotEmpty();assertThat(download(newer.id(),token)).isNotEmpty();
+        mvc.perform(get(ROOT+"/shipments/"+f.shipment()+"/history").header("Authorization",token)).andExpect(status().isOk())
+            .andExpect(jsonPath("$.length()").value(3)).andExpect(jsonPath("$[0].fileName").value(expected));
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM audit_event WHERE action='SHIPMENT_DOCUMENT_DELETE'",Long.class)).isOne();
+    }
+
     String login(String role)throws Exception {
         String id=UUID.randomUUID().toString(),password="Synthetic-Label-42";
         jdbc.update("INSERT INTO iam_user(id,login_name,display_name,password_hash,role,status,must_change_password) VALUES(?,?,?,?,?,'ENABLED',FALSE)",id,id,"Synthetic",new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder().encode(password),role);jdbc.update("INSERT INTO iam_user_role(user_id,role_id) SELECT id,role FROM iam_user WHERE id=?",id);

@@ -1,3 +1,19 @@
+## ERP-138 统一验证通过，正式交接发布（2026-12-09）
+
+用户已授权提交远端 main 并上线。后端 `./mvnw clean verify`：519通过、1既有外部OSS条件跳过、0失败/错误；前端 `pnpm quality`：191文件933项通过，lint/type/build通过。Safari合成真实组件完成三种视口的针对性检查、删除反馈、客户订单号默认值及生成后附件更新核验；无业务数据写入。`git diff --check`通过。
+
+分支 `fix/ERP-138-shipment-carton-labels`，基线/HEAD `2d8685bd59242963b564368839b23aebce9500cb`；全部未提交，16项应用文件及本轮文档均属ERP-138，无无关修改。无迁移/生产配置变更，本地持久服务保留。正式消息交接后PJM独占写槽，负责提交/受保护合并/部署/双入口版本及最终回执；Codex不追踪线上发布。详见[正式交接](../../deliverables/pjm/ERP138_RELEASE_HANDOFF_2026-12-09.md)。下方本地阶段“未授权／待统一验证”仅为历史记录；尚未声称已合并或上线。
+
+## ERP-138 外箱附件命名及删除入口（2026-12-09，本地未提交）
+
+
+同轮追加：LabelService 从本模块导出历史提供旧export ID，ShipmentGeneratedDocuments 派生其附件ID，在发货锁和生成事务内替换旧自动附件；手动上传与不可变历史保持。客户订单号通过 `OrderFulfillment.customerOrderReference` 读取当前客户订单外部编号（兼容旧合同字段），不再回退系统编号。合同字段默认当前客户编号优先；历史错误系统号不再复用。本地最新运行包为 `.local/releases/backend/erp138-carton-replacement-20261209/backend.jar`，无迁移。
+
+- 本轮写槽属于 Codex，分支 `fix/ERP-138-shipment-carton-labels`，正式发布仍等待用户交接指令。
+- 文件名统一在 cartonlabel 内部 `LabelFileName` 生成，由 LabelService 传给 dashboard 公开服务 ShipmentGeneratedDocuments；导出 API 增加 `fileName`，前端单商品下载采用该值，历史快照确保重复下载名称稳定。多商品总 PDF 保留原批量命名。
+- 删除路径：ShipmentFiles → `dashboardApi.deleteCartonLabel` → `DELETE /api/v1/shipment-documents/today-shipments/{shipmentId}/{documentId}`。事务中锁发货记录、核对完整归属且限定 CARTON_LABEL，追加 `SHIPMENT_DOCUMENT_DELETE` 审计；生成历史不删除，删除后原请求重试也不重建附件。底层私有对象保留，不做本轮外的存储清理。
+- 本地实现、定向检查、服务及待统一验证记录见 [ERP-138 本地记录](../../deliverables/pjm/ERP138_LOCAL_2026-12-09.md)。
+
 ## ERP-132～137 已发布：最终回执（2026-12-09，PJM）
 
 本节为当前结论；下方“未提交／待部署／本地未发布”均为保留的历史阶段记录。

@@ -10,7 +10,7 @@ export interface LabelEntry {
   productName: string; customerCode: string; purchaser: string; contractNo: string; destination: string; carrier: string; trackingNo: string
 }
 export interface LabelDraft { recipient?: string; deliveryAddress?: string; orderReference?: string; shipmentId: string; shipmentVersion: number; customerId: string; customerName: string; productName: string; customerCode: string; quantity: number; boxes: number; unit: string; templates: LabelTemplate[]; previous: LabelEntry | null }
-export interface LabelExport { id: string; pages: number; createdAt: string }
+export interface LabelExport { id: string; pages: number; createdAt: string; fileName?: string }
 export interface LabelBatch { items: LabelEntry[]; requestKey: string }
 export const defaultLabelConfig = (): LabelConfig => ({
   title: '客户 & 供应商发货外包装唛头表', titleSize: 14, color: false, defaultDestination: '', singlePage: false,

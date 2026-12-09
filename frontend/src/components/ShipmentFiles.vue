@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import { confirmAction } from '@/state/uiConfirmation'
 import SingleFileUpload from '@/components/SingleFileUpload.vue'
 import { ref, watch, onBeforeUnmount } from 'vue'
-import { onShipmentDocumentsChanged } from '@/utils/shipmentDocuments'
+import { notifyShipmentDocuments, onShipmentDocumentsChanged } from '@/utils/shipmentDocuments'
 import { dashboardApi, type ShipmentDocument } from '@/api/dashboard'
 import { ApiError } from '@/api/client'
 import SuccessToast from './SuccessToast.vue'
@@ -38,6 +39,24 @@ async function upload(file: File) {
   catch (e) { error.value = e instanceof ApiError ? e.message : '上传失败，请重试。' ; return false }
   finally { busy.value = false }
 }
+async function remove(file: ShipmentDocument) {
+  if (busy.value || loading.value || !props.editable || props.scope !== 'today-shipments' || props.kind !== 'CARTON_LABEL') return
+  const shipmentId = props.shipmentId, request = sequence
+  busy.value = true
+  error.value = ''; success.value = ''
+  try {
+    if (!await confirmAction(`删除外箱标签“${file.fileName}”？其他标签和生成历史会保留。`)) return
+    if (request !== sequence) return
+    await dashboardApi.deleteCartonLabel(shipmentId, file.id)
+    if (request !== sequence) return
+    files.value = files.value.filter(item => item.id !== file.id)
+    if (preview.value?.id === file.id) preview.value = undefined
+    success.value = '外箱标签已删除。'
+    notifyShipmentDocuments([shipmentId])
+  } catch (e) {
+    if (request === sequence) error.value = e instanceof ApiError ? e.message : '删除失败，请重试。'
+  } finally { busy.value = false }
+}
 </script>
 
 <template>
@@ -47,17 +66,31 @@ async function upload(file: File) {
       v-else-if="!files.length && !error"
       class="muted"
     >未上传</span>
-    <button
+    <div
       v-for="file in files"
       :key="file.id"
-      type="button"
-      class="shipment-file-link"
-      :disabled="busy"
-      :title="file.fileName"
-      @click="open(file)"
+      class="shipment-file-row"
     >
-      {{ file.fileName }}
-    </button>
+      <button
+        type="button"
+        class="shipment-file-link"
+        :disabled="busy"
+        :title="file.fileName"
+        @click="open(file)"
+      >
+        {{ file.fileName }}
+      </button>
+      <button
+        v-if="editable && scope === 'today-shipments' && kind === 'CARTON_LABEL'"
+        type="button"
+        class="shipment-file-delete"
+        :disabled="busy || loading"
+        :aria-label="`删除外箱标签 ${file.fileName}`"
+        @click="remove(file)"
+      >
+        删除
+      </button>
+    </div>
     <SingleFileUpload
       v-if="editable"
       title="标签文件"
@@ -92,4 +125,5 @@ async function upload(file: File) {
 
 <style scoped>
 .shipment-files{gap:5px;min-width:132px;max-width:180px}.shipment-files .shipment-file-link{max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:3px 5px;border-radius:4px;font-size:12px;min-height:28px}
+.shipment-file-row{display:flex;align-items:center;gap:6px;min-width:0}.shipment-file-row .shipment-file-link{flex:1;min-width:0}.shipment-file-row .shipment-file-delete{flex:none;padding:4px;min-height:32px;border:0;background:transparent;color:var(--danger,#c33);font-size:12px;cursor:pointer}.shipment-file-delete:hover:not(:disabled){text-decoration:underline}.shipment-file-delete:disabled{opacity:.5;cursor:default}
 </style>

@@ -20,6 +20,7 @@ public interface OrderFulfillment {
     List<Allocation> reserve(String orderId,Request request,String key,AuthenticatedActor actor);
     List<Allocation> allocations(String orderId);
     Allocation get(String id);
+    String customerOrderReference(String allocationId);
     void link(String id,String pendingId,String todayId,String state,AuthenticatedActor actor);
     void change(String id,BigDecimal quantity,String customerProductId,String action,AuthenticatedActor actor);
     void updatePlan(String id,int boxCount,LocalDate plannedDate,LocalDate latestDate,String remark);

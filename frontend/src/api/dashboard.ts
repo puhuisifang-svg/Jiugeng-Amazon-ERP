@@ -94,6 +94,7 @@ export const dashboardApi = {
     const body = new FormData(); body.set('kind', kind); body.set('file', file)
     return (await raw(`/v1/shipment-documents/today-shipments/${encodeURIComponent(id)}`, { method: 'POST', body })).json() as Promise<ShipmentDocument>
   },
+  deleteCartonLabel: (id: string, documentId: string) => raw(`/v1/shipment-documents/today-shipments/${encodeURIComponent(id)}/${encodeURIComponent(documentId)}`, { method: 'DELETE' }),
   downloadDocument: async (scope: string, id: string, document: ShipmentDocument) => {
     const response = await raw(`/v1/shipment-documents/${scope}/${encodeURIComponent(id)}/${encodeURIComponent(document.id)}/download`, { method: 'GET' })
     const url = URL.createObjectURL(await response.blob()); const link = window.document.createElement('a')

@@ -30,5 +30,5 @@ final class LabelTypes {
     }
     record Draft(String shipmentId,long shipmentVersion,String customerId,String customerName,String productName,
                  String customerCode,java.math.BigDecimal quantity,int boxes,String unit,List<Template> templates,Entry previous,String orderReference,String recipient,String deliveryAddress) {}
-    record Export(String id,int pages,String createdAt) {}
+    record Export(String id,int pages,String createdAt,String fileName) {}
 }

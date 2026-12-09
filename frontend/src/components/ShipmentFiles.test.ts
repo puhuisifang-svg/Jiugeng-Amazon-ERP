@@ -1,6 +1,7 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { notifyShipmentDocuments } from '@/utils/shipmentDocuments'
+import { confirmAction } from '@/state/uiConfirmation'
 import ShipmentFiles from './ShipmentFiles.vue'
 import ShipmentManuals from './ShipmentManuals.vue'
 import ShipmentProductImage from './ShipmentProductImage.vue'
@@ -8,7 +9,8 @@ import ShipmentDocumentPreview from './ShipmentDocumentPreview.vue'
 import { dashboardApi } from '@/api/dashboard'
 import { catalogApi } from '@/api/catalog'
 import type { ProductDetailDto } from '@/api/domain'
-vi.mock('@/api/dashboard', () => ({ dashboardApi: { documents: vi.fn(), uploadDocument: vi.fn(), downloadDocument: vi.fn(), documentBlob: vi.fn() } }))
+vi.mock('@/state/uiConfirmation', () => ({ confirmAction: vi.fn().mockResolvedValue(true) }))
+vi.mock('@/api/dashboard', () => ({ dashboardApi: { documents: vi.fn(), deleteCartonLabel: vi.fn(), uploadDocument: vi.fn(), downloadDocument: vi.fn(), documentBlob: vi.fn() } }))
 vi.mock('@/api/catalog', () => ({ catalogApi: { documents: vi.fn(), downloadDocument: vi.fn(), documentBlob: vi.fn() } }))
 const file = { id: 'd1', kind: 'LABEL' as const, fileName: '标签.pdf', byteSize: 10, uploadedAt: '' }
 describe('shipment files and previews', () => {
@@ -87,4 +89,53 @@ it('refreshes only the generated shipment carton files without a page reload',as
  expect(w.text()).toContain('外箱标.pdf');await w.get('.shipment-file-link').trigger('click')
  expect(w.findComponent(ShipmentDocumentPreview).exists()).toBe(true);w.unmount()
  notifyShipmentDocuments(['generated']);expect(dashboardApi.documents).toHaveBeenCalledTimes(count+1)
+})
+
+it('deletes only the chosen carton label after confirmation and refreshes other views', async () => {
+  const old = { ...file, kind: 'CARTON_LABEL' as const }, newer = { ...old, id: 'new', fileName: '新外箱标.pdf' }
+  vi.mocked(confirmAction).mockResolvedValue(true)
+  vi.mocked(dashboardApi.documents).mockResolvedValueOnce([old, newer]).mockResolvedValue([newer])
+  const w = mount(ShipmentFiles, { props: { shipmentId: 't1', scope: 'today-shipments', kind: 'CARTON_LABEL', editable: true } })
+  await flushPromises()
+  await w.get('.shipment-file-delete').trigger('click'); await flushPromises()
+  expect(confirmAction).toHaveBeenCalledWith(expect.stringContaining(old.fileName))
+  expect(dashboardApi.deleteCartonLabel).toHaveBeenCalledWith('t1', old.id)
+  expect(w.findAll('.shipment-file-link').map(b => b.text())).toEqual([newer.fileName])
+  expect(w.text()).toContain('外箱标签已删除')
+  w.unmount()
+})
+it('preserves files on cancel or error and locks deletion while confirmation is pending', async () => {
+  vi.mocked(dashboardApi.documents).mockResolvedValue([{ ...file, kind: 'CARTON_LABEL' }])
+  const w = mount(ShipmentFiles, { props: { shipmentId: 't1', scope: 'today-shipments', kind: 'CARTON_LABEL', editable: true } })
+  await flushPromises()
+  let answer!: (v: boolean) => void
+  vi.mocked(confirmAction).mockReturnValueOnce(new Promise(resolve => { answer = resolve }))
+  const before = vi.mocked(dashboardApi.deleteCartonLabel).mock.calls.length
+  await w.get('.shipment-file-delete').trigger('click')
+  expect(w.get('.shipment-file-delete').attributes('disabled')).toBeDefined()
+  await w.get('.shipment-file-delete').trigger('click')
+  answer(false); await flushPromises()
+  expect(dashboardApi.deleteCartonLabel).toHaveBeenCalledTimes(before)
+  vi.mocked(confirmAction).mockResolvedValue(true)
+  vi.mocked(dashboardApi.deleteCartonLabel).mockRejectedValueOnce(new Error('offline'))
+  await w.get('.shipment-file-delete').trigger('click'); await flushPromises()
+  expect(w.findAll('.shipment-file-link')).toHaveLength(1)
+  expect(w.get('[role="alert"]').text()).toContain('删除失败')
+  await w.setProps({ editable: false }); expect(w.find('.shipment-file-delete').exists()).toBe(false)
+  await w.setProps({ editable: true, kind: 'LABEL' }); await flushPromises()
+  expect(w.find('.shipment-file-delete').exists()).toBe(false)
+  w.unmount()
+})
+it('does not delete after the shipment changes during confirmation', async () => {
+  vi.mocked(dashboardApi.documents).mockResolvedValue([{ ...file, kind: 'CARTON_LABEL' }])
+  let answer!: (v: boolean) => void
+  vi.mocked(confirmAction).mockReturnValueOnce(new Promise(resolve => { answer = resolve }))
+  const w = mount(ShipmentFiles, { props: { shipmentId: 't1', scope: 'today-shipments', kind: 'CARTON_LABEL', editable: true } })
+  await flushPromises()
+  const before = vi.mocked(dashboardApi.deleteCartonLabel).mock.calls.length
+  await w.get('.shipment-file-delete').trigger('click')
+  await w.setProps({ shipmentId: 't2' }); await flushPromises()
+  answer(true); await flushPromises()
+  expect(dashboardApi.deleteCartonLabel).toHaveBeenCalledTimes(before)
+  w.unmount()
 })

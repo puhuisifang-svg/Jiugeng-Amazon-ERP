@@ -87,7 +87,11 @@ class LabelService {
             .param("id",id).query(String.class).optional().map(text->decode(text,Snapshot.class)).filter(v->Objects.equals(v.customerProductId(),s.cp())).map(Snapshot::entry).orElse(null);
         String allocation=jdbc.sql("SELECT order_allocation_id FROM dashboard_today_shipment WHERE id=:id").param("id",id).query((r,n)->r.getString(1)).optional().orElse(null);
         String reference="",recipient="",address="";
-        if(allocation!=null&&!allocation.isBlank()){var order=orders.get(allocation);reference=clean(order.reference());if(reference.isBlank())reference=order.orderNumber();recipient=order.recipient();address=order.address();}
+        if(allocation!=null&&!allocation.isBlank()){
+            var order=orders.get(allocation);reference=clean(orders.customerOrderReference(allocation));recipient=order.recipient();address=order.address();
+            if(previous!=null&&Objects.equals(previous.contractNo(),order.orderNumber()))
+                previous=new Entry(previous.shipmentId(),previous.shipmentVersion(),previous.templateId(),previous.templateVersion(),previous.productName(),previous.customerCode(),previous.purchaser(),"",previous.destination(),previous.carrier(),previous.trackingNo());
+        }
         else {var defaults=addresses.defaults(s.customerId());recipient=defaults.recipient();address=defaults.address();}
         return new Draft(s.id(),s.version(),s.customerId(),s.customerName(),s.productName(),s.customerCode(),s.quantity(),s.boxes(),s.unit(),templates(s.customerId()),previous,reference,recipient,address);
     }
@@ -140,20 +144,33 @@ class LabelService {
             .param("id",id).param("shipment",s.entry().shipmentId()).param("snapshot",encode(s)).update();
         var documents=pdf.split(content,snapshots);
         for(int i=0;i<snapshots.size();i++) {
-            var s=snapshots.get(i);shipmentDocuments.attachCartonLabel(id,s.entry().shipmentId(),s.customerProductId(),documents.get(i),actor);
+            var s=snapshots.get(i);
+            var previousExports=jdbc.sql("SELECT export_id FROM carton_label_export_item WHERE shipment_id=:shipment AND export_id<>:id")
+                .param("shipment",s.entry().shipmentId()).param("id",id).query(String.class).list();
+            shipmentDocuments.attachCartonLabel(id,s.entry().shipmentId(),s.customerProductId(),LabelFileName.carton(s.shipDate(),s.quantity(),s.unit(),s.entry().productName()),documents.get(i),previousExports,actor);
         }
         audit.record(new AuditTrail.BusinessOperation(actor.userId(),actor.loginName(),actor.displayName(),"CARTON_LABEL_EXPORT","CARTON_LABEL",id,true,null,
             Map.of("pages",pages,"records",snapshots.size()),"生成外箱标 PDF；采购人及物流信息仅存业务快照，不写审计正文"));
         return export(id);
     }
+    private static final String EXPORT_SELECT = "SELECT e.id,e.page_count,e.created_at,MIN(i.snapshot) AS snapshot,COUNT(*) AS records FROM carton_label_export e JOIN carton_label_export_item i ON i.export_id=e.id ";
+    private static final String EXPORT_GROUP = " GROUP BY e.id,e.page_count,e.created_at ";
+    private Export exportRow(ResultSet r,int n) throws SQLException {
+        String id=r.getString("id"), name="外箱标_100x100_"+id.substring(0,8)+".pdf";
+        if(r.getInt("records")==1) {
+            var s=decode(r.getString("snapshot"),Snapshot.class);
+            name=LabelFileName.carton(s.shipDate(),s.quantity(),s.unit(),s.entry().productName());
+        }
+        return new Export(id,r.getInt("page_count"),r.getTimestamp("created_at").toInstant().toString(),name);
+    }
     private Export export(String id) {
-        return jdbc.sql("SELECT id,page_count,created_at FROM carton_label_export WHERE id=:id").param("id",id)
-            .query((r,n)->new Export(r.getString(1),r.getInt(2),r.getTimestamp(3).toInstant().toString())).optional().orElseThrow(this::missing);
+        return jdbc.sql(EXPORT_SELECT+"WHERE e.id=:id"+EXPORT_GROUP).param("id",id)
+            .query(this::exportRow).optional().orElseThrow(this::missing);
     }
     @Transactional(readOnly=true)
     List<Export> history(String shipment) {
-        return jdbc.sql("SELECT e.id,e.page_count,e.created_at FROM carton_label_export e JOIN carton_label_export_item i ON i.export_id=e.id WHERE i.shipment_id=:id ORDER BY e.created_at DESC,e.id DESC LIMIT 30")
-            .param("id",shipment).query((r,n)->new Export(r.getString(1),r.getInt(2),r.getTimestamp(3).toInstant().toString())).list();
+        return jdbc.sql(EXPORT_SELECT+"WHERE e.id IN (SELECT export_id FROM carton_label_export_item WHERE shipment_id=:id)"+EXPORT_GROUP+"ORDER BY e.created_at DESC,e.id DESC LIMIT 30")
+            .param("id",shipment).query(this::exportRow).list();
     }
     @Transactional(readOnly=true)
     byte[] download(String id) {

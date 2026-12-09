@@ -1,3 +1,18 @@
+## ERP-132～137 已发布：最终回执（2026-12-09，PJM）
+
+本节为当前结论；下方“未提交／待部署／本地未发布”均为保留的历史阶段记录。
+
+- 50 项累计文件原子提交 `c6f2ed0cd163d24f5a1b07b78c9717be13fe59f1`，44 项应用指纹与交接一致。受保护 [PR #53](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/pull/53) 五项检查通过并合入。应用 SHA `4ad33e019a70028e093c7582b1f2aaa71196d12a`。
+- 精确候选 [Release preflight 48238055656](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/actions/runs/48238055656) 成功，回执 SHA 匹配、`ok:true, issues:[]`。可信 main 读取候选契约，无候选代码执行。
+- [Production 48238529793](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/actions/runs/48238529793) completed/success；实际 `Deploy through restricted SSH command` success，05:49:36–05:51:45 UTC（13:49:36–13:51:45 CST），非 skipped。05:51:35 UTC 日志记录 Database backup completed 和 Deployment verified。
+- 工作流创建至结束 5分40秒，deploy 步骤 2分09秒；客户端 elapsed118.802秒、transfer79.809秒，83,077,653字节、80chunks、statusQueries1、retries0。Maven/pnpm缓存均实际恢复，不混用不同计时口径。
+- Production 后端517项（516通过、1既有外部OSS条件跳过、0失败/错误）；前端191文件928项及lint/type/build通过，浏览器20项通过。未执行额外付费采集或OSS专用写探针。
+- 发布后 `result.json` 为 `ok:true, issues:[]`，11项host检查全部true，115项迁移集合匹配（本轮没有迁移）。两个受控公网校验通过，PJM另外使用随机查询参数、no-cache独立读取 HTTPS 域名及IP8081 `/version.json`，均HTTP200且等于应用SHA。
+- 快递100、Apify、amazon_public均configured，所有受控供应商字段file/runtime匹配；本轮未改生产env/主机工具/凭据，保留已有Apify每日US$3、商品单次US$0.03、public来源及暂停语义。该回执不替代新的管理员精确数值／任务台账直查，本轮未额外变更任务或触发历史回填。
+- 成功短信 `accepted`，只代表供应商受理，不代表手机送达；未人工重发。脱敏发布回执位于Git忽略的 `.local/erp132137-rollout/receipts/`，候选回执位于同目录的 `preflight/`。
+- 生产健康及版本核验通过，不扩大为登录后真实业务写入／打印验收。Safari合成组件三尺寸与系统打印取消验收沿用交接证据；Chrome、实物打印、生产真实订单生成未另验。旧图库等待正常采集，旧标签历史不自动回填。本地持久服务、数据和采集隔离未动。
+- 本次归档只改文档，不为文档SHA另触发Production，不重复短信；线上版本以本节应用SHA为准。
+
 ## ERP-132～137 统一验证及发布交接（2026-12-09）
 
 本轮累计应用门禁已通过：后端516通过/1专用OSS跳过，前端928项通过；Safari地址/图库/外箱标真实组件验收、生成后文件更新和系统打印入口已验。正式交接后PJM独占写槽，负责提交、受保护合并、部署、双入口版本和最终短信回执；Codex不追踪线上发布。

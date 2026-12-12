@@ -1,3 +1,17 @@
+## ERP-139 / ERP-140 已发布：最终回执（2026-12-12，PJM）
+
+本节覆盖下方“未提交／待发布”的历史阶段描述。
+
+- 22项文件原子提交 `903312952d0caba7adbd86d947529e9d570c0017`，15项应用指纹及清单摘要与正式交接一致。[PR #56](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/pull/56) 五项保护检查通过并合入，应用 SHA `3aff78c1caff6de30df4dc880dc70ba9dbdee85d`。
+- [精确候选预检 48974045160](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/actions/runs/48974045160) 成功，回执候选SHA一致、`ok:true, issues:[]`。只读静态复核未发现发布阻断，未替代CI。
+- [Production 48974350848](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/actions/runs/48974350848) completed/success；实际 `Deploy through restricted SSH command` success、非skipped，12:33:50–12:36:00 UTC（20:33:50–20:36:00 CST）。12:35:50 UTC日志记录数据库备份完成及Deployment verified。
+- 完整工作流6分17秒，deploy步骤2分10秒；上传83,092,917字节，transfer79.564秒、客户端elapsed119.43秒，80块、1次状态查询、0重试。Maven/pnpm缓存实际恢复。
+- 发布后回执 `ok:true, issues:[]`；11项主机检查通过（备份、健康、服务、版本、锁、磁盘、目录及迁移集合等），三项供应商配置均configured；无迁移、主机工具、生产环境或预算变更。
+- 独立无缓存读取 `https://erp.jiugengerp.cn/version.json` 与 `http://101.201.105.14:8081/version.json`，均HTTP200且为上述应用SHA。
+- 短信 `accepted` 只代表供应商受理，不代表手机送达；未人工重复发送。回执和日志位于忽略目录 `.local/erp139140-release/`。
+- 保留本地持久服务、数据与采集隔离；没有真实客户/订单写入验收，没有付费采集或额外OSS探针。业务接受与部署成功分开；本地合成浏览器验收边界仍有效。
+- 本次收尾仅文档归档，不为文档main SHA重复部署应用。
+
 ## ERP-139 / ERP-140 统一验证通过，正式交接发布（2026-12-12）
 
 用户已授权提交远端 main 并部署。分支 `feature/ERP-139-product-customer-links`，基线/HEAD `113376010b60720f648eef01a3a4145c5ee14277`，全部未提交。产品关联客户、客户订单两位小数输入累计变更通过后端 `./mvnw clean verify`（522通过、1既有外部OSS条件跳过）及前端 `pnpm quality`（192文件940项、lint/type/build通过）。Chromium三种视口9项真实组件合成检查通过；最后搜索标签布局微调后补充lint、5项测试、类型/构建及9项浏览器复验通过。

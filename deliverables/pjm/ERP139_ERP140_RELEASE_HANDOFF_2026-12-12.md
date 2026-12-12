@@ -66,3 +66,18 @@
 - 本地 `jiugeng-mvp` 持久服务继续运行，本轮验证不重启、不清库，既有数据库、上传文件、配置和运行包保留。
 - PJM：核对指纹和最终差异，提交本轮文件，按现有受保护流程合入 main；发布预检与生产实际 deploy 步骤必须成功，分别核对目标站点与受控备用入口 `/version.json` 的预期应用 SHA，再给用户最终回执。短信只按已有成功发布流程发送，不人工重复发送。
 - 无未解决的本轮测试失败；历史客户关联为增量操作，删除仍在客户商品管理中完成。本轮没有进行历史数据清理。
+
+## ERP-139 / ERP-140 已发布：最终回执（2026-12-12，PJM）
+
+本节覆盖下方“未提交／待发布”的历史阶段描述。
+
+- 22项文件原子提交 `903312952d0caba7adbd86d947529e9d570c0017`，15项应用指纹及清单摘要与正式交接一致。[PR #56](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/pull/56) 五项保护检查通过并合入，应用 SHA `3aff78c1caff6de30df4dc880dc70ba9dbdee85d`。
+- [精确候选预检 48974045160](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/actions/runs/48974045160) 成功，回执候选SHA一致、`ok:true, issues:[]`。只读静态复核未发现发布阻断，未替代CI。
+- [Production 48974350848](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/actions/runs/48974350848) completed/success；实际 `Deploy through restricted SSH command` success、非skipped，12:33:50–12:36:00 UTC（20:33:50–20:36:00 CST）。12:35:50 UTC日志记录数据库备份完成及Deployment verified。
+- 完整工作流6分17秒，deploy步骤2分10秒；上传83,092,917字节，transfer79.564秒、客户端elapsed119.43秒，80块、1次状态查询、0重试。Maven/pnpm缓存实际恢复。
+- 发布后回执 `ok:true, issues:[]`；11项主机检查通过（备份、健康、服务、版本、锁、磁盘、目录及迁移集合等），三项供应商配置均configured；无迁移、主机工具、生产环境或预算变更。
+- 独立无缓存读取 `https://erp.jiugengerp.cn/version.json` 与 `http://101.201.105.14:8081/version.json`，均HTTP200且为上述应用SHA。
+- 短信 `accepted` 只代表供应商受理，不代表手机送达；未人工重复发送。回执和日志位于忽略目录 `.local/erp139140-release/`。
+- 保留本地持久服务、数据与采集隔离；没有真实客户/订单写入验收，没有付费采集或额外OSS探针。业务接受与部署成功分开；本地合成浏览器验收边界仍有效。
+- 本次收尾仅文档归档，不为文档main SHA重复部署应用。
+

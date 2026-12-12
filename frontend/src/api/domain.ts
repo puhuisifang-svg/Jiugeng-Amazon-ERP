@@ -40,6 +40,7 @@ export interface ProductVariantDto {
   materials: MaterialAssignmentDto[]
 }
 export interface ProductVariantInput {
+  customerIds?: string[] | undefined
   customs?: CustomsProfile | null | undefined
   id?: string | undefined; skuCode: string; variantName: string; nameHighlighted?: boolean | undefined; nameStyles?: import('@/utils/productName').NameStyleSpan[] | null | undefined; itemDimensions?: string | undefined; packageDimensions?: string | undefined
   itemLengthCm?: number | undefined; itemWidthCm?: number | undefined; itemHeightCm?: number | undefined

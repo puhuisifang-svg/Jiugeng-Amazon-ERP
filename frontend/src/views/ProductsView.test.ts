@@ -1,3 +1,4 @@
+import { customersApi } from '@/api/customers'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -121,6 +122,7 @@ describe('ProductsView', () => {
     expect(wrapper.find('[aria-label="标准款图片预览"]').exists()).toBe(false)
   })
   beforeEach(() => {
+  vi.spyOn(customersApi, 'productLinks').mockResolvedValue({ items: [], totalCount: 0, links: [] })
     localStorage.clear(); sessionStorage.clear()
     URL.createObjectURL = vi.fn(() => 'blob:synthetic-controlled'); URL.revokeObjectURL = vi.fn()
     vi.mocked(catalogApi.externalImageBlob).mockClear()

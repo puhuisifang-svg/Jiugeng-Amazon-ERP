@@ -18,8 +18,27 @@ const props = defineProps<{ initial?: CustomerOrder | undefined; seed?: { custom
 const emit = defineEmits<{ save: [input: OrderInput]; close: [] }>()
 const modal=ref<HTMLDialogElement>();let returnFocus:HTMLElement|null=null
 onBeforeUnmount(()=>{modal.value?.close();returnFocus?.focus()})
+// Keep decimal text while typing (including the trailing dot); normalize only on blur/save.
+function unitPriceText(value: string | number): string | null {
+  const text = String(value).trim()
+  if (!/^(?:\d{1,8}(?:\.\d{0,2})?|\.\d{1,2})$/.test(text)) return null
+  const [whole = '0', fraction = ''] = text.split('.')
+  return `${(whole || '0').replace(/^0+(?=\d)/, '')}.${fraction.padEnd(2, '0')}`
+}
+function formatUnitPrice(line: OrderInput['lines'][number]) {
+  const formatted = unitPriceText(line.netUnitPrice)
+  if (formatted !== null) line.netUnitPrice = formatted
+}
+function storedUnitPrice(value: string | number): string | number {
+  // Database decimals may include padding (12.500000). Do not round meaningful historical digits.
+  return unitPriceText(String(value).replace(/(\.\d*?)0+$/, '$1')) ?? value
+}
+function unchangedHistoricalPrice(line: OrderInput['lines'][number]) {
+  return props.initial?.lines.some(original => original.id === line.id && String(original.details.netUnitPrice) === String(line.netUnitPrice)) ?? false
+}
 const today = beijingDate()
 const form = reactive<OrderInput>(props.initial ? { ...JSON.parse(JSON.stringify(props.initial.details)), lines: props.initial.lines.map(l => ({ ...l.details, id: l.id })), version: props.initial.version } : { customerId: '', source: 'OFFLINE', externalNumber: '', contractNumber: '', orderDate: today, deliveryDate: today, invoiceRequired: false, invoiceTitle: '', taxNumber: '', recipient: '', phone: '', address: '', remark: '', lines: [] })
+form.lines.forEach(line => { line.netUnitPrice = storedUnitPrice(line.netUnitPrice) })
 const initialSnapshot = ref(JSON.stringify(form)), discard = ref(false), localError = ref(''), selecting = ref(false)
 const customers = ref<Customer[]>([]), chosen = ref<Customer>(), pickerOpen=ref(false)
 const productReferences = ref<Record<string, { customerProductCode: string; skuCode: string; productId: string; variantId: string }>>(Object.fromEntries((props.initial?.lines ?? []).map(l => [l.details.customerProductId, { customerProductCode: l.product?.customerProductCode ?? '', skuCode: l.skuCode ?? '', productId:l.product?.productId??'', variantId:l.product?.variantId??'' }])))
@@ -54,7 +73,7 @@ function chooseTitle() { const t = titleIndex.value === 'snapshot' ? props.initi
 function addProducts(products:CustomerProduct[]) {
  for(const p of products){if(form.lines.some(line=>line.customerProductId===p.id))continue
   productReferences.value[p.id] = { customerProductCode: p.customerProductCode ?? '', skuCode: p.skuCode ?? '', productId:p.productId??'', variantId:p.variantId??'' }
-  form.lines.push({ customerProductId: p.id, name: p.productName, specification: p.specification ?? '', unit: p.priceUnit || '套', quantity: 1, netUnitPrice: p.supplyPrice ?? '', taxRate: 1, deliveryDate: form.deliveryDate, remark: p.requirements || '' })
+  form.lines.push({ customerProductId: p.id, name: p.productName, specification: p.specification ?? '', unit: p.priceUnit || '套', quantity: 1, netUnitPrice: p.supplyPrice == null ? '' : storedUnitPrice(p.supplyPrice), taxRate: 1, deliveryDate: form.deliveryDate, remark: p.requirements || '' })
  }
  pickerOpen.value=false
 }
@@ -62,6 +81,8 @@ watch(() => form.deliveryDate, date => { form.lines.forEach(line => { line.deliv
 function close() { if (props.busy || addressOpen.value) return; if (initialSnapshot.value !== JSON.stringify(form)) discard.value = true; else emit('close') }
 function submit() {
   if (props.busy || selecting.value || addressOpen.value) return
+  if (form.lines.some(l => !unchangedHistoricalPrice(l) && unitPriceText(l.netUnitPrice) === null)) { localError.value = '不含税单价请填写非负金额，最多8位整数、2位小数。'; return }
+  form.lines.forEach(formatUnitPrice)
   if (!form.lines.length || form.lines.some(l => !invoiceAmounts(l.quantity, l.netUnitPrice, l.taxRate))) { localError.value = '请添加商品并检查数量、单价和税率。'; return }
   if (form.invoiceRequired && !form.invoiceTitle?.trim()) { localError.value = '请选择发票抬头；无需开票可将“是否需要开票”改为“否”。'; return }
   localError.value = ''
@@ -218,7 +239,7 @@ onMounted(async () => {
             </button>
           </div>
           <p class="order-line-hint">
-            请填写本单不含税单价；宽表可左右滚动查看全部字段。
+            不含税单价保留2位小数；宽表可左右滚动查看全部字段。
           </p>
           <div
             class="form-wide order-lines-scroll"
@@ -276,9 +297,13 @@ onMounted(async () => {
                       v-model="l.netUnitPrice"
                       aria-label="不含税单价"
                       required
-                      type="number"
-                      min="0"
-                      step="0.000001"
+                      type="text"
+                      inputmode="decimal"
+                      :pattern="unchangedHistoricalPrice(l) ? undefined : '(?:[0-9]{1,8}(?:\\.[0-9]{0,2})?|\\.[0-9]{1,2})'"
+                      maxlength="15"
+                      placeholder="0.00"
+                      title="非负金额，最多8位整数、2位小数"
+                      @blur="formatUnitPrice(l)"
                     >
                   </td><td>
                     <input

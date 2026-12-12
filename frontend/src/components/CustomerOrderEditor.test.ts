@@ -39,13 +39,13 @@ it('retains input on backdrop, confirms discard, defaults unique title and emits
 })
 it('can edit a reactive order snapshot without DataCloneError or losing line IDs', async () => {
   const { reactive } = await import('vue')
-  const line = { id: 'l1', customerProductId: 'cp1', name: '原订单商品', specification: '', quantity: 2, unit: '米', netUnitPrice: '10', taxRate: 1, deliveryDate: '2026-10-26', remark: '' }
+  const line = { id: 'l1', customerProductId: 'cp1', name: '原订单商品', specification: '', quantity: 2, unit: '米', netUnitPrice: '10.123456', taxRate: 1, deliveryDate: '2026-10-26', remark: '' }
   const initial = reactive({ id: 'o1', customerName: customer.name, version: 3, details: { customerId: 'c1', lines: [line], invoiceTitle: '历史抬头', taxNumber: 'SYN-OLD', recipient:'历史收货人',phone:'OLD',address:'历史地址' }, invoiceTitle: { invoiceTitle: '历史抬头', taxNumber: 'SYN-OLD' }, lines: [{ id: 'l1', details: line, product: { customerProductCode: 'HISTORICAL-001' }, skuCode: 'SYN-OLD' }] }) as unknown as CustomerOrder
   const w = mount(CustomerOrderEditor, { props: { initial, busy: false, error: '' } }); await flushPromises()
   expect(w.get('.order-customer-code').text()).toBe('HISTORICAL-001')
   expect(customersApi.products).not.toHaveBeenCalled()
   expect(w.text()).toContain('编辑客户订单'); await w.get('form').trigger('submit')
-  expect(w.emitted('save')?.[0]?.[0]).toMatchObject({ version: 3, invoiceTitle: '历史抬头', address:'历史地址',recipient:'历史收货人', lines: [expect.objectContaining({ id: 'l1' })] }); w.unmount()
+  expect(w.emitted('save')?.[0]?.[0]).toMatchObject({ version: 3, invoiceTitle: '历史抬头', address:'历史地址',recipient:'历史收货人', lines: [expect.objectContaining({ id: 'l1', netUnitPrice: '10.123456' })] }); w.unmount()
 })
 
 it('uses one order reference and keeps shipping fields together without customer search',async()=>{
@@ -96,7 +96,7 @@ it('seeds the selected customer instead of the default and keeps blank prices fo
  expect(w.findAll('[aria-label="数量"]')).toHaveLength(1);expect(w.get('[aria-label="不含税单价"]').element).toHaveProperty('value','')
  await w.get('form').trigger('submit');expect(w.emitted('save')).toBeUndefined()
  await w.get('[aria-label="不含税单价"]').setValue('5.25');await w.get('form').trigger('submit')
- expect(w.emitted('save')?.[0]?.[0]).toMatchObject({customerId:'c2',lines:[expect.objectContaining({quantity:1,netUnitPrice:5.25,remark:'测试要求'})]})
+ expect(w.emitted('save')?.[0]?.[0]).toMatchObject({customerId:'c2',lines:[expect.objectContaining({quantity:1,netUnitPrice:'5.25',remark:'测试要求'})]})
  await w.findAll('button').find(b=>b.text()==='取消')!.trigger('click');expect(w.text()).toContain('要放弃本次填写吗');w.unmount()
 })
 
@@ -135,4 +135,38 @@ it('adds an address inside the order and selects it without discarding existing 
  expect(w.findAll('label').find(l=>l.text().startsWith('收货地址'))!.get('input').element.value).toBe(address.address)
  expect(customersApi.addAddress).toHaveBeenCalledTimes(1)
  expect(w.emitted('save')).toBeUndefined();w.unmount()
+})
+
+
+it('preserves the decimal point while typing and submits two-place prices with correct totals', async () => {
+ const p={...product,supplyPrice:'12.500000',customerId:customer.id,customerStatus:'ACTIVE',status:'ACTIVE'} as CustomerProduct
+ const w=mount(CustomerOrderEditor,{props:{busy:false,error:'',seed:{customerId:customer.id,products:[p]}}});await flushPromises()
+ const price=w.get<HTMLInputElement>('[aria-label="不含税单价"]')
+ expect(price.element.value).toBe('12.50')
+ expect(price.attributes('inputmode')).toBe('decimal')
+ for(const value of ['1','1.','1.2','1.25']) {
+  await price.setValue(value);await flushPromises();expect(price.element.value).toBe(value)
+ }
+ await w.get('[aria-label="数量"]').setValue('3')
+ expect(w.text()).toContain('3.79')
+ await price.trigger('blur');await w.get('form').trigger('submit')
+ expect(w.emitted('save')?.[0]?.[0]).toMatchObject({lines:[expect.objectContaining({quantity:3,netUnitPrice:'1.25'})]})
+ await price.setValue('12.5');await price.trigger('blur');expect(price.element.value).toBe('12.50')
+ await price.setValue('0');await price.trigger('blur');expect(price.element.value).toBe('0.00')
+ await price.setValue('.5');await price.trigger('blur');expect(price.element.value).toBe('0.50')
+ w.unmount()
+})
+
+it('rejects excess precision and invalid prices without truncating or submitting them', async () => {
+ const p={...product,customerId:customer.id,customerStatus:'ACTIVE',status:'ACTIVE'} as CustomerProduct
+ const w=mount(CustomerOrderEditor,{props:{busy:false,error:'',seed:{customerId:customer.id,products:[p]}}});await flushPromises()
+ const price=w.get<HTMLInputElement>('[aria-label="不含税单价"]')
+ for(const value of ['1.234','-1','1e2','abc','','100000000']) {
+  await price.setValue(value);await price.trigger('blur');await w.get('form').trigger('submit')
+  expect(price.element.value).toBe(value);expect(w.emitted('save')).toBeUndefined()
+  expect(w.text()).toContain('最多8位整数、2位小数')
+ }
+ await price.setValue('10.01');await w.get('form').trigger('submit')
+ expect(w.emitted('save')?.[0]?.[0]).toMatchObject({lines:[expect.objectContaining({netUnitPrice:'10.01'})]})
+ w.unmount()
 })

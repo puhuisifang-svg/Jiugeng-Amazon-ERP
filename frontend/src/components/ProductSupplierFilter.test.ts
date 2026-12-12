@@ -1,4 +1,5 @@
-import { vi, it, expect } from 'vitest'
+import { customersApi } from '@/api/customers'
+import { vi, it, expect, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { domainApi, type ProductInput } from '@/api/domain'
 import { session } from '@/state/session'
@@ -75,3 +76,5 @@ it('edits compact relation rows, retains collapsed notes and submits the origina
   expect(material.text()).toContain('暂未关联辅料')
  } finally { wrapper.unmount(); vi.restoreAllMocks() }
 })
+
+beforeEach(() => { vi.spyOn(customersApi, 'productLinks').mockResolvedValue({ items: [], totalCount: 0, links: [] }) })

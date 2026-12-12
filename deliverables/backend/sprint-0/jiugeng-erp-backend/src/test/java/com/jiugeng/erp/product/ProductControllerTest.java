@@ -152,6 +152,83 @@ class ProductControllerTest {
     }
 
     @Test
+    void explicitCustomerSelectionsCreateOnlySelectedAndPreserveExistingData() throws Exception {
+        String token=createUserAndLogin("links-admin", "ADMIN"), customer=java.util.UUID.randomUUID().toString();
+        String defaultId=jdbc.queryForObject("SELECT default_customer_id FROM customer_preferences WHERE id=1",String.class);
+        jdbc.update("INSERT INTO customer(id,name,status,created_by,updated_by) VALUES(?,'合成关联客户','ACTIVE','test','test')",customer);
+        var input=product("LINK-P","合成客户选择","LINK-S","合成");
+        @SuppressWarnings("unchecked") var variants=(List<Map<String,Object>>)input.get("variants");
+        variants.getFirst().put("customerIds",List.of(customer,customer));
+        JsonNode saved=objectMapper.readTree(mvc.perform(post("/api/v1/products").header("Authorization",bearer(token))
+            .contentType(MediaType.APPLICATION_JSON).content(json(input))).andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+        String id=saved.path("id").asText(), sku=saved.at("/variants/0/id").asText();
+        assertThat(jdbc.queryForList("SELECT customer_id FROM customer_product WHERE product_id=?",String.class,id)).containsExactly(customer);
+        jdbc.update("UPDATE customer_product SET supply_price=12.34,requirements='保留要求',status='DISABLED' WHERE variant_id=?",sku);
+        var edit=(com.fasterxml.jackson.databind.node.ObjectNode)saved;
+        ((com.fasterxml.jackson.databind.node.ObjectNode)edit.at("/variants/0")).putArray("customerIds").add(customer).add(defaultId);
+        for(int i=0;i<2;i++){
+            saved=objectMapper.readTree(mvc.perform(put("/api/v1/products/"+id).header("Authorization",bearer(token))
+                .contentType(MediaType.APPLICATION_JSON).content(edit.toString())).andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+            edit=(com.fasterxml.jackson.databind.node.ObjectNode)saved;
+            ((com.fasterxml.jackson.databind.node.ObjectNode)edit.at("/variants/0")).putArray("customerIds").add(customer).add(defaultId);
+        }
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM customer_product WHERE variant_id=?",Integer.class,sku)).isEqualTo(2);
+        assertThat(jdbc.queryForObject("SELECT supply_price FROM customer_product WHERE variant_id=? AND customer_id=?",BigDecimal.class,sku,customer)).isEqualByComparingTo("12.34");
+        mvc.perform(get("/api/v1/customers/product-links").param("variantIds",sku).header("Authorization",bearer(token)))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.links.length()").value(2));
+        assertThat(jdbc.queryForObject("SELECT status FROM customer_product WHERE variant_id=? AND customer_id=?",String.class,sku,customer)).isEqualTo("DISABLED");
+        jdbc.update("UPDATE customer_product SET deleted_at=CURRENT_TIMESTAMP,deletion_key=id WHERE variant_id=? AND customer_id=?",sku,customer);
+        mvc.perform(get("/api/v1/customers/product-links").param("variantIds",sku).header("Authorization",bearer(token)))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.links.length()").value(1));
+        // Existing source is logically deleted: a new customer product can be created without restoring it.
+        mvc.perform(put("/api/v1/products/"+id).header("Authorization",bearer(token)).contentType(MediaType.APPLICATION_JSON).content(edit.toString())).andExpect(status().isOk());
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM customer_product WHERE variant_id=? AND deleted_at IS NULL",Integer.class,sku)).isEqualTo(2);
+    }
+
+    @Test
+    void customerSelectionFailureRollsBackWholeProductAndChecksPermissions() throws Exception {
+        String role=java.util.UUID.randomUUID().toString().replace("-", "");
+        jdbc.update("INSERT INTO iam_role(id,name,kind,status) VALUES(?,'合成仅产品编辑','CUSTOM','ENABLED')",role);
+        jdbc.update("INSERT INTO iam_role_permission(role_id,permission_code) VALUES(?,'products.write')",role);
+        jdbc.update("INSERT INTO iam_role_permission(role_id,permission_code) VALUES(?,'products.read')",role);
+        String writer=createUserAndLogin("links-writer",role,"SELECTION"),admin=createUserAndLogin("links-admin2","ADMIN");
+        String customer=java.util.UUID.randomUUID().toString(),defaultId=jdbc.queryForObject("SELECT default_customer_id FROM customer_preferences WHERE id=1",String.class);
+        jdbc.update("INSERT INTO customer(id,name,status,created_by,updated_by) VALUES(?,'合成禁用客户','DISABLED','test','test')",customer);
+        var input=product("FAIL-LINK","关联回滚","FAIL-S","合成");
+        @SuppressWarnings("unchecked") var variants=(List<Map<String,Object>>)input.get("variants");
+        variants.getFirst().put("customerIds",List.of(defaultId,customer));
+        mvc.perform(post("/api/v1/products").header("Authorization",bearer(admin)).contentType(MediaType.APPLICATION_JSON).content(json(input)))
+            .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("CUSTOMER_DISABLED"));
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM product",Integer.class)).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM customer_product",Integer.class)).isZero();
+        jdbc.update("UPDATE customer SET status='ACTIVE' WHERE id=?",customer);
+        mvc.perform(post("/api/v1/products").header("Authorization",bearer(writer)).contentType(MediaType.APPLICATION_JSON).content(json(input)))
+            .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("CUSTOMER_LINK_FORBIDDEN"));
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM product",Integer.class)).isZero();
+        mvc.perform(get("/api/v1/customers/product-links")).andExpect(status().isUnauthorized());
+        String reader=createUserAndLogin("links-reader","SELECTION");
+        mvc.perform(get("/api/v1/customers/product-links").header("Authorization",bearer(reader))).andExpect(status().isForbidden());
+        mvc.perform(get("/api/v1/customers/product-links").param("variantIds", "").header("Authorization",bearer(writer))).andExpect(status().isOk()).andExpect(jsonPath("$.totalCount").value(1)).andExpect(jsonPath("$.items[0].id").value(defaultId));
+        // An explicit empty selection suppresses the legacy implicit default registration.
+        variants.getFirst().put("customerIds",List.of());
+        mvc.perform(post("/api/v1/products").header("Authorization",bearer(writer)).contentType(MediaType.APPLICATION_JSON).content(json(input))).andExpect(status().isOk());
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM customer_product",Integer.class)).isZero();
+    }
+
+    @Test
+    void singleSkuUpdateAddsCustomerWithoutTouchingOtherSkus() throws Exception {
+        String token=createUserAndLogin("links-single","ADMIN"),customer=java.util.UUID.randomUUID().toString();
+        jdbc.update("INSERT INTO customer(id,name,status,created_by,updated_by) VALUES(?,'合成单SKU客户','ACTIVE','test','test')",customer);
+        var input=product("SINGLE-LINK","合成父体","SINGLE-S","合成");
+        var saved=objectMapper.readTree(mvc.perform(post("/api/v1/products").header("Authorization",bearer(token)).contentType(MediaType.APPLICATION_JSON)
+            .content(json(input))).andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+        var sku=(com.fasterxml.jackson.databind.node.ObjectNode)saved.at("/variants/0");sku.putArray("customerIds").add(customer);
+        String id=saved.path("id").asText(),variant=sku.path("id").asText();
+        mvc.perform(put("/api/v1/products/"+id+"/skus/"+variant).header("Authorization",bearer(token)).contentType(MediaType.APPLICATION_JSON).content(sku.toString())).andExpect(status().isOk());
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM customer_product WHERE variant_id=?",Integer.class,variant)).isEqualTo(2);
+    }
+
+    @Test
     void createsEachSkuForCurrentDefaultCustomerWithoutInventingPrices() throws Exception {
         String token = createUserAndLogin("default-customer-owner", "PRODUCT_MATERIAL");
         String oldDefault = jdbc.queryForObject("SELECT default_customer_id FROM customer_preferences WHERE id=1", String.class);
@@ -719,13 +796,17 @@ class ProductControllerTest {
     }
 
     private String createUserAndLogin(String loginName, String role) throws Exception {
+        return createUserAndLogin(loginName, role, role);
+    }
+
+    private String createUserAndLogin(String loginName, String role, String legacyRole) throws Exception {
         String id = java.util.UUID.randomUUID().toString();
         var encoder = new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder();
         jdbc.update("""
                 INSERT INTO iam_user
                     (id, login_name, display_name, password_hash, role, status, must_change_password)
                 VALUES (?, ?, ?, ?, ?, 'ENABLED', FALSE)
-                """, id, loginName, loginName, encoder.encode(PASSWORD), role);jdbc.update("INSERT INTO iam_user_role(user_id,role_id) SELECT id,role FROM iam_user WHERE id=?",id);
+                """, id, loginName, loginName, encoder.encode(PASSWORD), legacyRole);jdbc.update("INSERT INTO iam_user_role(user_id,role_id) VALUES(?,?)",id,role);
         String body = mvc.perform(post("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON)
                         .content(json(Map.of("loginName", loginName, "password", PASSWORD))))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();

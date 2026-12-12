@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ProductCustomerPanel from './ProductCustomerPanel.vue'
+import { customersApi, type ProductCustomerOption, type ProductCustomerLink } from '@/api/customers'
 import SupplierDetailDialog from './SupplierDetailDialog.vue'
 import type { UploadProgress } from '@/utils/imageUpload'
 import ProductMaterialPicker from './ProductMaterialPicker.vue'
@@ -23,15 +25,16 @@ const emit = defineEmits<{ submit: [value: ProductInput]; cancel: [] }>()
 const suppliers = ref<SupplierDto[]>([]); const materials = ref<MaterialDetailDto[]>([])
 const balances = ref<InventoryBalanceViewDto[]>([]); const inventoryFailed = ref(false)
 const referenceError = ref(''); const loadingReferences = ref(false); const imageError = ref(''); const uploading = ref(new Set<number>())
-const activeTabs = ref<Record<number, 'basic' | 'purchase' | 'specs' | 'materials'>>({})
+const activeTabs = ref<Record<number, 'basic' | 'purchase' | 'specs' | 'materials' | 'customers'>>({})
 function activeTab(index: number) { return activeTabs.value[index] ?? 'basic' }
-function setTab(index: number, value: 'basic' | 'purchase' | 'specs' | 'materials') { activeTabs.value[index] = value }
+function setTab(index: number, value: 'basic' | 'purchase' | 'specs' | 'materials' | 'customers') { activeTabs.value[index] = value }
 const parentReadonly = computed(()=>!!props.focusVariantId && props.focusVariantId !== '__NEW__')
 const supplierAccess = computed(() => session.canAccess(['suppliers.read']))
 function blankVariant(): ProductVariantInput { return { skuCode: '', variantName: '', nameHighlighted: false, status: 'ACTIVE', suppliers: [], materials: [] } }
 const model = reactive<ProductInput>(JSON.parse(JSON.stringify(props.initial ?? { productCode: '', productName: '', status: 'ACTIVE', variants: [blankVariant()] })))
-const initialSnapshot = JSON.stringify(model)
-const dirty = computed(() => JSON.stringify(model) !== initialSnapshot)
+const initialSnapshot = ref(JSON.stringify(model))
+const initialVariants = [...model.variants]
+const dirty = computed(() => JSON.stringify(model) !== initialSnapshot.value)
 const discardPrompt = ref(false)
 let pendingDiscard: (() => void) | undefined
 let pendingKeep: (() => void) | undefined
@@ -61,7 +64,7 @@ if (inject(matchedRouteKey, undefined)) {
 onMounted(() => window.addEventListener('beforeunload', beforeUnload))
 onBeforeUnmount(() => { window.removeEventListener('beforeunload', beforeUnload); pendingKeep?.() })
 defineExpose({ requestClose })
-function addVariant() { model.variants.push(blankVariant()) }
+function addVariant() { const variant = blankVariant(); model.variants.push(variant); if (customersLoaded.value) initializeCustomers(model.variants.at(-1)!); else void loadCustomers() }
 function removeVariant(index: number) {
   if (props.busy || uploading.value.size) return
   const variant = model.variants[index]
@@ -137,6 +140,42 @@ async function loadReferences() {
 }
 watch([() => JSON.stringify(activeTabs.value), materialTarget], () => { void loadReferences() })
 function refreshReferences() { referenceLoaded.clear(); void loadReferences() }
+const customerOptions = ref<ProductCustomerOption[]>([])
+const customerLinks = ref<ProductCustomerLink[]>([])
+const customersLoading = ref(false)
+const customersLoaded = ref(false)
+const customersError = ref('')
+const customerSelectionAvailable = computed(() => runtimeConfig.authMode === 'password' && session.canAccess(['products.write']))
+function initializeCustomers(variant: ProductVariantInput) {
+  if (variant.customerIds !== undefined) return
+  variant.customerIds = variant.id ? customerLinks.value.filter(link => link.variantId === variant.id).map(link => link.customerId)
+    : customerOptions.value.filter(c => c.defaultCustomer && c.selectable).map(c => c.id)
+  // Reference data is the baseline, not a user edit. Never reset other unsaved form fields.
+  const index = initialVariants.indexOf(variant)
+  if (index >= 0) {
+    const baseline = JSON.parse(initialSnapshot.value) as ProductInput
+    baseline.variants[index]!.customerIds = [...variant.customerIds]
+    initialSnapshot.value = JSON.stringify(baseline)
+  }
+}
+async function loadCustomers() {
+  if (!customerSelectionAvailable.value || customersLoading.value || customersLoaded.value) return
+  customersLoading.value = true; customersError.value = ''
+  try {
+    const ids = model.variants.flatMap(v => v.id ? [v.id] : [])
+    const options: ProductCustomerOption[] = []; let links: ProductCustomerLink[] = []
+    for (let page = 0; ; page++) {
+      const response = await customersApi.productLinks(ids, page)
+      options.push(...response.items); if (page === 0) links = response.links
+      if (!response.items.length || options.length >= response.totalCount) break
+    }
+    customerOptions.value = options; customerLinks.value = links; customersLoaded.value = true
+    model.variants.forEach(initializeCustomers)
+  } catch { customersError.value = '关联客户加载失败，请重试后保存。已填写的产品资料会保留。' }
+  finally { customersLoading.value = false }
+}
+watch(() => Object.values(activeTabs.value).includes('customers'), active => { if (active) void loadCustomers() })
+onMounted(() => { if (model.variants.some(v => !v.id)) void loadCustomers() })
 const duplicateNames = computed(() => model.variants.filter((v,i,all)=>v.variantName.trim() && all.some((other,j)=>i!==j&&other.variantName.trim().toLocaleLowerCase()===v.variantName.trim().toLocaleLowerCase())).map(v=>v.variantName))
 // Child v-model updates can nest reactive arrays inside otherwise plain form objects.
 // Copy the JSON-shaped API data recursively, preserving optional undefined properties.
@@ -146,7 +185,7 @@ function copyFormValue<T>(value: T): T {
   return value
 }
 async function submit(event: Event) {
-  if (props.busy || uploading.value.size > 0) return
+  if (props.busy || uploading.value.size > 0 || customersLoading.value || customersError.value) return
   const form = event.target as HTMLFormElement
   const invalid = form.querySelector<HTMLInputElement>(':invalid')
   if (invalid) {
@@ -154,7 +193,7 @@ async function submit(event: Event) {
     if (editor) {
       const index = Number(editor.dataset.variantIndex)
       const panel = invalid.closest<HTMLElement>('[data-editor-tab]')
-      setTab(index, panel?.dataset.editorTab as 'basic' | 'purchase' | 'specs' | 'materials' ?? 'basic')
+      setTab(index, panel?.dataset.editorTab as 'basic' | 'purchase' | 'specs' | 'materials' | 'customers' ?? 'basic')
     }
     await nextTick(); invalid.reportValidity(); invalid.focus(); return
   }
@@ -350,7 +389,32 @@ const formElement = ref<HTMLFormElement>()
             >
               关联辅料
             </button>
+            <button
+              v-if="customerSelectionAvailable"
+              type="button"
+              :class="{ active: activeTab(variantIndex) === 'customers' }"
+              :aria-pressed="activeTab(variantIndex) === 'customers'"
+              @click="setTab(variantIndex, 'customers')"
+            >
+              关联客户
+            </button>
           </nav>
+          <ProductCustomerPanel
+            v-if="customerSelectionAvailable && customersLoaded"
+            v-show="activeTab(variantIndex) === 'customers'"
+            :options="customerOptions"
+            :links="customerLinks.filter(link => link.variantId === variant.id)"
+            :model-value="variant.customerIds ?? []"
+            :disabled="busy"
+            @update:model-value="variant.customerIds = $event"
+          />
+          <p
+            v-if="activeTab(variantIndex) === 'customers' && customersLoading"
+            role="status"
+            class="muted"
+          >
+            正在加载关联客户…
+          </p>
           <div
             v-show="['basic', 'specs'].includes(activeTab(variantIndex))"
             class="sku-editor-grid"
@@ -791,6 +855,20 @@ const formElement = ref<HTMLFormElement>()
         </section>
       </div>
     </div>
+    <p
+      v-if="customersError"
+      role="alert"
+      class="data-state data-state--error"
+    >
+      {{ customersError }}
+      <button
+        type="button"
+        :disabled="busy || customersLoading"
+        @click="loadCustomers"
+      >
+        重试加载客户
+      </button>
+    </p>
     <div class="form-footer ui-dialog-actions">
       <button
         v-if="!focusVariantId"
@@ -811,7 +889,7 @@ const formElement = ref<HTMLFormElement>()
           取消
         </button><button
           type="submit"
-          :disabled="busy || uploading.size > 0"
+          :disabled="busy || uploading.size > 0 || customersLoading || !!customersError"
         >
           {{ busy ? '保存中…' : submitLabel }}
         </button>

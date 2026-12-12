@@ -51,7 +51,11 @@ function query(filters: Filters) {
   for (const [key, value] of Object.entries(filters)) if (value !== undefined && value !== '') params.set(key, String(value))
   return params.toString()
 }
+export interface ProductCustomerOption { id: string; name: string; status: CustomerStatus; defaultCustomer: boolean; selectable: boolean }
+export interface ProductCustomerLink { variantId: string; customerId: string; status: CustomerStatus }
+export interface ProductCustomerLinks { items: ProductCustomerOption[]; totalCount: number; links: ProductCustomerLink[] }
 export const customersApi = {
+  productLinks: (variantIds: string[], page = 0) => apiRequest<ProductCustomerLinks>(`/v1/customers/product-links?${new URLSearchParams({ variantIds: variantIds.join(','), page: String(page), size: '100' })}`),
   productGroups: (filters: Filters & { customerId: string }) => apiRequest<CustomerProductGroupPage>(`/v1/customers/products/groups?${query(filters)}`),
   orderSelection: (customerId: string, ids: string[]) => apiRequest<CustomerProduct[]>('/v1/customers/products/order-selection', { method: 'POST', body: JSON.stringify({ customerId, ids }) }),
   customsHistory: (hsCode: string, excludeId = '', page = 0, size = 20) => apiRequest<CustomerPage<CustomsHistoryItem>>(`/v1/customers/products/customs-history?${new URLSearchParams({ hsCode, excludeId, page: String(page), size: String(size) })}`),

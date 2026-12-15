@@ -46,4 +46,29 @@ describe('shipment image export', () => {
     for (const value of ['测试产品', '3 套', '2 箱']) expect(textColors[value]).toBe('#172033')
     for (const value of ['小心轻放', '第二行']) expect(textColors[value]).toBe('#dc2626')
   })
+  it('rejects mixed domestic and foreign selection before loading images', async () => {
+    const item={productId:'p1',variantId:'v1',customerProduct:{id:'cp1'}} as TodayShipment
+    await expect(createShipmentImage([item,{...item,shipmentType:'FBA'}],'2026-12-15')).rejects.toThrow('国内和国外商品请分别勾选导出')
+  })
+  it.each([1,5,6,11])('exports %s foreign products in groups of at most five columns without losing fields', async count => {
+    const calls:{text:string;x:number;y:number;color:string}[]=[]
+    const context={font:'',fillStyle:'',fillRect:vi.fn(),fillText:(text:string,x:number,y:number)=>calls.push({text,x,y,color:context.fillStyle}),measureText:(text:string)=>({width:[...text].length*10}),beginPath:vi.fn(),moveTo:vi.fn(),lineTo:vi.fn(),stroke:vi.fn()}
+    vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockReturnValue(context as unknown as CanvasRenderingContext2D)
+    const dimensions:{width:number;height:number}[]=[]
+    vi.spyOn(HTMLCanvasElement.prototype,'toBlob').mockImplementation(function(this:HTMLCanvasElement, callback){dimensions.push({width:this.width,height:this.height});callback(new Blob(['png'],{type:'image/png'}))})
+    const items=Array.from({length:count},(_,i)=>({id:`f${i}`,shipmentType:'FBA',productId:'p1',variantId:'v1',customerProduct:{id:'cp1',requirements:i===count-1?'特殊包装':''},productName:`合成国外${i+1}`,quantity:i+1,quantityUnit:'SET',boxCount:i+1,remark:i===count-1?'第一行备注\n第二行备注':'包装备注',fba:{labelCode:`SYN-${i+1}`,unitsPerBox:30}})) as TodayShipment[]
+    const result=await createShipmentImage(items,'2026-12-15')
+    expect(result.missingImages).toBe(count)
+    expect(dimensions[0]!.width).toBe(222+420*Math.min(5,count))
+    expect(calls.filter(c=>c.text==='产品图片')).toHaveLength(Math.ceil(count/5))
+    expect(calls.filter(c=>c.text==='每箱30套')).toHaveLength(count)
+    for(let i=1;i<=count;i++){
+      expect(calls.find(c=>c.text===`SYN-${i}`)).toMatchObject({color:'#ff0000'})
+      expect(calls.some(c=>c.text===`合成国外${i}`)).toBe(true)
+    }
+    for(const text of ['第一行备注','第二行备注','特殊需求：特殊包装'])expect(calls.find(c=>c.text===text)).toMatchObject({color:'#ff0000'})
+    if(count>5){const first=calls.find(c=>c.text==='合成国外1')!,sixth=calls.find(c=>c.text==='合成国外6')!;expect(sixth.x).toBe(first.x);expect(sixth.y).toBeGreaterThan(first.y)}
+    expect(calls.some(c=>c.text==='今日发货清单--')).toBe(false)
+  })
+
 })

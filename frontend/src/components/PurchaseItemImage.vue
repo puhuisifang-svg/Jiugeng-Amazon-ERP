@@ -2,19 +2,19 @@
 import { ref } from 'vue'
 import ImagePreviewDialog from './ImagePreviewDialog.vue'
 import AuthenticatedCatalogImage from './AuthenticatedCatalogImage.vue'
-defineProps<{ imageAssetId?: string | null | undefined; imageUrl?: string | null | undefined; alt: string }>()
+defineProps<{ imageAssetId?: string | null | undefined; imageUrl?: string | null | undefined; alt: string; label?: string }>()
 const preview = ref(false),failed=ref(false),retry=ref(0)
 </script>
 <template>
   <button
     v-if="imageAssetId || imageUrl"
     type="button"
-    class="image-button"
+    :class="label ? 'text-link purchase-tracking-link' : 'image-button'"
     :aria-label="`查看${alt}图片`"
     @click="preview = true"
   >
-    <AuthenticatedCatalogImage
-      v-if="imageAssetId"
+    <span v-if="label">{{ label }}</span><AuthenticatedCatalogImage
+      v-else-if="imageAssetId"
       :image-id="imageAssetId"
       :alt="alt"
     /><span
@@ -40,7 +40,7 @@ const preview = ref(false),failed=ref(false),retry=ref(0)
   >图</span>
   <ImagePreviewDialog
     v-if="preview"
-    title="商品图片预览"
+    :title="label ? `${alt}图片预览` : '商品图片预览'"
     :description="alt"
     @close="preview = false"
   >

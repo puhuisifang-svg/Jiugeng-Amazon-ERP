@@ -1,28 +1,27 @@
 <script setup lang="ts">
 import AccessDialog from '@/components/AccessDialog.vue'
+import { ApiError } from '@/api/client'
+import { createRequestId } from '@/utils/requestId'
+import { shipmentUnit } from '@/ui/shipmentUnits'
 import DevelopmentImage from '@/components/development/DevelopmentImage.vue'
 import ImagePreviewDialog from '@/components/ImagePreviewDialog.vue'
 import { beijingDateTime, beijingDate } from '@/utils/dateTime'
 
 
 import DashboardPurchaseReceipts from '@/components/DashboardPurchaseReceipts.vue'
-import { createRequestId } from '@/utils/requestId'
 
 import { stateNames } from '@/api/launch'
-import { shipmentUnit } from '@/ui/shipmentUnits'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 
 import { dashboardApi, loadDashboardSummary, type DashboardHomeItem as DashboardItem, type DashboardKind, type DashboardSummaryItem, type HomeSlice, type HomePendingProduct, type PendingShipment, type TodayShipment } from '@/api/dashboard'
 import AuthenticatedDashboardImage from '@/components/AuthenticatedDashboardImage.vue'
 import ShipmentProductImage from '@/components/ShipmentProductImage.vue'
-import DashboardShipmentRow from '@/components/DashboardShipmentRow.vue'
-import { homeShipmentGroups } from '@/utils/homeShipmentGroups'
+import HomeShipmentBoard from '@/components/HomeShipmentBoard.vue'
 import TableViewport from '@/components/TableViewport.vue'
 import ContinuousWorklist from '@/components/ContinuousWorklist.vue'
 import { runtimeConfig } from '@/config/runtime'
 import { session } from '@/state/session'
-import { ApiError } from '@/api/client'
 import CartonLabelExport from '@/components/CartonLabelExport.vue'
 import SuccessToast from '@/components/SuccessToast.vue'
 import { createShipmentImage } from '@/ui/shipmentExport'
@@ -42,11 +41,12 @@ const tabs: Array<{ kind: DashboardKind; label: string; route: string; empty: st
 ]
 const currentTab = computed(() => tabs.find(tab => tab.kind === active.value) ?? tabs[0]!)
 const currentSlice = computed(() => slices.value[active.value])
-const shipmentGroups = computed(() => active.value === 'pending-products' ? [] : homeShipmentGroups((currentSlice.value?.items ?? []) as (TodayShipment | PendingShipment)[]))
+const shipmentItems = computed(() => (currentSlice.value?.items ?? []) as (TodayShipment | PendingShipment)[])
 let loadSequence = 0
 const canDispatch = computed(() => session.canAccess(['dashboard.shipments.manage']))
-const selectedIds = ref<string[]>([]); const dispatchTarget = ref<TodayShipment[]>(); const dispatchKeys = new Map<string, string>()
-const dispatching = ref(false); const dispatchError = ref(''); const dispatchSuccess = ref('')
+const selectedIds = ref<string[]>([])
+const dispatchTarget = ref<TodayShipment[]>(); const dispatchKeys = new Map<string, string>()
+const dispatching = ref(false), dispatchError = ref(''), dispatchSuccess = ref('')
 const transferTarget = ref<PendingShipment>()
 const transferring = ref(false), transferError = ref(''), transferSuccess = ref('')
 let transferKey = '', transferLatest = ''
@@ -79,11 +79,23 @@ async function confirmTransfer() {
 const todayItems = computed(() => (slices.value['today-shipments']?.items ?? []) as TodayShipment[])
 const selectableShipments = computed(() => todayItems.value.filter(item => item.variantId && item.customerProduct))
 const selectedShipments = computed(() => selectableShipments.value.filter(item => selectedIds.value.includes(item.id)))
-const allSelected = computed(() => selectableShipments.value.length > 0 && selectedShipments.value.length === selectableShipments.value.length)
+const selectedShipmentType = computed(() => selectedShipments.value.length ? (selectedShipments.value[0]!.shipmentType === 'FBA' ? '国外' : '国内') : '')
 const labelIds = ref<string[]>()
 const exporting = ref(false); const exportUrl = ref(''); const exportName = ref(''); const exportWarning = ref(''); const exportError = ref('')
-function toggleSelection(id: string) { selectedIds.value = selectedIds.value.includes(id) ? selectedIds.value.filter(value => value !== id) : [...selectedIds.value, id] }
-function selectAll() { selectedIds.value = allSelected.value ? [] : selectableShipments.value.map(item => item.id) }
+function toggleSelection(id: string) {
+  if (exporting.value || dispatching.value || loading.value) return
+  const item = selectableShipments.value.find(item => item.id === id)
+  if (!item) return
+  if (selectedIds.value.includes(id)) { selectedIds.value = selectedIds.value.filter(value => value !== id); return }
+  const sameType = selectedShipments.value.filter(row => (row.shipmentType === 'FBA') === (item.shipmentType === 'FBA'))
+  selectedIds.value = [...sameType.map(row => row.id), id]
+}
+function selectAll(type: 'DOMESTIC' | 'FBA') {
+  if (exporting.value || dispatching.value || loading.value) return
+  const items = selectableShipments.value.filter(item => (item.shipmentType === 'FBA') === (type === 'FBA'))
+  if (!items.length) return
+  selectedIds.value = items.every(item => selectedIds.value.includes(item.id)) ? [] : items.map(item => item.id)
+}
 function closeExport() { if (exportUrl.value) URL.revokeObjectURL(exportUrl.value); exportUrl.value = '' }
 async function exportImage() {
   if (exporting.value || !selectedShipments.value.length) return
@@ -92,19 +104,19 @@ async function exportImage() {
   const date = slices.value['today-shipments']!.businessDate
   try {
     const { blob, missingImages } = await createShipmentImage(items, date)
-    exportUrl.value = URL.createObjectURL(blob); exportName.value = `今日发货清单_${date}.png`
+    exportUrl.value = URL.createObjectURL(blob); exportName.value = items[0]?.shipmentType === 'FBA' ? `国外今日发货清单_${date}.png` : `今日发货清单_${date}.png`
     exportWarning.value = missingImages ? `${missingImages} 条产品图片不可用，已在图片中标注；请检查后再发送。` : ''
   } catch (e) { exportError.value = e instanceof Error ? e.message : '图片导出失败，请重试。' }
   finally { exporting.value = false }
 }
 watch(active, () => { selectedIds.value = []; if (!dispatching.value) dispatchTarget.value = undefined })
 function openDispatch() {
-  if (!selectedShipments.value.length || dispatching.value || !canDispatch.value) return
+  if (active.value !== 'today-shipments' || !selectedShipments.value.length || dispatching.value || loading.value || exporting.value || !canDispatch.value) return
   dispatchTarget.value = selectedShipments.value.map(item => ({ ...item })); dispatchKeys.clear()
   dispatchTarget.value.forEach(item => dispatchKeys.set(item.id, createRequestId())); dispatchError.value = ''
 }
 async function confirmDispatch() {
-  if (!dispatchTarget.value || dispatching.value) return
+  if (!dispatchTarget.value?.length || dispatching.value || !canDispatch.value) return
   dispatching.value = true; dispatchError.value = ''; dispatchSuccess.value = ''
   try {
     for (const item of [...dispatchTarget.value]) {
@@ -116,7 +128,7 @@ async function confirmDispatch() {
       dispatchTarget.value = dispatchTarget.value.filter(row => row.id !== item.id)
     }
     dispatchTarget.value = undefined; selectedIds.value = []; dispatchSuccess.value = '发货已确认，已计入发货统计。'; await load(true)
-  } catch (e) { dispatchError.value = `${e instanceof ApiError ? e.message : '发货确认失败，请重试。'} 已成功的记录已移除，下面仅保留未完成记录。` }
+  } catch (e) { dispatchError.value = `${e instanceof ApiError ? e.message : '发货结果暂未确认，请重试本次确认。'} 已成功的记录已移除，下面仅保留未完成记录。` }
   finally { dispatching.value = false }
 }
 
@@ -163,7 +175,10 @@ onBeforeUnmount(() => { window.removeEventListener('focus', onFocus); closeExpor
 </script>
 
 <template>
-  <section class="page-stack">
+  <section
+    class="page-stack"
+    :class="{ 'shipment-home-page': formal && !purchaseActive && active !== 'pending-products' }"
+  >
     <SuccessToast :message="dispatchSuccess" />
     <SuccessToast :message="transferSuccess" />
     <SuccessToast
@@ -203,17 +218,6 @@ onBeforeUnmount(() => { window.removeEventListener('focus', onFocus); closeExpor
     </template>
 
     <template v-else>
-      <div class="page-actions">
-        <p>{{ purchaseActive ? '采购待接收供现场核对实物、确认收货。' : '今日发货表示当日安排，不代表已确认出库或物流发运。' }}</p>
-        <button
-          class="secondary-action"
-          type="button"
-          :disabled="loading || purchaseBusy"
-          @click="load(); purchaseList?.reload()"
-        >
-          刷新
-        </button>
-      </div>
       <p
         v-if="errorMessage"
         class="data-state data-state--error"
@@ -222,35 +226,115 @@ onBeforeUnmount(() => { window.removeEventListener('focus', onFocus); closeExpor
         {{ errorMessage }}
       </p>
       <article class="panel dashboard-worklist-panel">
-        <div
-          class="dashboard-tabs"
-          role="tablist"
-          aria-label="首页工作清单"
-        >
-          <button
-            v-for="tab in tabs"
-            :id="`tab-${tab.kind}`"
-            :key="tab.kind"
-            type="button"
-            role="tab"
-            :aria-selected="!purchaseActive && active === tab.kind"
-            :disabled="purchaseBusy"
-            :class="{ 'is-active': !purchaseActive && active === tab.kind }"
-            @click="purchaseActive = false; active = tab.kind"
+        <header class="dashboard-worklist-header">
+          <div
+            class="dashboard-toolbar-tabs"
+            role="tablist"
+            aria-label="首页工作清单"
           >
-            {{ tab.label }} <span>{{ slices[tab.kind]?.totalCount ?? 0 }}</span>
-          </button>
-          <button
-            id="tab-pending-purchases"
-            type="button"
-            role="tab"
-            :aria-selected="purchaseActive"
-            :class="{ 'is-active': purchaseActive }"
-            @click="purchaseActive = true"
+            <button
+              v-for="tab in tabs"
+              :id="`tab-${tab.kind}`"
+              :key="tab.kind"
+              type="button"
+              role="tab"
+              :aria-selected="!purchaseActive && active === tab.kind"
+              :disabled="purchaseBusy"
+              :class="{ 'is-active': !purchaseActive && active === tab.kind }"
+              @click="purchaseActive = false; active = tab.kind"
+            >
+              <svg
+                viewBox="0 0 24 24"
+                aria-hidden="true"
+                focusable="false"
+              >
+                <template v-if="tab.kind === 'today-shipments'">
+                  <path d="M3 6h11v11H3zM14 10h4l3 4v3h-7" />
+                  <circle
+                    cx="7"
+                    cy="18"
+                    r="2"
+                  />
+                  <circle
+                    cx="18"
+                    cy="18"
+                    r="2"
+                  />
+                </template>
+                <template v-else-if="tab.kind === 'pending-shipments'">
+                  <circle
+                    cx="12"
+                    cy="12"
+                    r="9"
+                  />
+                  <path d="M12 7v5l3 2" />
+                </template>
+                <path
+                  v-else
+                  d="M9 3h6M10 3v7l-6 9a1.3 1.3 0 0 0 1 2h14a1.3 1.3 0 0 0 1-2l-6-9V3M8 15h8"
+                />
+              </svg>
+              {{ tab.label }} <span
+                class="dashboard-tab-count"
+                :class="{ 'is-empty': !slices[tab.kind]?.totalCount }"
+              >{{ slices[tab.kind]?.totalCount ?? 0 }}</span>
+            </button>
+            <button
+              id="tab-pending-purchases"
+              type="button"
+              role="tab"
+              :aria-selected="purchaseActive"
+              :class="{ 'is-active': purchaseActive }"
+              @click="purchaseActive = true"
+            >
+              <svg
+                viewBox="0 0 24 24"
+                aria-hidden="true"
+                focusable="false"
+              >
+                <path d="m12 3 9 5v9l-9 5-9-5V8l9-5Zm0 10 9-5M12 13 3 8m9 5v9M7.5 5.5l9 5v4" />
+              </svg>
+              采购待接收 <span
+                class="dashboard-tab-count"
+                :class="{ 'is-empty': purchaseCount === 0 }"
+              >{{ purchaseCount ?? '—' }}</span>
+            </button>
+          </div>
+          <p
+            v-if="purchaseActive || active === 'pending-products'"
+            class="dashboard-context-note"
           >
-            采购待接收 <span>{{ purchaseCount ?? '—' }}</span>
+            <svg
+              viewBox="0 0 24 24"
+              aria-hidden="true"
+              focusable="false"
+            >
+              <circle
+                cx="12"
+                cy="12"
+                r="9"
+              />
+              <path d="M12 11v6M12 7v.01" />
+            </svg>
+            {{ purchaseActive ? '核对实物后确认收货' : '查看待开发项目与当前进度' }}
+          </p>
+          <button
+            class="dashboard-refresh"
+            type="button"
+            :disabled="loading || purchaseBusy"
+            :aria-busy="loading"
+            @click="load(); purchaseList?.reload()"
+          >
+            <svg
+              viewBox="0 0 24 24"
+              aria-hidden="true"
+              focusable="false"
+            >
+              <path d="M20 7v5h-5M4 17v-5h5M6.1 7a7 7 0 0 1 11.5-1L20 9M4 15l2.4 3A7 7 0 0 0 17.9 17" />
+            </svg>
+            {{ loading ? '刷新中…' : '刷新' }}
           </button>
-        </div>
+        </header>
         <DashboardPurchaseReceipts
           ref="purchaseList"
           :visible="purchaseActive"
@@ -265,93 +349,31 @@ onBeforeUnmount(() => { window.removeEventListener('focus', onFocus); closeExpor
             正在加载工作清单…
           </p>
           <div
-            v-else-if="!currentSlice?.items.length"
+            v-else-if="active === 'pending-products' && !currentSlice?.items.length"
             class="empty-state dashboard-empty"
           >
             <h2>{{ currentTab.empty }}</h2>
           </div>
           <template v-else>
-            <TableViewport v-if="active !== 'pending-products'">
-              <table
-                class="data-table dashboard-shipment-table"
-                :aria-label="currentTab.label"
-              >
-                <thead>
-                  <tr>
-                    <th
-                      v-if="active === 'today-shipments'"
-                      class="shipment-select-cell"
-                    >
-                      <input
-                        type="checkbox"
-                        aria-label="全选当前今日发货列表"
-                        :checked="allSelected"
-                        :indeterminate="selectedShipments.length > 0 && !allSelected"
-                        :disabled="dispatching || exporting"
-                        @change="selectAll"
-                      >
-                    </th><th>
-                      {{ active === 'pending-shipments' ? '计划 / 最晚日期' : '发货 / 最晚日期' }}
-                    </th><th>产品图片</th><th>产品名称 / SKU</th><th>发货数量</th><th>发货箱数</th><th>备注</th><th>标签 / 说明书</th><th v-if="active === 'pending-shipments' && canDispatch">
-                      操作
-                    </th>
-                  </tr>
-                </thead>
-                <tbody
-                  v-for="group in shipmentGroups"
-                  :key="group.key"
-                  class="home-shipment-group"
-                >
-                  <DashboardShipmentRow
-                    v-for="(item, index) in group.items"
-                    :key="item.id"
-                    :item="(item as TodayShipment | PendingShipment)"
-                    :scope="active"
-                    :date-rowspan="index === 0 ? group.items.length : 0"
-                    :selectable="true"
-                    :selected="selectedIds.includes(item.id)"
-                    :disabled="dispatching || exporting"
-                    @select="toggleSelection"
-                  >
-                    <template
-                      v-if="active === 'pending-shipments' && canDispatch"
-                      #actions
-                    >
-                      <button
-                        type="button"
-                        class="home-transfer-button"
-                        :disabled="transferring || !(item as PendingShipment).variantId || !(item as PendingShipment).customerProduct || (item as PendingShipment).status !== 'PENDING'"
-                        :title="!(item as PendingShipment).variantId || !(item as PendingShipment).customerProduct ? '请先在待发货管理中补选客户商品' : '转入今天的发货安排'"
-                        @click="openTransfer(item as PendingShipment)"
-                      >
-                        <svg
-                          viewBox="0 0 24 24"
-                          aria-hidden="true"
-                          focusable="false"
-                        >
-                          <path d="M3 6h11v11H3zM14 10h4l3 4v3h-7" />
-                          <circle
-                            cx="7"
-                            cy="18"
-                            r="2"
-                          />
-                          <circle
-                            cx="18"
-                            cy="18"
-                            r="2"
-                          />
-                        </svg>
-                        <span>今日发货</span>
-                      </button>
-                    </template>
-                  </DashboardShipmentRow>
-                </tbody>
-              </table>
+            <TableViewport
+              v-if="active !== 'pending-products'"
+              class="shipment-home-viewport"
+            >
+              <HomeShipmentBoard
+                :items="shipmentItems"
+                :scope="active"
+                :selected-ids="selectedIds"
+                :disabled="exporting || transferring || dispatching || loading"
+                :can-transfer="canDispatch"
+                @select="toggleSelection"
+                @select-all="selectAll"
+                @transfer="openTransfer"
+              />
             </TableViewport>
             <ContinuousWorklist
               v-else
               :key="active"
-              :items="currentSlice.items"
+              :items="currentSlice?.items ?? []"
               :label="currentTab.label"
             >
               <template #default="{ item }">
@@ -411,115 +433,117 @@ onBeforeUnmount(() => { window.removeEventListener('focus', onFocus); closeExpor
               </template>
             </ContinuousWorklist>
           </template>
-          <div class="dashboard-worklist-footer shipment-home-footer">
-            <div class="shipment-home-actions">
-              <RouterLink :to="currentTab.route">
-                前往{{ currentTab.label }}管理
-              </RouterLink>
-              <button
-                v-if="active === 'today-shipments' && canDispatch"
-                type="button"
-                class="primary-link"
-                :disabled="!selectedShipments.length || dispatching || loading || exporting"
-                @click="openDispatch"
-              >
-                一键发货
-              </button>
-              <button
+          <footer class="dashboard-worklist-footer shipment-home-footer">
+            <div class="shipment-footer-leading">
+              <div
                 v-if="active === 'today-shipments'"
+                class="shipment-selection-summary"
+              >
+                <span class="shipment-selected-count">已选{{ selectedShipmentType }} <strong>{{ selectedShipments.length }}</strong> 条</span>
+              </div>
+              <RouterLink
+                :to="currentTab.route"
+                class="shipment-management-link"
+              >
+                {{ currentTab.label }}管理
+                <svg
+                  viewBox="0 0 24 24"
+                  aria-hidden="true"
+                  focusable="false"
+                >
+                  <path d="M5 12h14m-5-5 5 5-5 5" />
+                </svg>
+              </RouterLink>
+            </div>
+            <div
+              v-if="active === 'today-shipments'"
+              class="shipment-home-actions shipment-footer-tools"
+            >
+              <button
                 type="button"
                 class="secondary-action shipment-export-button"
                 :class="{ 'is-selected': selectedShipments.length > 0 }"
                 :disabled="!selectedShipments.length || exporting || dispatching || loading"
                 @click="exportImage"
               >
+                <svg
+                  viewBox="0 0 24 24"
+                  aria-hidden="true"
+                  focusable="false"
+                >
+                  <rect
+                    x="3"
+                    y="3"
+                    width="18"
+                    height="18"
+                    rx="2"
+                  />
+                  <circle
+                    cx="8"
+                    cy="8"
+                    r="1.5"
+                  />
+                  <path d="m3 17 5-5 4 4 4-6 5 7" />
+                </svg>
                 {{ exporting ? '生成图片中…' : '导出图片' }}
               </button>
               <button
-                v-if="active === 'today-shipments' && canDispatch"
+                v-if="canDispatch"
                 type="button"
                 class="secondary-action shipment-export-button shipment-label-export-button"
                 :class="{ 'is-selected': selectedShipments.length > 0 }"
-                :disabled="!selectedShipments.length || loading || dispatching"
+                :disabled="!selectedShipments.length || dispatching || loading"
                 @click="labelIds = selectedShipments.map(item => item.id)"
               >
+                <svg
+                  viewBox="0 0 24 24"
+                  aria-hidden="true"
+                  focusable="false"
+                >
+                  <path d="M14 3H5v18h14V8l-5-5Zm0 0v5h5M8 12h8M8 16h5" />
+                </svg>
                 导出外箱标 PDF
               </button>
-              <CartonLabelExport
-                v-if="labelIds"
-                :shipment-ids="labelIds"
-                @close="labelIds = undefined"
-              />
-              <small v-if="active === 'today-shipments'">{{ selectedShipments.length ? `已选 ${selectedShipments.length} 条` : '请先勾选需要导出的记录' }}（最多展示10条）</small>
+              <button
+                v-if="canDispatch"
+                type="button"
+                class="primary-link shipment-dispatch-button"
+                :disabled="!selectedShipments.length || dispatching || loading || exporting"
+                @click="openDispatch"
+              >
+                <svg
+                  viewBox="0 0 24 24"
+                  aria-hidden="true"
+                  focusable="false"
+                >
+                  <path d="M3 6h11v11H3zM14 10h4l3 4v3h-7" />
+                  <circle
+                    cx="7"
+                    cy="18"
+                    r="2"
+                  />
+                  <circle
+                    cx="18"
+                    cy="18"
+                    r="2"
+                  />
+                </svg>
+                一键发货
+              </button>
             </div>
-            <span v-if="currentSlice?.truncated">仅展示前 10 条，前往维护页查看全部</span>
-          </div>
+            <small
+              v-if="currentSlice?.truncated"
+              class="shipment-footer-note"
+            >更多记录请前往管理页查看</small>
+          </footer>
+          <CartonLabelExport
+            v-if="labelIds"
+            :shipment-ids="labelIds"
+            @close="labelIds = undefined"
+          />
         </template>
       </article>
     </template>
-
-    <div
-      v-if="dispatchTarget"
-      class="operation-dialog"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="dispatch-confirm-title"
-      @click.self="!dispatching && (dispatchTarget = undefined)"
-      @keydown.esc="!dispatching && (dispatchTarget = undefined)"
-    >
-      <form
-        class="panel operation-form operation-dialog__card operation-dialog__card--compact shipment-transfer-dialog"
-        @submit.prevent="confirmDispatch"
-      >
-        <button
-          type="button"
-          class="operation-dialog__close"
-          aria-label="关闭发货确认"
-          :disabled="dispatching"
-          @click="dispatchTarget = undefined"
-        >
-          ×
-        </button>
-        <h2
-          id="dispatch-confirm-title"
-          class="form-wide"
-        >
-          确认发货
-        </h2>
-        <p
-          v-for="item in dispatchTarget"
-          :key="item.id"
-          class="form-wide shipment-transfer-summary"
-        >
-          产品名：{{ item.productName }}<br>发货数量：{{ item.quantity }} {{ shipmentUnit(item.quantityUnit) }} · 发货箱数：{{ item.boxCount }}<br>备注：{{ item.remark || '—' }}
-        </p>
-        <p class="form-wide">
-          请确认所列 {{ dispatchTarget.length }} 条记录实际已发货。系统逐条确认，成功后移除并计入统计，失败时保留未完成记录供重试；不会自动扣减库存或下单物流。
-        </p>
-        <p
-          v-if="dispatchError"
-          role="alert"
-          class="form-wide data-state data-state--error"
-        >
-          {{ dispatchError }}
-        </p>
-        <div class="form-footer form-wide">
-          <button
-            type="button"
-            class="secondary-button"
-            :disabled="dispatching"
-            @click="dispatchTarget = undefined"
-          >
-            取消
-          </button><button
-            type="submit"
-            :disabled="dispatching"
-          >
-            {{ dispatching ? '确认中…' : '确认已发货' }}
-          </button>
-        </div>
-      </form>
-    </div>
 
     <div
       v-if="exportUrl"
@@ -550,10 +574,12 @@ onBeforeUnmount(() => { window.removeEventListener('focus', onFocus); closeExpor
         >
           {{ exportWarning }}
         </p>
-        <img
-          :src="exportUrl"
-          alt="发货清单导出图片，包含日期、产品图片、产品名称、发货数量、发货箱数和备注"
-        >
+        <div class="shipment-export-preview-image">
+          <img
+            :src="exportUrl"
+            alt="发货清单导出图片，包含日期、产品图片、产品名称、发货数量、发货箱数和备注"
+          >
+        </div>
       </article>
     </div>
 
@@ -569,6 +595,53 @@ onBeforeUnmount(() => { window.removeEventListener('focus', onFocus); closeExpor
       />
     </ImagePreviewDialog>
     <AccessDialog
+      v-if="dispatchTarget"
+      title="确认发货"
+      :busy="dispatching"
+      @close="dispatchTarget = undefined"
+    >
+      <form
+        id="home-dispatch-form"
+        class="home-dispatch-form"
+        @submit.prevent="confirmDispatch"
+      >
+        <p
+          v-for="item in dispatchTarget"
+          :key="item.id"
+          class="shipment-transfer-summary"
+        >
+          <strong>{{ item.productName }}</strong><br>SKU：{{ item.productCode }}<br>发货数量：{{ item.quantity }} {{ shipmentUnit(item.quantityUnit) }} · 发货箱数：{{ item.boxCount }} 箱<br>备注：{{ item.remark || '—' }}
+        </p>
+        <p>
+          请确认所列 {{ dispatchTarget.length }} 条记录实际已发货。确认后移出今日发货并计入统计；不会自动扣减库存或下单物流。
+        </p>
+        <p
+          v-if="dispatchError"
+          class="data-state data-state--error"
+          role="alert"
+        >
+          {{ dispatchError }}
+        </p>
+      </form>
+      <template #footer>
+        <button
+          type="button"
+          :disabled="dispatching"
+          @click="dispatchTarget = undefined"
+        >
+          取消
+        </button>
+        <button
+          type="submit"
+          form="home-dispatch-form"
+          class="ui-button-primary"
+          :disabled="dispatching || !canDispatch"
+        >
+          {{ dispatching ? '确认中…' : '确认已发货' }}
+        </button>
+      </template>
+    </AccessDialog>
+    <AccessDialog
       v-if="transferTarget"
       title="转到今日发货"
       :busy="transferring"
@@ -581,7 +654,7 @@ onBeforeUnmount(() => { window.removeEventListener('focus', onFocus); closeExpor
       >
         <strong>{{ transferTarget.productName }}</strong>
         <p class="muted">
-          {{ transferTarget.customerProduct?.customerName }} · {{ transferTarget.productCode }}
+          SKU：{{ transferTarget.productCode }}
         </p>
         <dl>
           <div><dt>发货数量</dt><dd>{{ number(transferTarget.quantity) }} {{ shipmentUnit(transferTarget.quantityUnit) }}</dd></div>
@@ -621,12 +694,7 @@ onBeforeUnmount(() => { window.removeEventListener('focus', onFocus); closeExpor
 </template>
 
 <style scoped>
-.dev-home-cover{width:84px;height:84px;flex-shrink:0}
-.dashboard-shipment-table .home-transfer-button{display:inline-flex;align-items:center;justify-content:center;gap:6px;box-sizing:border-box;min-height:var(--ui-control-height,32px);padding:5px 10px;border:0;border-radius:var(--ui-field-radius,4px);background:#21834a;color:white;font-size:13px;font-weight:inherit;line-height:inherit;white-space:nowrap;vertical-align:middle;box-shadow:none;cursor:pointer}
-.home-transfer-button svg{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
-.dashboard-shipment-table .home-transfer-button:hover:not(:disabled){background:#196c3b}
-.dashboard-shipment-table .home-transfer-button:focus-visible{outline:2px solid #21834a;outline-offset:2px}
-.dashboard-shipment-table .home-transfer-button:disabled{opacity:.55;cursor:not-allowed}
+.dev-home-cover{width:84px;height:84px;flex-shrink:0}.shipment-home-actions{flex-wrap:wrap}
 .home-transfer-form{font-size:14px;overflow-wrap:anywhere}
 .home-transfer-form>strong{font-size:16px}
 .home-transfer-form p{margin:8px 0;line-height:1.6}
@@ -634,9 +702,49 @@ onBeforeUnmount(() => { window.removeEventListener('focus', onFocus); closeExpor
 .home-transfer-form dl>div{display:grid;grid-template-columns:72px minmax(0,1fr);gap:12px}
 .home-transfer-form dt{color:var(--muted)}
 .home-transfer-form dd{margin:0;white-space:pre-wrap}
-</style>
+.home-dispatch-form{font-size:13px;line-height:1.6;overflow-wrap:anywhere}.home-dispatch-form .shipment-transfer-summary{margin:0 0 10px;white-space:pre-wrap}.home-dispatch-form .shipment-transfer-summary strong{color:var(--ink)}
+.dashboard-worklist-header{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:12px;padding:6px 10px;border-bottom:1px solid var(--line);background:#fff;flex-shrink:0;min-width:0}
+.shipment-home-page .dashboard-worklist-header{grid-template-columns:minmax(0,1fr) auto}
+.dashboard-toolbar-tabs{display:flex;align-items:center;gap:3px;width:fit-content;max-width:100%;min-width:0;padding:3px;box-sizing:border-box;border:1px solid #e4e9f0;border-radius:7px;background:#f4f6fa;overflow-x:auto;scrollbar-width:thin}
+.dashboard-toolbar-tabs>button{display:inline-flex;align-items:center;justify-content:center;flex:none;gap:7px;min-height:var(--ui-control-height,32px);padding:4px 10px;border:1px solid transparent;border-radius:4px;background:transparent;color:#64748b;font-size:13px;line-height:20px;font-weight:500;white-space:nowrap;cursor:pointer}
+.dashboard-toolbar-tabs>button:hover:not(:disabled):not(.is-active){background:#e8edf5;color:var(--ink)}
+.dashboard-toolbar-tabs>button.is-active{color:#fff;background:var(--accent,#2864c5);border-color:var(--accent,#2864c5);box-shadow:0 1px 3px #2864c51a;font-weight:600}
+.dashboard-toolbar-tabs svg,.dashboard-refresh svg{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.dashboard-tab-count{display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:20px;box-sizing:border-box;padding:0 5px;border-radius:4px;background:#e5eaf2;color:#52647d;font-size:12px;line-height:20px;font-variant-numeric:tabular-nums;font-weight:600}
+.dashboard-tab-count.is-empty{background:#edf0f5;color:#8793a5;font-weight:400}
+.dashboard-toolbar-tabs>button.is-active .dashboard-tab-count{background:#ffffff29;color:#fff}
+.dashboard-context-note{display:flex;align-items:center;gap:6px;min-width:0;margin:0;color:#7a879b;font-size:12px;line-height:18px}
+.dashboard-context-note svg{width:14px;height:14px;flex:none;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round}
+.dashboard-refresh{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:var(--ui-control-height,32px);padding:4px 10px;border:1px solid var(--line);border-radius:var(--ui-field-radius,4px);background:#fff;color:#52647d;font-size:13px;line-height:20px;white-space:nowrap;cursor:pointer}
+.dashboard-refresh:hover:not(:disabled){border-color:#b9cbea;background:#f5f8fd;color:var(--accent)}
+.dashboard-toolbar-tabs>button:focus-visible,.dashboard-refresh:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.dashboard-toolbar-tabs>button:disabled,.dashboard-refresh:disabled{opacity:.5;cursor:not-allowed}
+@media(max-width:1100px){.dashboard-worklist-header{grid-template-columns:minmax(0,1fr) auto;gap:6px 10px}.dashboard-toolbar-tabs{grid-column:1;grid-row:1}.dashboard-refresh{grid-column:2;grid-row:1}.dashboard-context-note{grid-column:1 / -1;grid-row:2;padding-left:4px}}
+@media(max-width:600px){.dashboard-worklist-header{padding:6px 8px;gap:5px 8px}.dashboard-toolbar-tabs>button{padding:4px 8px;gap:5px}.dashboard-context-note{font-size:11px}}
+.shipment-home-page{display:flex;flex-direction:column;height:100%;min-height:0}
+.shipment-home-page>.dashboard-worklist-panel{display:flex;flex-direction:column;flex:1;min-height:0}
+.shipment-home-page .shipment-home-viewport{flex:1;min-height:0;max-height:none!important}
+.shipment-home-footer{flex:none;min-height:0;gap:8px 16px;padding:8px 10px;background:#fff;box-sizing:border-box}
+.shipment-footer-leading{display:flex;align-items:center;gap:16px;min-width:0;flex-wrap:wrap}
+.shipment-selection-summary{display:flex;align-items:center;gap:12px;font-size:12px}
 
-<style scoped>
-.dashboard-shipment-table .home-shipment-group + .home-shipment-group :deep(tr:first-child > td){border-top:2px solid var(--line)}
-.dashboard-shipment-table :deep(.shipment-date-cell){min-width:150px;vertical-align:middle}
+.shipment-selected-count{display:inline-flex;align-items:baseline;gap:4px;white-space:nowrap;color:#7a879b}
+.shipment-selected-count strong{font-size:13px;color:var(--accent);font-variant-numeric:tabular-nums;font-weight:600}
+.shipment-home-footer .shipment-management-link{display:inline-flex;align-items:center;gap:5px;min-height:32px;font-size:12px;font-weight:500;color:#64748b;text-decoration:none;white-space:nowrap}
+.shipment-selection-summary+.shipment-management-link{position:relative;padding-left:16px}
+.shipment-selection-summary+.shipment-management-link:before{content:'';position:absolute;left:0;top:8px;bottom:8px;border-left:1px solid var(--line)}
+.shipment-home-footer .shipment-management-link:hover{color:var(--accent)}
+.shipment-footer-tools{gap:8px;margin-left:auto}
+.shipment-home-footer .shipment-footer-tools button{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:var(--ui-control-height,32px);padding:4px 10px;border:1px solid #d8e1ed;border-radius:var(--ui-field-radius,4px);font-size:13px;line-height:22px;font-weight:500;white-space:nowrap;box-sizing:border-box}
+.shipment-home-footer .shipment-export-button{background:#fff;color:#52647d}
+.shipment-home-footer .shipment-export-button.is-selected{background:#f1f8f4;border-color:#badcc8;color:#21834a}
+.shipment-home-footer .shipment-export-button.is-selected:hover:not(:disabled){background:#e6f3eb;border-color:#90c6a7;color:#196c3b}
+.shipment-home-footer .shipment-dispatch-button{background:var(--accent);border-color:var(--accent);color:#fff}
+.shipment-home-footer .shipment-dispatch-button:hover:not(:disabled){filter:brightness(.95)}
+.shipment-home-footer .shipment-footer-tools button:disabled{background:#f5f7fa;color:#9aa5b5;border-color:#e6ebf2;opacity:1;cursor:not-allowed}
+.shipment-home-footer svg{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.shipment-management-link svg{width:14px;height:14px}
+.shipment-home-footer :is(button,a,input):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.shipment-footer-note{flex-basis:100%;color:var(--muted);font-size:12px}
+@media(max-width:700px){.shipment-home-footer{gap:6px;padding:6px 8px}.shipment-footer-leading{width:100%;justify-content:space-between;gap:8px}.shipment-footer-tools{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:100%;margin-left:0;gap:6px}.shipment-footer-tools .shipment-dispatch-button{grid-column:1 / -1}.shipment-home-footer .shipment-management-link{font-size:12px}.shipment-selection-summary+.shipment-management-link{padding-left:0}.shipment-selection-summary+.shipment-management-link:before{display:none}.shipment-home-footer .shipment-footer-tools button{font-size:12px;min-width:0;padding:4px 8px}}
 </style>

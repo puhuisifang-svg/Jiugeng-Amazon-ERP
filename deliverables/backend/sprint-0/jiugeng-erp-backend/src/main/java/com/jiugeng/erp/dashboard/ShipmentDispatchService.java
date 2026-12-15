@@ -19,7 +19,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 class ShipmentDispatchService {
     record Dispatch(String id,String todayShipmentId,String productId,String productCode,String productName,String skuCodes,
-                    java.math.BigDecimal quantity,long boxCount,String remark,LocalDate plannedDate,LocalDate businessDate,Instant dispatchedAt,String actorName,String variantId,com.jiugeng.erp.customer.CustomerProductLookup.ShippingProduct customerProduct,ProductLookup.NamePresentation namePresentation,String quantityUnit,DashboardTypes.OrderReference orderAllocation) {}
+                    java.math.BigDecimal quantity,long boxCount,String remark,LocalDate plannedDate,LocalDate businessDate,Instant dispatchedAt,String actorName,String variantId,com.jiugeng.erp.customer.CustomerProductLookup.ShippingProduct customerProduct,ProductLookup.NamePresentation namePresentation,String quantityUnit,DashboardTypes.OrderReference orderAllocation,DashboardTypes.ShipmentType shipmentType,DashboardTypes.FbaShipment fba) {}
     record Summary(long records,java.math.BigDecimal quantity,long boxCount,long products) {}
     record Daily(LocalDate date,long records,java.math.BigDecimal quantity,long boxCount,String quantityUnit) {}
     record ProductTotal(String productId,String productCode,String productName,long records,java.math.BigDecimal quantity,long boxCount,String variantId,com.jiugeng.erp.customer.CustomerProductLookup.ShippingProduct customerProduct,ProductLookup.NamePresentation namePresentation,String quantityUnit) {}
@@ -69,6 +69,7 @@ class ShipmentDispatchService {
             .param("name",source.productName()).param("skus",skus).param("quantity",source.quantity()).param("boxes",source.boxCount())
             .param("remark",source.remark()).param("planned",source.shipDate()).param("date",date).param("at",now)
             .param("actor",actor.userId()).param("actorName",actor.displayName()).param("key",key).param("version",version).param("variant",source.variantId()).param("customerProduct",source.customerProduct().id()).param("customerSnapshot",repository.customerJson(source.customerProduct())).update();
+        jdbc.sql("UPDATE dashboard_shipment_dispatch SET shipment_type=:type,fba_snapshot=:snapshot WHERE id=:id").param("type",source.shipmentType().name()).param("snapshot",repository.json(source.fba())).param("id",dispatchId).update();
         if(jdbc.sql("UPDATE dashboard_today_shipment SET status='SHIPPED',version=version+1,updated_at=:at,updated_by=:actor WHERE id=:id AND status='ACTIVE' AND version=:version")
             .param("at",now).param("actor",actor.userId()).param("id",id).param("version",version).update()!=1) throw conflict("记录已变化");
         orderShipments.dispatch(id,source.quantity(),source.customerProduct().id(),actor);
@@ -107,6 +108,6 @@ class ShipmentDispatchService {
     }
     private Dispatch map(ResultSet rs,int index) throws SQLException {
         return new Dispatch(rs.getString("id"),rs.getString("today_shipment_id"),rs.getString("product_id"),rs.getString("product_code"),rs.getString("product_name"),rs.getString("sku_codes"),
-            rs.getBigDecimal("quantity"),rs.getLong("box_count"),rs.getString("remark"),rs.getDate("planned_date").toLocalDate(),rs.getDate("business_date").toLocalDate(),rs.getTimestamp("dispatched_at").toInstant(),rs.getString("actor_name"),rs.getString("variant_id"),repository.customerSnapshot(rs.getString("customer_snapshot")),repository.presentation(rs,"product_name"),rs.getString("quantity_unit"),repository.orderAllocation(rs.getString("order_allocation_id")));
+            rs.getBigDecimal("quantity"),rs.getLong("box_count"),rs.getString("remark"),rs.getDate("planned_date").toLocalDate(),rs.getDate("business_date").toLocalDate(),rs.getTimestamp("dispatched_at").toInstant(),rs.getString("actor_name"),rs.getString("variant_id"),repository.customerSnapshot(rs.getString("customer_snapshot")),repository.presentation(rs,"product_name"),rs.getString("quantity_unit"),repository.orderAllocation(rs.getString("order_allocation_id")),DashboardTypes.ShipmentType.valueOf(rs.getString("shipment_type")),repository.json(rs.getString("fba_snapshot"),DashboardTypes.FbaShipment.class));
     }
 }

@@ -8,14 +8,12 @@ import {session} from '@/state/session'
 import {runtimeConfig} from '@/config/runtime'
 import {confirmAction} from '@/state/uiConfirmation'
 import {vSingleSelect} from '@/directives/singleSelect'
-import SupplierImage from '@/components/SupplierImage.vue'
-import SupplierContactValue from '@/components/SupplierContactValue.vue'
+import SupplierInfoCard from '@/components/SupplierInfoCard.vue'
 import SupplierEditor from '@/components/SupplierEditor.vue'
 import SupplierDetailDialog from '@/components/SupplierDetailDialog.vue'
 import SupplierDeleteDialog from '@/components/SupplierDeleteDialog.vue'
 import SupplierImpactSummary from '@/components/SupplierImpactSummary.vue'
 import AccessDialog from '@/components/AccessDialog.vue'
-import RowMoreActions from '@/components/RowMoreActions.vue'
 import TableViewport from '@/components/TableViewport.vue'
 import ListPagination from '@/components/ListPagination.vue'
 import SuccessToast from '@/components/SuccessToast.vue'
@@ -155,111 +153,41 @@ onBeforeUnmount(()=>{generation++;impactGeneration++;remember()})
       </button>
     </p><p v-if="loading">
       正在加载…
-    </p><TableViewport v-else>
-      <table class="data-table supplier-table ui-action-table">
-        <thead>
-          <tr>
-            <th>
-              <input
-                type="checkbox"
-                aria-label="选择本页供应商"
-                :checked="allSelected"
-                :indeterminate="!allSelected&&items.some(s=>selected[s.id])"
-                @change="toggleAll"
-              >
-            </th><th>联系图片</th><th>名称 / 分类</th><th>联系人 / 电话</th><th>微信 / 采购来源</th><th>状态</th><th>操作</th>
-          </tr>
-        </thead><tbody>
-          <template
-            v-for="s in items"
-            :key="s.id"
-          >
-            <tr :class="{'supplier-selected':selected[s.id]}">
-              <td>
-                <input
-                  type="checkbox"
-                  :aria-label="`选择${s.name}`"
-                  :checked="!!selected[s.id]"
-                  @change="toggle(s)"
-                >
-              </td><td>
-                <SupplierImage
-                  :name="s.name"
-                  :image-asset-id="s.qrImageId"
-                  :image-url="s.qrImageUrl"
-                />
-              </td><td>
-                <button
-                  class="supplier-link supplier-name"
-                  @click="detailId=s.id"
-                >
-                  {{ s.name }}
-                </button><small>{{ s.categories?.map(c=>c==='PRODUCT'?'产品':'辅料').join('、')||'待分类' }}</small><span
-                  v-if="s.remark"
-                  class="supplier-inline-remark"
-                >备注：{{ s.remark }}</span>
-              </td><td>
-                {{ s.contactPerson||'未填联系人' }}<small><SupplierContactValue
-                  :value="s.phone"
-                  phone
-                /></small>
-              </td><td>
-                <SupplierContactValue :value="s.wechatId" /><small><a
-                  v-if="s.sourceUrl"
-                  :href="s.sourceUrl"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >1688 采购来源 ↗</a><span v-else>未填采购来源</span></small>
-              </td><td>
-                <span
-                  class="supplier-status"
-                  :class="{'is-disabled':s.status==='DISABLED'}"
-                >{{ s.status==='ACTIVE'?'启用':'停用' }}</span>
-              </td><td>
-                <div class="table-actions">
-                  <button
-                    class="supplier-link"
-                    @click="detailId=s.id"
-                  >
-                    详情
-                  </button><button
-                    v-if="writable"
-                    class="supplier-link"
-                    :disabled="!ready||busy"
-                    @click="openEditor(s)"
-                  >
-                    编辑
-                  </button><RowMoreActions
-                    v-if="writable||deletable"
-                    :label="`${s.name}更多操作`"
-                  >
-                    <button
-                      v-if="writable"
-                      :disabled="!ready||busy"
-                      @click="openEditor(s,true)"
-                    >
-                      复制
-                    </button><button
-                      v-if="writable"
-                      :disabled="!ready||busy"
-                      @click="status(s)"
-                    >
-                      {{ s.status==='ACTIVE'?'停用':'启用' }}
-                    </button><button
-                      v-if="deletable"
-                      class="supplier-danger"
-                      :disabled="!ready||busy"
-                      @click="deleteTarget=s"
-                    >
-                      删除
-                    </button>
-                  </RowMoreActions>
-                </div>
-              </td>
-            </tr>
-          </template>
-        </tbody>
-      </table><p v-if="!items.length&&!error">
+    </p><div
+      v-if="!loading&&items.length"
+      class="supplier-card-selection"
+    >
+      <label><input
+        type="checkbox"
+        aria-label="选择本页供应商"
+        :checked="allSelected"
+        :indeterminate="!allSelected&&items.some(s=>selected[s.id])"
+        @change="toggleAll"
+      >选择本页</label><span>本页 {{ items.length }} 家供应商</span>
+    </div><TableViewport v-if="!loading">
+      <div
+        v-if="items.length"
+        class="supplier-card-grid"
+      >
+        <SupplierInfoCard
+          v-for="s in items"
+          :key="s.id"
+          :supplier="s"
+          :selected="!!selected[s.id]"
+          :writable="writable"
+          :deletable="deletable"
+          :disabled="!ready||busy"
+          @select="toggle"
+          @detail="detailId=$event.id"
+          @edit="openEditor"
+          @copy="openEditor($event,true)"
+          @status="status"
+          @delete="deleteTarget=$event"
+        />
+      </div><p
+        v-else-if="!error"
+        class="supplier-card-empty"
+      >
         {{ tags.length?'没有符合条件的供应商。':'暂无供应商。' }}
       </p>
     </TableViewport><ListPagination
@@ -323,3 +251,10 @@ onBeforeUnmount(()=>{generation++;impactGeneration++;remember()})
     </template>
   </AccessDialog>
 </template>
+
+<style scoped>
+.supplier-card-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));gap:12px;align-items:stretch;padding:2px}
+.supplier-card-selection{display:flex;align-items:center;justify-content:space-between;gap:12px;color:var(--muted);font-size:12px}
+.supplier-card-selection label{display:flex;align-items:center;gap:8px;min-height:32px;color:var(--ink);cursor:pointer}.supplier-card-selection input{margin:0;accent-color:#2864c5}
+.supplier-card-empty{padding:40px 16px;text-align:center;color:var(--muted);background:var(--surface,#fff);border:1px dashed var(--line);border-radius:8px}
+</style>

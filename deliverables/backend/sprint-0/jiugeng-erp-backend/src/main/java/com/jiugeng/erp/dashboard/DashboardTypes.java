@@ -8,6 +8,17 @@ import java.util.List;
 final class DashboardTypes {
     private DashboardTypes() {}
 
+    enum ShipmentType { DOMESTIC, FBA }
+    record BatchDetails(String name,String customerId,String merchant,String market,String warehouse,String destination,String transport,String reference) {}
+    record FbaBatch(String id,BatchDetails details,long version,Instant updatedAt) {}
+    record FbaLine(String batchId,String labelCode,java.math.BigDecimal unitsPerBox,
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) BatchDetails details) {
+        FbaLine(String batchId,String labelCode,java.math.BigDecimal unitsPerBox){this(batchId,labelCode,unitsPerBox,null);}
+    }
+    record FbaShipment(FbaBatch batch,String labelCode,java.math.BigDecimal unitsPerBox,
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) BatchDetails details) {
+        FbaLine input(){return new FbaLine(batch.id(),labelCode,unitsPerBox,details);}
+    }
     enum ImagePurpose { SHIPMENT, PENDING_PRODUCT }
     enum ImageStatus { PENDING, ACTIVE }
     enum TodayStatus { ACTIVE, ARCHIVED, SHIPPED }
@@ -33,13 +44,13 @@ final class DashboardTypes {
                          String imageId, java.math.BigDecimal quantity, String quantityUnit, int boxCount, String remark,
                          Instant latestShipAt, TodayStatus status, String sourcePendingShipmentId, long version,
                          String createdBy, String updatedBy, String archivedBy, Instant archivedAt,
-                         String archiveReason, Instant createdAt, Instant updatedAt, String variantId, ShippingProduct customerProduct, com.jiugeng.erp.product.ProductLookup.NamePresentation namePresentation, DashboardTypes.OrderReference orderAllocation) {}
+                         String archiveReason, Instant createdAt, Instant updatedAt, String variantId, ShippingProduct customerProduct, com.jiugeng.erp.product.ProductLookup.NamePresentation namePresentation, DashboardTypes.OrderReference orderAllocation, ShipmentType shipmentType, FbaShipment fba) {}
 
     record PendingShipment(String id, LocalDate plannedShipDate, String productId, String productCode,
                            String productName, String imageId, java.math.BigDecimal quantity, String quantityUnit, int boxCount,
                            String remark, Instant latestShipAt, PendingShipmentStatus status, long version,
                            String createdBy, String updatedBy, String archivedBy, Instant archivedAt,
-                           String archiveReason, Instant createdAt, Instant updatedAt, String variantId, ShippingProduct customerProduct, com.jiugeng.erp.product.ProductLookup.NamePresentation namePresentation, DashboardTypes.OrderReference orderAllocation) {}
+                           String archiveReason, Instant createdAt, Instant updatedAt, String variantId, ShippingProduct customerProduct, com.jiugeng.erp.product.ProductLookup.NamePresentation namePresentation, DashboardTypes.OrderReference orderAllocation, ShipmentType shipmentType, FbaShipment fba) {}
 
     record PendingProduct(String id, String productName, String imageId, int expectedQuantity, String quantityUnit,
                           String remark, LocalDate expectedCompletionDate, PendingProductStatus status, long version,
@@ -62,7 +73,9 @@ final class DashboardTypes {
                         long byteSize, int width, int height, String sha256) {}
 
     record ShipmentInput(LocalDate date, String productId, String imageId, java.math.BigDecimal quantity, int boxCount,
-                         String remark, Instant latestShipAt, String variantId, String customerProductId, ShippingProduct customerProduct) {}
+                         String remark, Instant latestShipAt, String variantId, String customerProductId, ShippingProduct customerProduct, ShipmentType shipmentType,FbaLine fba) {
+        ShipmentInput(LocalDate date,String productId,String imageId,java.math.BigDecimal quantity,int boxCount,String remark,Instant latestShipAt,String variantId,String customerProductId,ShippingProduct customerProduct){this(date,productId,imageId,quantity,boxCount,remark,latestShipAt,variantId,customerProductId,customerProduct,ShipmentType.DOMESTIC,null);}
+    }
     record PendingProductInput(String productName, String imageId, int expectedQuantity, String remark,
                                LocalDate expectedCompletionDate) {}
     record Command(String actorId, String operation, String key, String payloadHash, String resourceType,

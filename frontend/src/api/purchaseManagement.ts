@@ -9,7 +9,7 @@ export interface ShipmentLine {orderLineId:string;quantity:number;receivedQuanti
 export interface PurchaseShipment {id:string;carrier:string;trackingNumber:string;imageId?:string;shippedOn:string;packageCount:number;remark:string;version:number;lines:ShipmentLine[]}
 export interface ShipmentSummary {id:string;carrier:string;trackingNumber:string;imageId?:string|null;completed:boolean}
 export function purchaseWaybills(order:PurchaseOrder,rows:ShipmentSummary[]=[]):ShipmentSummary[]{
- return rows.length?rows:order.trackingNumber?[{id:'legacy',carrier:order.carrier||'',trackingNumber:order.trackingNumber,imageId:order.waybillImageId??null,completed:order.status==='COMPLETED'}]:[]
+ return rows.length?rows:order.trackingNumber||order.waybillImageId?[{id:'legacy',carrier:order.carrier||'',trackingNumber:order.trackingNumber||'',imageId:order.waybillImageId??null,completed:order.status==='COMPLETED'}]:[]
 }
 export interface CarrierIdentification { autoFill: boolean;candidates:{code:string;name:string}[];message:string}
 export interface TrackingResult {carrier:string;carrierCode?:string;trackingNumber:string;state:string;message:string;events:{time:string;context:string}[];queriedAt:string}

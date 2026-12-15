@@ -114,7 +114,7 @@ class DashboardRepository {
 
     List<TodayShipment> homeToday(LocalDate date) {
         return jdbc.sql(todaySelect() + " WHERE status='ACTIVE' AND ship_date=:date"
-                + " ORDER BY created_at DESC,id LIMIT 10")
+                + " ORDER BY created_at DESC,id")
                 .param("date", date).query(this::mapToday).list();
     }
 
@@ -125,7 +125,7 @@ class DashboardRepository {
 
     List<PendingShipment> homePendingShipments() {
         return jdbc.sql(pendingShipmentSelect() + " WHERE status='PENDING'"
-                + " ORDER BY created_at DESC,id LIMIT 10")
+                + " ORDER BY created_at DESC,id")
                 .query(this::mapPendingShipment).list();
     }
 
@@ -145,9 +145,10 @@ class DashboardRepository {
                 .query(Long.class).single();
     }
 
-    Page<TodayShipment> todayPage(String keyword, TodayStatus status, LocalDate from, LocalDate to, int page, int size,String orderId) {
+    Page<TodayShipment> todayPage(String keyword, TodayStatus status, LocalDate from, LocalDate to, int page, int size,String orderId,ShipmentType shipmentType) {
         Query query = filters(todaySelect(), "ship_date", keyword, status == null ? null : status.name(), from, to);
         filterOrder(query,orderId);
+        if(shipmentType!=null){query.sql.append(" AND shipment_type=:shipmentType");query.params.put("shipmentType",shipmentType.name());}
         long total = count(query, "dashboard_today_shipment");
         query.sql.append(" ORDER BY ship_date DESC,latest_ship_at,product_code_snapshot,id LIMIT :limit OFFSET :offset");
         query.params.put("limit", size); query.params.put("offset", page * size);
@@ -155,11 +156,12 @@ class DashboardRepository {
     }
 
     Page<PendingShipment> pendingShipmentPage(String keyword, PendingShipmentStatus status, LocalDate from, LocalDate to,
-                                                int page, int size,String orderId) {
+                                                int page, int size,String orderId,ShipmentType shipmentType) {
         Query query = filters(pendingShipmentSelect(), "planned_ship_date", keyword,
                 status == null ? null : status.name(), from, to);
         if(status==null)query.sql.append(" AND status<>'ARCHIVED'");
         filterOrder(query,orderId);
+        if(shipmentType!=null){query.sql.append(" AND shipment_type=:shipmentType");query.params.put("shipmentType",shipmentType.name());}
         long total = count(query, "dashboard_pending_shipment");
         query.sql.append(" ORDER BY created_at DESC,id LIMIT :limit OFFSET :offset");
         query.params.put("limit", size); query.params.put("offset", page * size);
@@ -346,7 +348,7 @@ class DashboardRepository {
     private Query filters(String select, String dateColumn, String keyword, String status, LocalDate from, LocalDate to) {
         StringBuilder sql = new StringBuilder(select).append(" WHERE 1=1");
         Map<String,Object> params = new HashMap<>();
-        if (keyword != null) { sql.append(" AND (UPPER(product_code_snapshot) LIKE :keyword OR UPPER(product_name_snapshot) LIKE :keyword OR UPPER(COALESCE(customer_snapshot,'')) LIKE :keyword OR UPPER(COALESCE(remark,'')) LIKE :keyword)"); params.put("keyword","%"+keyword.toUpperCase(java.util.Locale.ROOT)+"%"); }
+        if (keyword != null) { sql.append(" AND (UPPER(product_code_snapshot) LIKE :keyword OR UPPER(product_name_snapshot) LIKE :keyword OR UPPER(COALESCE(customer_snapshot,'')) LIKE :keyword OR UPPER(COALESCE(remark,'')) LIKE :keyword OR UPPER(COALESCE(fba_line,'')) LIKE :keyword OR fba_batch_id IN (SELECT id FROM dashboard_fba_batch WHERE UPPER(name) LIKE :keyword OR UPPER(details) LIKE :keyword))"); params.put("keyword","%"+keyword.toUpperCase(java.util.Locale.ROOT)+"%"); }
         if (status != null) { sql.append(" AND status=:status"); params.put("status",status); }
         if (from != null) { sql.append(" AND ").append(dateColumn).append(">=:fromDate"); params.put("fromDate",from); }
         if (to != null) { sql.append(" AND ").append(dateColumn).append("<=:toDate"); params.put("toDate",to); }
@@ -372,20 +374,33 @@ class DashboardRepository {
             rs.getString("sha256"),rs.getInt("pixel_width"),rs.getInt("pixel_height"),rs.getString("uploaded_by"),
             rs.getString("attached_resource_type"),rs.getString("attached_resource_id"),instant(rs,"created_at"),
             nullableInstant(rs,"attached_at")); }
+    FbaBatch batch(String id){return jdbc.sql("SELECT * FROM dashboard_fba_batch WHERE id=:id").param("id",id).query((rs,n)->new FbaBatch(rs.getString("id"),json(rs.getString("details"),BatchDetails.class),rs.getLong("version"),instant(rs,"updated_at"))).optional().orElseThrow(()->new DashboardException(404,"FBA_BATCH_NOT_FOUND","国外发货批次不存在"));}
+    String json(Object value){if(value==null)return null;try{return mapper.writeValueAsString(value);}catch(com.fasterxml.jackson.core.JsonProcessingException e){throw new IllegalStateException(e);}}
+    <T> T json(String value,Class<T> type){if(value==null)return null;try{return mapper.readValue(value,type);}catch(com.fasterxml.jackson.core.JsonProcessingException e){throw new IllegalStateException(e);}}
+    private FbaShipment fba(ResultSet rs)throws SQLException{
+        String id=rs.getString("fba_batch_id");if(id==null)return null;
+        var line=json(rs.getString("fba_line"),FbaLine.class);
+        return new FbaShipment(batch(id),line==null?null:line.labelCode(),line==null?null:line.unitsPerBox(),line==null?null:line.details());
+    }
+    void shipmentContext(String table,String id,ShipmentInput input){
+        if(!java.util.Set.of("dashboard_today_shipment","dashboard_pending_shipment").contains(table))throw new IllegalArgumentException();
+        jdbc.sql("UPDATE "+table+" SET shipment_type=:type,fba_batch_id=:batch,fba_line=:line WHERE id=:id")
+            .param("type",input.shipmentType().name()).param("batch",input.fba()==null?null:input.fba().batchId()).param("line",json(input.fba())).param("id",id).update();
+    }
     private TodayShipment mapToday(ResultSet rs,int n)throws SQLException { return new TodayShipment(rs.getString("id"),
             rs.getDate("ship_date").toLocalDate(),rs.getString("product_id"),rs.getString("product_code_snapshot"),
             rs.getString("product_name_snapshot"),rs.getString("image_asset_id"),rs.getBigDecimal("quantity"),
             rs.getString("quantity_unit"),rs.getInt("box_count"),rs.getString("remark"),instant(rs,"latest_ship_at"),
             TodayStatus.valueOf(rs.getString("status")),rs.getString("source_pending_shipment_id"),rs.getLong("version"),
             rs.getString("created_by"),rs.getString("updated_by"),rs.getString("archived_by"),nullableInstant(rs,"archived_at"),
-            rs.getString("archive_reason"),instant(rs,"created_at"),instant(rs,"updated_at"),rs.getString("variant_id"),customerSnapshot(rs.getString("customer_snapshot")),presentation(rs,"product_name_snapshot"),orderAllocation(rs.getString("order_allocation_id"))); }
+            rs.getString("archive_reason"),instant(rs,"created_at"),instant(rs,"updated_at"),rs.getString("variant_id"),customerSnapshot(rs.getString("customer_snapshot")),presentation(rs,"product_name_snapshot"),orderAllocation(rs.getString("order_allocation_id")),ShipmentType.valueOf(rs.getString("shipment_type")),fba(rs)); }
     private PendingShipment mapPendingShipment(ResultSet rs,int n)throws SQLException { return new PendingShipment(rs.getString("id"),
             rs.getDate("planned_ship_date").toLocalDate(),rs.getString("product_id"),rs.getString("product_code_snapshot"),
             rs.getString("product_name_snapshot"),rs.getString("image_asset_id"),rs.getBigDecimal("quantity"),
             rs.getString("quantity_unit"),rs.getInt("box_count"),rs.getString("remark"),instant(rs,"latest_ship_at"),
             PendingShipmentStatus.valueOf(rs.getString("status")),rs.getLong("version"),rs.getString("created_by"),
             rs.getString("updated_by"),rs.getString("archived_by"),nullableInstant(rs,"archived_at"),rs.getString("archive_reason"),
-            instant(rs,"created_at"),instant(rs,"updated_at"),rs.getString("variant_id"),customerSnapshot(rs.getString("customer_snapshot")),presentation(rs,"product_name_snapshot"),orderAllocation(rs.getString("order_allocation_id"))); }
+            instant(rs,"created_at"),instant(rs,"updated_at"),rs.getString("variant_id"),customerSnapshot(rs.getString("customer_snapshot")),presentation(rs,"product_name_snapshot"),orderAllocation(rs.getString("order_allocation_id")),ShipmentType.valueOf(rs.getString("shipment_type")),fba(rs)); }
     private PendingProduct mapPendingProduct(ResultSet rs,int n)throws SQLException { return new PendingProduct(rs.getString("id"),
             rs.getString("product_name"),rs.getString("image_asset_id"),rs.getInt("expected_quantity"),
             rs.getString("quantity_unit"),rs.getString("remark"),rs.getDate("expected_completion_date").toLocalDate(),

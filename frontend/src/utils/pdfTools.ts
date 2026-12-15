@@ -1,4 +1,4 @@
-import { PDFDocument, degrees, PrintScaling, EncryptedPDFError } from 'pdf-lib'
+import { PDFDocument, degrees, PrintScaling, EncryptedPDFError, rgb, pushGraphicsState, popGraphicsState, concatTransformationMatrix } from 'pdf-lib'
 
 export const MM = 72 / 25.4
 export const MAX_PDF_BYTES = 50 * 1024 * 1024
@@ -87,15 +87,32 @@ export async function imagesToPdf(images: PdfImage[], size: 'a4' | 'square' | 'o
 }
 // Transparent layers use display coordinates (top-left, including page rotation).
 // Keep original PDF objects and annotations intact; never rasterize the source page.
-export async function overlayPdf(bytes: Uint8Array, layers: { page: number; png: Uint8Array }[]) {
+export type PdfOverlay = { page: number; png: Uint8Array } | { page: number; rectangle: { x: number; y: number; width: number; height: number; color: string; filled: boolean } }
+export async function overlayPdf(bytes: Uint8Array, layers: PdfOverlay[]) {
   const doc = await loadPdf(bytes)
   ensurePrintable(doc)
   for (const layer of layers) {
     const page = doc.getPage(layer.page), box = page.getCropBox()
     const r = ((page.getRotation().angle % 360) + 360) % 360
     const swapped = r === 90 || r === 270
+    const x = box.x + (r === 90 || r === 180 ? box.width : 0), y = box.y + (r === 180 || r === 270 ? box.height : 0)
+    const width = swapped ? box.height : box.width, height = swapped ? box.width : box.height
+    if ('rectangle' in layer) {
+      const rect = layer.rectangle
+      if (!/^#[\da-f]{6}$/i.test(rect.color)) throw new Error('矩形颜色无效，请重新选择颜色')
+      const color = rgb(parseInt(rect.color.slice(1, 3), 16) / 255, parseInt(rect.color.slice(3, 5), 16) / 255, parseInt(rect.color.slice(5, 7), 16) / 255)
+      const angle = r * Math.PI / 180, inset = rect.filled ? 0 : .5
+      // Draw rectangles as vector paths: transparent PNG edges can introduce dark fringes.
+      // Use the same display-to-page transform as raster overlays, including rotated crop boxes.
+      page.pushOperators(pushGraphicsState(), concatTransformationMatrix(Math.cos(angle), Math.sin(angle), -Math.sin(angle), Math.cos(angle), x, y))
+      page.drawRectangle({ x: rect.x * width + inset, y: (1 - rect.y - rect.height) * height + inset,
+        width: Math.max(0, rect.width * width - 2 * inset), height: Math.max(0, rect.height * height - 2 * inset),
+        ...(rect.filled ? { color, borderWidth: 0 } : { borderColor: color, borderWidth: 1 }) })
+      page.pushOperators(popGraphicsState())
+      continue
+    }
     const image = await doc.embedPng(layer.png)
-    page.drawImage(image, { x: box.x + (r === 90 || r === 180 ? box.width : 0), y: box.y + (r === 180 || r === 270 ? box.height : 0), width: swapped ? box.height : box.width, height: swapped ? box.width : box.height, rotate: degrees(r) })
+    page.drawImage(image, { x, y, width, height, rotate: degrees(r) })
   }
   return doc.save()
 }

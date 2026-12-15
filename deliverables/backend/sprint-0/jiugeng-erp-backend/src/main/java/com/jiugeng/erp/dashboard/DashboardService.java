@@ -68,11 +68,11 @@ class DashboardService {
     }
 
     @Transactional(readOnly=true)
-    Page<TodayShipment> todayPage(String keyword,TodayStatus status,LocalDate from,LocalDate to,int page,int size,String orderId){
-        range(from,to);return repository.todayPage(text(keyword,128),status,from,to,page,size,orderId);}
+    Page<TodayShipment> todayPage(String keyword,TodayStatus status,LocalDate from,LocalDate to,int page,int size,String orderId,ShipmentType shipmentType){
+        range(from,to);return repository.todayPage(text(keyword,128),status,from,to,page,size,orderId,shipmentType);}
     @Transactional(readOnly=true)
-    Page<PendingShipment> pendingShipmentPage(String keyword,PendingShipmentStatus status,LocalDate from,LocalDate to,int page,int size,String orderId){
-        range(from,to);return repository.pendingShipmentPage(text(keyword,128),status,from,to,page,size,orderId);}
+    Page<PendingShipment> pendingShipmentPage(String keyword,PendingShipmentStatus status,LocalDate from,LocalDate to,int page,int size,String orderId,ShipmentType shipmentType){
+        range(from,to);return repository.pendingShipmentPage(text(keyword,128),status,from,to,page,size,orderId,shipmentType);}
     @Transactional(readOnly=true)
     Page<PendingProduct> pendingProductPage(String keyword,PendingProductStatus status,LocalDate from,LocalDate to,int page,int size){
         range(from,to);return repository.pendingProductPage(text(keyword,128),status,from,to,page,size);}
@@ -84,6 +84,7 @@ class DashboardService {
         if(input.date().isAfter(businessDate()))throw invalid("今日发货只能登记当天或历史安排");
         var product=sku(input);String id=UUID.randomUUID().toString();
         repository.insertToday(id,input,product.productCode(),product.name(),null,actor.userId());
+        repository.shipmentContext("dashboard_today_shipment",id,input);
         attach(input.imageId(),ImagePurpose.SHIPMENT,"TODAY_SHIPMENT",id,actor);
         TodayShipment created=today(id);record(actor,"DASHBOARD_TODAY_CREATE","TODAY_SHIPMENT",id,null,snapshot(created),"新增当日发货安排");
         saveCommand(actor,"TODAY_CREATE",key,hash,"TODAY_SHIPMENT",id);return created;
@@ -93,11 +94,13 @@ class DashboardService {
     TodayShipment updateToday(String id,ShipmentInput raw,long version,String correctionReason,AuthenticatedActor actor){
         TodayShipment before=today(id);if(before.status()!=TodayStatus.ACTIVE)throw state();
         if(before.shipDate().isBefore(businessDate()))required(correctionReason,"历史更正原因",500);
+        raw=retainContext(raw,before.shipmentType(),before.fba());
         ShipmentInput input=shipment(retainBinding(raw,before.customerProduct()));var product=sku(input);
         orderShipments.change("TODAY",id,input.quantity(),input.customerProductId(),"UPDATE",actor);
         if(input.customerProduct()==before.customerProduct()) product=new ProductLookup.ProductReference(before.productId(),before.productCode(),before.productName(),true);
         if(input.date().isAfter(businessDate()))throw invalid("今日发货只能登记当天或历史安排");
         if(repository.updateToday(id,input,product.productCode(),product.name(),version,actor.userId())!=1)throw conflict();
+        repository.shipmentContext("dashboard_today_shipment",id,input);
         orderShipments.updatePlan("TODAY",id,input);
         attach(input.imageId(),ImagePurpose.SHIPMENT,"TODAY_SHIPMENT",id,actor);
         releaseReplaced(before.imageId(),input.imageId(),"TODAY_SHIPMENT",id);
@@ -129,7 +132,7 @@ class DashboardService {
         var previous=source.sourcePendingShipmentId()==null?null:pendingShipment(source.sourcePendingShipmentId());
         String targetId=previous==null?UUID.randomUUID().toString():previous.id();
         var input=new ShipmentInput(previous==null?source.shipDate():previous.plannedShipDate(),source.productId(),source.imageId(),source.quantity(),
-                source.boxCount(),source.remark(),previous==null?source.latestShipAt():previous.latestShipAt(),source.variantId(),source.customerProduct()==null?null:source.customerProduct().id(),source.customerProduct());
+                source.boxCount(),source.remark(),previous==null?source.latestShipAt():previous.latestShipAt(),source.variantId(),source.customerProduct()==null?null:source.customerProduct().id(),source.customerProduct(),source.shipmentType(),source.fba()==null?null:source.fba().input());
         if(previous==null){
             repository.insertPendingShipment(targetId,input,source.productCode(),source.productName(),actor.userId());
             repository.linkTodayToPending(id,targetId);
@@ -137,6 +140,7 @@ class DashboardService {
             if(repository.reopenPending(targetId,previous.version())!=1)throw conflict();
             if(repository.updatePendingShipment(targetId,input,source.productCode(),source.productName(),previous.version(),actor.userId())!=1)throw conflict();
         }
+        repository.shipmentContext("dashboard_pending_shipment",targetId,input);
         if(source.imageId()!=null&&repository.transferTodayImage(source.imageId(),id,targetId,clock.instant())!=1)throw conflict();
         orderShipments.transfer("TODAY",id,targetId,actor);
         orderShipments.updatePlan("PENDING",targetId,input);
@@ -152,6 +156,7 @@ class DashboardService {
         if(prior!=null)return pendingShipment(prior.resourceId());
         var product=sku(input);String id=UUID.randomUUID().toString();
         repository.insertPendingShipment(id,input,product.productCode(),product.name(),actor.userId());
+        repository.shipmentContext("dashboard_pending_shipment",id,input);
         attach(input.imageId(),ImagePurpose.SHIPMENT,"PENDING_SHIPMENT",id,actor);
         var created=pendingShipment(id);record(actor,"DASHBOARD_PENDING_SHIPMENT_CREATE","PENDING_SHIPMENT",id,null,snapshot(created),"新增待发货安排");
         saveCommand(actor,"PENDING_SHIPMENT_CREATE",key,hash,"PENDING_SHIPMENT",id);return created;
@@ -160,10 +165,12 @@ class DashboardService {
     @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     PendingShipment updatePendingShipment(String id,ShipmentInput raw,long version,AuthenticatedActor actor){
         PendingShipment before=pendingShipment(id);if(before.status()!=PendingShipmentStatus.PENDING)throw state();
+        raw=retainContext(raw,before.shipmentType(),before.fba());
         ShipmentInput input=shipment(retainBinding(raw,before.customerProduct()),true);var product=sku(input);
         orderShipments.change("PENDING",id,input.quantity(),input.customerProductId(),"UPDATE",actor);
         if(input.customerProduct()==before.customerProduct()) product=new ProductLookup.ProductReference(before.productId(),before.productCode(),before.productName(),true);
         if(repository.updatePendingShipment(id,input,product.productCode(),product.name(),version,actor.userId())!=1)throw conflict();
+        repository.shipmentContext("dashboard_pending_shipment",id,input);
         orderShipments.updatePlan("PENDING",id,input);
         attach(input.imageId(),ImagePurpose.SHIPMENT,"PENDING_SHIPMENT",id,actor);
         releaseReplaced(before.imageId(),input.imageId(),"PENDING_SHIPMENT",id);
@@ -192,7 +199,7 @@ class DashboardService {
         if(source.status()!=PendingShipmentStatus.PENDING)throw state();
         orderShipments.change("PENDING",id,quantity,source.customerProduct()==null?null:source.customerProduct().id(),"UPDATE",actor);
         ShipmentInput input=shipment(new ShipmentInput(raw.date(),source.productId(),raw.imageId()==null?source.imageId():raw.imageId(),
-                raw.quantity(),raw.boxCount(),raw.remark(),raw.latestShipAt(),source.variantId(),source.customerProduct()==null?null:source.customerProduct().id(),source.customerProduct()));
+                raw.quantity(),raw.boxCount(),raw.remark(),raw.latestShipAt(),source.variantId(),source.customerProduct()==null?null:source.customerProduct().id(),source.customerProduct(),source.shipmentType(),source.fba()==null?null:source.fba().input()));
         sku(input);
         orderShipments.updatePlan("PENDING",id,input);
         var previousToday=repository.todayByPending(id).orElse(null);
@@ -202,6 +209,7 @@ class DashboardService {
             if(repository.reopenToday(todayId,previousToday.version())!=1)throw conflict();
             if(repository.updateToday(todayId,input,source.productCode(),source.productName(),previousToday.version(),actor.userId())!=1)throw conflict();
         }
+        repository.shipmentContext("dashboard_today_shipment",todayId,input);
         if(repository.markTransferred(id,version,actor.userId(),clock.instant())!=1)throw conflict();
         orderShipments.transfer("PENDING",id,todayId,actor);
         attachTransferred(input.imageId(),todayId,id,actor);
@@ -284,10 +292,18 @@ class DashboardService {
 
     record ImageContent(byte[] bytes,String mediaType){}
 
+    private ShipmentInput retainContext(ShipmentInput raw,ShipmentType type,FbaShipment original){
+        if(raw.shipmentType()!=null&&raw.shipmentType()!=type)throw invalid("已有记录不能更改国内/国外类型");
+        if(type==ShipmentType.DOMESTIC&&raw.fba()!=null)throw invalid("国内发货不能指定国外关联");
+        var line=raw.fba()==null?(original==null?null:original.input()):raw.fba();
+        if(original!=null&&!original.batch().id().equals(line.batchId()))throw invalid("已有记录不能更换国外发货关联");
+        if(original!=null&&line.details()==null&&original.details()!=null)line=new FbaLine(line.batchId(),line.labelCode(),line.unitsPerBox(),original.details());
+        return new ShipmentInput(raw.date(),raw.productId(),raw.imageId(),raw.quantity(),raw.boxCount(),raw.remark(),raw.latestShipAt(),raw.variantId(),raw.customerProductId(),raw.customerProduct(),type,line);
+    }
     private ShipmentInput retainBinding(ShipmentInput raw,com.jiugeng.erp.customer.CustomerProductLookup.ShippingProduct original) {
         if(original==null || !original.id().equals(raw.customerProductId())) return raw;
         return new ShipmentInput(raw.date(),raw.productId(),raw.imageId(),raw.quantity(),raw.boxCount(),raw.remark(),
-            raw.latestShipAt(),raw.variantId(),raw.customerProductId(),original);
+            raw.latestShipAt(),raw.variantId(),raw.customerProductId(),original,raw.shipmentType(),raw.fba());
     }
     private ShipmentInput shipment(ShipmentInput input){return shipment(input,false);}
     private ShipmentInput shipment(ShipmentInput input,boolean pending){if(input==null||input.date()==null||input.latestShipAt()==null)throw invalid("发货日期和最晚发货时间必填");
@@ -300,7 +316,23 @@ class DashboardService {
         if(!binding.productId().equals(productId)||!binding.variantId().equals(input.variantId()))throw invalid("客户商品与所选 SKU 不匹配");
         // Transfers retain the original customer code/requirements snapshot rather than silently refreshing it.
         var snapshot=input.customerProduct()==null?binding:input.customerProduct();
-        return new ShipmentInput(input.date(),productId,blank(input.imageId()),input.quantity(),input.boxCount(),text(input.remark(),500),input.latestShipAt(),required(input.variantId(),"SKU（旧记录请先编辑补选）",36),binding.id(),snapshot);}
+        var type=input.shipmentType()==null?ShipmentType.DOMESTIC:input.shipmentType();
+        FbaLine line=null;
+        if(type==ShipmentType.FBA){
+            if(input.fba()==null)throw invalid("国外发货关联缺失，请重新添加商品");
+            var batch=repository.batch(required(input.fba().batchId(),"国外发货关联",36));
+            if(!batch.details().customerId().equals(binding.customerId()))throw invalid("商品与备货主体不一致");
+            var perBox=input.fba().unitsPerBox();
+            if(perBox!=null&&(perBox.signum()<=0||perBox.scale()>3||perBox.compareTo(new java.math.BigDecimal("999999999"))>0))throw invalid("每箱数量必须为有效正数");
+            BatchDetails details=null;
+            if(input.fba().details()!=null){
+                var raw=input.fba().details();
+                if(!batch.details().customerId().equals(raw.customerId()))throw invalid("商品与备货主体不一致");
+                details=new BatchDetails(batch.details().name(),raw.customerId(),text(raw.merchant(),128),batch.details().market(),text(raw.warehouse(),128),text(raw.destination(),500),text(raw.transport(),64),text(raw.reference(),200));
+            }
+            line=new FbaLine(batch.id(),text(input.fba().labelCode(),128),perBox,details);
+        }else if(input.fba()!=null)throw invalid("国内发货不能指定国外关联");
+        return new ShipmentInput(input.date(),productId,blank(input.imageId()),input.quantity(),input.boxCount(),text(input.remark(),500),input.latestShipAt(),required(input.variantId(),"SKU（旧记录请先编辑补选）",36),binding.id(),snapshot,type,line);}
     private PendingProductInput pendingProductInput(PendingProductInput input){if(input==null||input.expectedCompletionDate()==null||input.expectedQuantity()<=0)throw invalid("预计数量必须大于 0且预计完成日期必填");
         return new PendingProductInput(required(input.productName(),"产品名称",128),blank(input.imageId()),input.expectedQuantity(),text(input.remark(),500),input.expectedCompletionDate());}
     private ProductLookup.ProductReference sku(ShipmentInput input) {

@@ -1,6 +1,6 @@
 import { mount, flushPromises } from '@vue/test-utils'
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
-const state = vi.hoisted(() => ({ manage: true, shipped: false, transferred: false, count: 1, route: { query: {} as Record<string,string> } }))
+const state = vi.hoisted(() => ({ manage: true, shipped: false, transferred: false, foreign: false, remark: '小心轻放', count: 1, route: { query: {} as Record<string,string> } }))
 vi.mock('vue-router', async importOriginal => ({ ...await importOriginal<typeof import('vue-router')>(), useRoute: () => state.route }))
 vi.mock('@/ui/shipmentExport', () => ({ createShipmentImage: vi.fn(async () => ({ blob: new Blob(['png']), missingImages: 0 })) }))
 vi.mock('@/config/runtime', () => ({ runtimeConfig: { authMode: 'password' } }))
@@ -8,8 +8,8 @@ vi.mock('@/state/session', () => ({ session: { canAccess: () => state.manage } }
 vi.mock('@/api/domain', () => ({ domainApi: { product: vi.fn(async () => ({ id: 'p1', variants: [] })) } }))
 vi.mock('@/api/dashboard', () => ({ dashboardApi: {
   home: vi.fn(async (kind: string) => {
-    const item = { id: 't1', productId: 'p1', variantId: 'v1', customerProduct: { id: 'v1', customerId: 'c1', customerName: '合成客户', productId: 'p1', variantId: 'v1', customerProductCode: 'CP-1', requirements: '' }, productName: '测试产品', productCode: 'P1', quantity: 5, boxCount: 2, remark: '小心轻放', version: 4,
-      status: 'PENDING', shipDate: '2026-10-16', plannedShipDate: '2026-10-17', latestShipAt: '2026-10-20T15:59:00Z' }
+    const item = { id: 't1', productId: 'p1', variantId: 'v1', customerProduct: { id: 'v1', customerId: 'c1', customerName: '合成客户', productId: 'p1', variantId: 'v1', customerProductCode: 'CP-1', requirements: '' }, productName: '测试产品', productCode: 'P1', quantity: 5, boxCount: 2, remark: state.remark, version: 4, shipmentType: state.foreign ? 'FBA' : 'DOMESTIC', ...(state.foreign ? { fba: { labelCode: 'SYN-LABEL', unitsPerBox: 3, batch: { id: 'synthetic-batch', details: { name: '不展示的批次', market: '不展示的站点' } } } } : {}),
+      status: kind === 'today-shipments' ? 'ACTIVE' : 'PENDING', shipDate: '2026-10-16', plannedShipDate: '2026-10-17', latestShipAt: '2026-10-20T15:59:00Z' }
     const items = kind === 'pending-products' || (state.transferred && kind === 'pending-shipments') || (state.shipped && kind === 'today-shipments') ? [] : Array.from({ length: state.count }, (_, i) => ({ ...item, id: `t${i + 1}` }))
     return { items, totalCount: items.length, truncated: false, businessDate: '2026-10-16' }
   }), documents: vi.fn(async () => []), dispatch: vi.fn(), transferToToday: vi.fn(), statistics: vi.fn(),
@@ -20,7 +20,7 @@ import DashboardView from './DashboardView.vue'
 import ShipmentStatisticsView from './ShipmentStatisticsView.vue'
 const wrappers: ReturnType<typeof mount>[] = []
 function home() { const wrapper = mount(DashboardView, { global: { stubs: { RouterLink: true } } }); wrappers.push(wrapper); return wrapper }
-beforeEach(() => { HTMLDialogElement.prototype.showModal = function () { this.open = true }; HTMLDialogElement.prototype.close = function () { this.open = false }; state.manage = true; state.shipped = false; state.transferred = false; state.count = 1; state.route.query = {}; vi.clearAllMocks() })
+beforeEach(() => { HTMLDialogElement.prototype.showModal = function () { this.open = true }; HTMLDialogElement.prototype.close = function () { this.open = false }; state.manage = true; state.shipped = false; state.transferred = false; state.foreign = false; state.remark = '小心轻放'; vi.mocked(dashboardApi.transferToToday).mockReset(); vi.mocked(dashboardApi.dispatch).mockReset(); state.count = 1; state.route.query = {}; vi.clearAllMocks() })
 afterEach(() => wrappers.splice(0).forEach(w => w.unmount()))
 describe('homepage transfer to today', () => {
   async function pendingHome() {
@@ -28,10 +28,19 @@ describe('homepage transfer to today', () => {
     await wrapper.get('#tab-pending-shipments').trigger('click'); await flushPromises()
     return wrapper
   }
-  it('confirms the original quantities and remark, prevents double submission and reports success', async () => {
+  it.each(['DOMESTIC', 'FBA'])('confirms %s quantities and remark, prevents double submission and reports success', async type => {
+    state.foreign = type === 'FBA'
     let resolve!: (value: never) => void
     vi.mocked(dashboardApi.transferToToday).mockImplementation(() => new Promise(done => { resolve = done }))
     const wrapper = await pendingHome()
+    const card = wrapper.get('.home-shipment-card')
+    expect(card.text()).not.toContain('SKU：')
+    if (type === 'FBA') { expect(card.find('.shipment-card-customer').exists()).toBe(false); expect(card.text()).not.toContain('CP-1') }
+    else { expect(card.text()).toContain('客户：合成客户'); expect(card.text()).toContain('客户编码：CP-1') }
+    expect(card.get('.shipment-card-metric--quantity strong').text()).toBe('5')
+    expect(card.findAll('.shipment-card-metric strong')[1]!.text()).toBe('2')
+    expect(wrapper.get('.home-transfer-button svg').attributes('aria-hidden')).toBe('true')
+    expect(wrapper.get('.home-transfer-button').text()).toBe('今日发货')
     await wrapper.get('.home-transfer-button').trigger('click')
     expect(dashboardApi.transferToToday).not.toHaveBeenCalled()
     expect(wrapper.get('dialog').text()).toContain('小心轻放')
@@ -85,31 +94,117 @@ describe('homepage transfer to today', () => {
     expect(dashboardApi.transferToToday).not.toHaveBeenCalled()
   })
 })
-describe('shipment confirmation', () => {
-  it('does not select unbound legacy rows for dispatch or export', async () => {
-    vi.mocked(dashboardApi.home).mockResolvedValueOnce({ items: [{ id: 'legacy', productId: 'p1', productName: '旧父体', quantity: 2, boxCount: 1 }], totalCount: 1 } as never)
+describe('homepage dispatch confirmation', () => {
+  it.each(['DOMESTIC', 'FBA'])('confirms selected %s records once and cancels without writes', async type => {
+    state.foreign = type === 'FBA'
+    let resolve!: (value: never) => void
+    vi.mocked(dashboardApi.dispatch).mockImplementation(() => new Promise(done => { resolve = done }))
     const wrapper = home(); await flushPromises()
-    expect(wrapper.get('tbody input').attributes('disabled')).toBeDefined()
-    expect(wrapper.text()).toContain('待补选 SKU')
-    await wrapper.get('thead input').setValue(true)
-    expect(wrapper.get('.shipment-export-button').attributes('disabled')).toBeDefined()
-    expect(wrapper.findAll('button').find(b => b.text() === '一键发货')!.attributes('disabled')).toBeDefined()
+    expect(wrapper.get('.shipment-dispatch-button').attributes('disabled')).toBeDefined()
+    await wrapper.get('.home-shipment-card input').setValue(true)
+    await wrapper.get('.shipment-dispatch-button').trigger('click')
+    const dialog = () => wrapper.get('dialog[aria-label="确认发货"]')
+    expect(dialog().text()).toContain('小心轻放')
+    expect(dialog().text()).toContain('发货数量：5')
+    await dialog().get('[aria-label="关闭"]').trigger('click')
+    expect(dashboardApi.dispatch).not.toHaveBeenCalled()
+    await wrapper.get('.shipment-dispatch-button').trigger('click')
+    await wrapper.get('#home-dispatch-form').trigger('submit')
+    await wrapper.get('#home-dispatch-form').trigger('submit')
+    expect(dashboardApi.dispatch).toHaveBeenCalledExactlyOnceWith('t1', 4, expect.any(String))
+    expect(wrapper.get('button[form="home-dispatch-form"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('.home-shipment-card input').attributes('disabled')).toBeDefined()
+    state.shipped = true; resolve({} as never); await flushPromises()
+    expect(wrapper.find('dialog').exists()).toBe(false)
+    expect(wrapper.findAll('.home-shipment-card')).toHaveLength(0)
+    expect(wrapper.text()).toContain('发货已确认，已计入发货统计')
   })
-  it('selects all rows, shows partial selection and retries only unfinished dispatches', async () => {
+  it('dispatches a selected lane and retries only the remaining record with its original key', async () => {
     state.count = 2
-    vi.mocked(dashboardApi.dispatch).mockResolvedValueOnce({} as never).mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({} as never)
+    const today = await dashboardApi.home('today-shipments')
+    vi.mocked(dashboardApi.home).mockResolvedValueOnce(today)
+    vi.mocked(dashboardApi.dispatch).mockResolvedValueOnce({} as never).mockRejectedValueOnce(new Error('offline')).mockImplementationOnce(async () => { state.shipped = true; return {} as never })
     const wrapper = home(); await flushPromises()
-    await wrapper.get('thead input').setValue(true)
-    expect(wrapper.findAll('tbody input').every(input => (input.element as HTMLInputElement).checked)).toBe(true)
-    await wrapper.findAll('tbody input')[0]!.setValue(false)
-    expect((wrapper.get('thead input').element as HTMLInputElement).indeterminate).toBe(true)
-    await wrapper.get('thead input').setValue(true)
-    await wrapper.findAll('button').find(b => b.text() === '一键发货')!.trigger('click')
-    await wrapper.get('[role="dialog"] form').trigger('submit'); await flushPromises()
-    expect(dashboardApi.dispatch).toHaveBeenCalledTimes(2)
+    expect(wrapper.findAll('.domestic-shipment-rows .home-shipment-card')).toHaveLength(2)
+    expect(wrapper.findAll('.fba-product-grid .home-shipment-card')).toHaveLength(0)
+    await wrapper.get('[aria-label="全选国内今日发货"]').setValue(true)
+    await wrapper.get('.shipment-dispatch-button').trigger('click')
+    await wrapper.get('#home-dispatch-form').trigger('submit'); await flushPromises()
     expect(wrapper.findAll('.shipment-transfer-summary')).toHaveLength(1)
-    await wrapper.get('[role="dialog"] form').trigger('submit'); await flushPromises()
-    expect(vi.mocked(dashboardApi.dispatch).mock.calls.map(call => call[0])).toEqual(['t1', 't2', 't2'])
+    expect(wrapper.findAll('.home-shipment-card')).toHaveLength(1)
+    expect(wrapper.get('dialog [role="alert"]').text()).toContain('暂未确认')
+    const firstCalls = vi.mocked(dashboardApi.dispatch).mock.calls
+    expect(firstCalls.map(call => call[0])).toEqual(['t1', 't2'])
+    expect(firstCalls[0]![2]).not.toBe(firstCalls[1]![2])
+    await wrapper.get('#home-dispatch-form').trigger('submit'); await flushPromises()
+    const calls = vi.mocked(dashboardApi.dispatch).mock.calls
+    expect(calls.map(call => call[0])).toEqual(['t1', 't2', 't2'])
+    expect(calls[2]).toEqual(calls[1])
+    expect(wrapper.find('dialog').exists()).toBe(false)
+  })
+  it('keeps successful dispatch visible even when refreshing the list fails', async () => {
+    const wrapper = home(); await flushPromises()
+    vi.mocked(dashboardApi.dispatch).mockResolvedValueOnce({} as never)
+    vi.mocked(dashboardApi.home).mockRejectedValueOnce(new Error('refresh offline'))
+    await wrapper.get('.home-shipment-card input').setValue(true)
+    await wrapper.get('.shipment-dispatch-button').trigger('click')
+    await wrapper.get('#home-dispatch-form').trigger('submit'); await flushPromises()
+    expect(wrapper.find('dialog').exists()).toBe(false)
+    expect(wrapper.findAll('.home-shipment-card')).toHaveLength(0)
+    expect(wrapper.text()).toContain('发货已确认，已计入发货统计')
+    expect(wrapper.text()).toContain('工作台数据加载失败')
+    expect(dashboardApi.dispatch).toHaveBeenCalledTimes(1)
+  })
+})
+describe('home shipment overview', () => {
+  it('shows dispatch and pending transfer only for managers', async () => {
+    for (const manage of [false,true]) {
+      state.manage=manage
+      const wrapper=home();await flushPromises()
+      expect(wrapper.find('.shipment-dispatch-button').exists()).toBe(manage)
+      await wrapper.get('#tab-pending-shipments').trigger('click');await flushPromises()
+      expect(wrapper.find('.home-transfer-button').exists()).toBe(manage)
+      expect(wrapper.findAllComponents({name:'RouterLink'}).some(link=>link.props('to')==='/dashboard-maintenance/pending-shipments')).toBe(true)
+      expect(dashboardApi.dispatch).not.toHaveBeenCalled();expect(dashboardApi.transferToToday).not.toHaveBeenCalled()
+    }
+  })
+  it('selects all eligible records for export and excludes unbound historical rows', async () => {
+    state.count=12
+    const wrapper=home();await flushPromises()
+    expect(wrapper.findAll('.home-shipment-card')).toHaveLength(12)
+    await wrapper.get('[aria-label="全选国内今日发货"]').setValue(true)
+    expect(wrapper.findAll('.home-shipment-card input').every(input=>(input.element as HTMLInputElement).checked)).toBe(true)
+    await wrapper.findAll('.home-shipment-card input')[0]!.setValue(false)
+    expect((wrapper.get('[aria-label="全选国内今日发货"]').element as HTMLInputElement).indeterminate).toBe(true)
+    vi.mocked(dashboardApi.home).mockResolvedValueOnce({items:[{id:'legacy',productId:'p1',productName:'旧父体',quantity:2,boxCount:1,latestShipAt:'2099-01-01T00:00:00Z'}],totalCount:1} as never)
+    const legacy=home();await flushPromises()
+    expect(legacy.get('.home-shipment-card input').attributes('disabled')).toBeDefined()
+    await legacy.get('[aria-label="全选国内今日发货"]').setValue(true)
+    expect(legacy.get('.shipment-export-button').attributes('disabled')).toBeDefined()
+    expect(legacy.get('.shipment-dispatch-button').attributes('disabled')).toBeDefined()
+  })
+  it('keeps domestic and foreign selections mutually exclusive for individual and lane selection', async () => {
+    URL.createObjectURL = vi.fn(() => 'blob:lane-export'); URL.revokeObjectURL = vi.fn()
+    const base = (await dashboardApi.home('today-shipments')).items[0]!
+    vi.mocked(dashboardApi.home).mockResolvedValueOnce({items:[base,{...base,id:'f1',shipmentType:'FBA'},{...base,id:'f2',shipmentType:'FBA'}],totalCount:3,businessDate:'2026-10-16'} as never)
+    const wrapper=home();await flushPromises()
+    const domestic=wrapper.get('.shipment-lane--domestic .home-shipment-card input'),foreign=wrapper.findAll('.shipment-lane--foreign .home-shipment-card input')
+    await wrapper.get('[aria-label="全选国内今日发货"]').setValue(true)
+    expect((domestic.element as HTMLInputElement).checked).toBe(true)
+    await foreign[0]!.setValue(true)
+    expect((domestic.element as HTMLInputElement).checked).toBe(false)
+    expect((wrapper.get('[aria-label="全选国外今日发货"]').element as HTMLInputElement).indeterminate).toBe(true)
+    expect(wrapper.get('.shipment-selected-count').text()).toContain('已选国外')
+    await wrapper.get('[aria-label="全选国外今日发货"]').setValue(true)
+    expect(foreign.every(input=>(input.element as HTMLInputElement).checked)).toBe(true)
+    await wrapper.get('.shipment-export-button').trigger('click');await flushPromises()
+    expect(vi.mocked(createShipmentImage).mock.calls.at(-1)![0].map(item=>item.id)).toEqual(['f1','f2'])
+    expect(wrapper.get('a[download]').attributes('download')).toBe('国外今日发货清单_2026-10-16.png')
+    await wrapper.findAll('button').find(b=>b.text()==='关闭')!.trigger('click')
+    await domestic.setValue(true)
+    expect(foreign.every(input=>!(input.element as HTMLInputElement).checked)).toBe(true)
+    expect(wrapper.get('.shipment-selected-count').text()).toContain('已选国内')
+    expect(wrapper.find('.shipment-home-footer input[type="checkbox"]').exists()).toBe(false)
   })
   it('requires selection, highlights export in green and exports only selected rows', async () => {
     state.count = 2
@@ -124,54 +219,38 @@ describe('shipment confirmation', () => {
     expect(wrapper.get('.shipment-export-button').classes()).not.toContain('is-selected')
     await wrapper.get('.shipment-export-button').trigger('click'); await flushPromises()
     expect(createShipmentImage).not.toHaveBeenCalled()
-    await wrapper.findAll('tbody input')[1]!.setValue(true)
+    await wrapper.findAll('.home-shipment-card input')[1]!.setValue(true)
     expect(wrapper.get('.shipment-export-button').classes()).toContain('is-selected')
     expect(pdfButton.classes()).toContain('is-selected')
     expect(pdfButton.attributes('disabled')).toBeUndefined()
-    expect(wrapper.text()).toContain('合成客户')
-    expect(wrapper.text()).toContain('CP-1')
+    expect(wrapper.get('.home-shipment-card').text()).toContain('客户：合成客户')
+    expect(wrapper.get('.home-shipment-card').text()).toContain('客户编码：CP-1')
+    expect(wrapper.get('.home-shipment-card').text()).not.toContain('SKU：')
     await wrapper.findAll('button').find(b => b.text() === '导出图片')!.trigger('click'); await flushPromises()
     expect(vi.mocked(createShipmentImage).mock.calls[0]![0].map(item => item.id)).toEqual(['t2'])
     expect(wrapper.get('a[download]').attributes('download')).toBe('今日发货清单_2026-10-16.png')
     await wrapper.findAll('button').find(b => b.text() === '关闭')!.trigger('click')
-    await wrapper.findAll('tbody input')[1]!.setValue(false)
+    await wrapper.findAll('.home-shipment-card input')[1]!.setValue(false)
     expect(wrapper.get('.shipment-export-button').attributes('disabled')).toBeDefined()
     expect(dashboardApi.dispatch).not.toHaveBeenCalled()
   })
-  it('selects one row, cancels without writes, then confirms and removes the shipped row', async () => {
-    vi.mocked(dashboardApi.dispatch).mockImplementation(async () => { state.shipped = true; return {} as never })
+  it('labels product documents and always shows an explicit remark field', async () => {
     const wrapper = home(); await flushPromises()
-    expect(wrapper.findAll('th').map(t => t.text())).not.toContain('发货日期')
-    const button = () => wrapper.findAll('button').find(b => b.text() === '一键发货')!
-    expect(button().attributes('disabled')).toBeDefined()
-    await wrapper.get('tbody input[type="checkbox"]').setValue(true)
-    await button().trigger('click'); expect(wrapper.get('[role="dialog"]').text()).toContain('小心轻放')
-    await wrapper.get('[aria-label="关闭发货确认"]').trigger('click')
-    expect(dashboardApi.dispatch).not.toHaveBeenCalled()
-    await button().trigger('click'); await wrapper.get('[role="dialog"] form').trigger('submit'); await flushPromises()
-    expect(dashboardApi.dispatch).toHaveBeenCalledWith('t1', 4, expect.any(String))
-    expect(wrapper.find('tbody input[type="checkbox"]').exists()).toBe(false)
-    expect(wrapper.text()).toContain('发货已确认，已计入发货统计')
+    expect(wrapper.get('.shipment-card-remark').text()).toBe('备注：小心轻放')
+    expect(wrapper.findAll('.shipment-document-kind').map(node => node.text())).toEqual(['商品标', '外箱标'])
+    state.remark = ''
+    const empty = home(); await flushPromises()
+    await empty.get('#tab-pending-shipments').trigger('click'); await flushPromises()
+    expect(empty.get('.shipment-card-remark').text()).toBe('备注：—')
+    expect(empty.get('strong.shipment-card-latest').text()).toBe('最晚 2026-10-20')
   })
-  it('keeps confirmation and idempotency key on retry after failure', async () => {
-    vi.mocked(dashboardApi.dispatch).mockRejectedValue(new Error('offline'))
-    const wrapper = home(); await flushPromises()
-    await wrapper.get('tbody input[type="checkbox"]').setValue(true)
-    await wrapper.findAll('button').find(b => b.text() === '一键发货')!.trigger('click')
-    await wrapper.get('[role="dialog"] form').trigger('submit'); await flushPromises()
-    expect(wrapper.get('[role="alert"]').text()).toContain('发货确认失败')
-    const key = vi.mocked(dashboardApi.dispatch).mock.calls[0]![2]
-    await wrapper.get('[role="dialog"] form').trigger('submit'); await flushPromises()
-    expect(vi.mocked(dashboardApi.dispatch).mock.calls[1]![2]).toBe(key)
-  })
-  it('hides shipping actions from readers and highlights pending deadlines', async () => {
-    state.manage = false
-    const wrapper = home(); await flushPromises()
-    expect(wrapper.find('input[type="checkbox"]').exists()).toBe(true)
-    expect(wrapper.text()).not.toContain('一键发货')
+  it('hides label generation from readers while showing both lanes and deadlines', async () => {
+    state.manage=false
+    const wrapper=home();await flushPromises()
     expect(wrapper.find('.shipment-label-export-button').exists()).toBe(false)
-    await wrapper.findAll('[role="tab"]').find(t => t.text().startsWith('待发货'))!.trigger('click'); await flushPromises()
-    expect(wrapper.get('.shipment-deadline').text()).toBe('最晚 2026-10-20')
+    await wrapper.get('#tab-pending-shipments').trigger('click');await flushPromises()
+    expect(wrapper.get('.shipment-card-deadline').text()).toContain('最晚 2026-10-20')
+    expect(wrapper.findAll('.shipment-lane')).toHaveLength(2)
   })
 })
 describe('shipment statistics', () => {

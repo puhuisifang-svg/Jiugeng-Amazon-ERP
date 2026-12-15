@@ -235,7 +235,7 @@ class LabelControllerTest {
         mvc.perform(multipart(path).file(new org.springframework.mock.web.MockMultipartFile("file","手动外箱标.pdf","application/pdf","%PDF-synthetic".getBytes())).param("kind","CARTON_LABEL").header("Authorization",token)).andExpect(status().isOk());
         generate(new Batch(changed.items(),UUID.randomUUID().toString()),token);
         document=jdbc.queryForObject("SELECT id FROM dashboard_shipment_document WHERE today_shipment_id=? AND file_name<>'手动外箱标.pdf'",String.class,f.shipment());
-        String expected="12-09-50套-合成产品 黑色 457cm x 20cm-外箱标_100x100.pdf";
+        String expected="1209-50套-合成产品 黑色 457cm x 20cm-外箱标.pdf";
         assertThat(saved.fileName()).isEqualTo(expected);
         mvc.perform(get(path).param("kind","CARTON_LABEL").header("Authorization",token)).andExpect(status().isOk())
             .andExpect(jsonPath("$.length()").value(2));
@@ -259,6 +259,44 @@ class LabelControllerTest {
         mvc.perform(get(ROOT+"/shipments/"+f.shipment()+"/history").header("Authorization",token)).andExpect(status().isOk())
             .andExpect(jsonPath("$.length()").value(3)).andExpect(jsonPath("$[0].fileName").value(expected));
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM audit_event WHERE action='SHIPMENT_DOCUMENT_DELETE'",Long.class)).isOne();
+    }
+
+    @Test void preservesLegacySnapshotNamesContentAndAttachmentsOnHistoryAndRetry() throws Exception {
+        var f=fixture();String token=login("ADMIN");var t=template(f,token);
+        jdbc.update("UPDATE dashboard_today_shipment SET ship_date='2026-12-14',quantity=1 WHERE id=?",f.shipment());
+        var request=batch(f,t);var saved=generate(request,token);
+        String legacy="12-14-1套-合成产品 黑色 457cm x 20cm-外箱标_100x100.pdf";
+        String snapshot=jdbc.queryForObject("SELECT snapshot FROM carton_label_export_item WHERE export_id=?",String.class,saved.id());
+        var tree=(com.fasterxml.jackson.databind.node.ObjectNode)json.readTree(snapshot);
+        assertThat(tree.path("fileName").asText()).isEqualTo("1214-1套-合成产品 黑色 457cm x 20cm-外箱标.pdf");
+        tree.remove("fileName");String oldSnapshot=json.writeValueAsString(tree);
+        jdbc.update("UPDATE carton_label_export_item SET snapshot=? WHERE export_id=?",oldSnapshot,saved.id());
+        jdbc.update("UPDATE dashboard_shipment_document SET file_name=? WHERE today_shipment_id=?",legacy,f.shipment());
+        byte[] original=download(saved.id(),token);
+        var replay=generate(request,token);
+        assertThat(replay.id()).isEqualTo(saved.id());assertThat(replay.fileName()).isEqualTo(legacy);
+        mvc.perform(get(ROOT+"/shipments/"+f.shipment()+"/history").header("Authorization",token))
+            .andExpect(status().isOk()).andExpect(jsonPath("$[0].fileName").value(legacy));
+        assertThat(download(saved.id(),token)).isEqualTo(original);
+        assertThat(jdbc.queryForObject("SELECT file_name FROM dashboard_shipment_document WHERE today_shipment_id=?",String.class,f.shipment())).isEqualTo(legacy);
+        assertThat(jdbc.queryForObject("SELECT snapshot FROM carton_label_export_item WHERE export_id=?",String.class,saved.id())).isEqualTo(oldSnapshot);
+        var newer=generate(new Batch(request.items(),UUID.randomUUID().toString()),token);
+        assertThat(newer.fileName()).isEqualTo("1214-1套-合成产品 黑色 457cm x 20cm-外箱标.pdf");
+        assertThat(generate(request,token).fileName()).isEqualTo(legacy);
+    }
+
+    @Test void removesSizeFromNewBatchNamesButRetainsLegacyBatchNames() throws Exception {
+        var f=fixture();var other=fixture();String token=login("ADMIN");
+        var first=batch(f,template(f,token));var second=batch(other,template(other,token));
+        var request=new Batch(List.of(first.items().getFirst(),second.items().getFirst()),UUID.randomUUID().toString());
+        var saved=generate(request,token);
+        assertThat(saved.fileName()).isEqualTo("外箱标_"+saved.id().substring(0,8)+".pdf");
+        var snapshots=jdbc.queryForList("SELECT shipment_id,snapshot FROM carton_label_export_item WHERE export_id=?",saved.id());
+        for(var row:snapshots){
+            var tree=(com.fasterxml.jackson.databind.node.ObjectNode)json.readTree((String)row.get("snapshot"));tree.remove("fileName");
+            jdbc.update("UPDATE carton_label_export_item SET snapshot=? WHERE export_id=? AND shipment_id=?",json.writeValueAsString(tree),saved.id(),row.get("shipment_id"));
+        }
+        assertThat(generate(request,token).fileName()).isEqualTo("外箱标_100x100_"+saved.id().substring(0,8)+".pdf");
     }
 
     String login(String role)throws Exception {

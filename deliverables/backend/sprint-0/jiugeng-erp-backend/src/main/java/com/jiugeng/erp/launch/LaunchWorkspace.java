@@ -38,7 +38,7 @@ public class LaunchWorkspace {
         return jdbc.sql("SELECT * FROM launch_workspace WHERE kind=:k AND entity_id=:id"+(lock?" FOR UPDATE":""))
             .param("k",kind).param("id",id).query((r,n)->{
                 JsonNode d=decode(r.getString("document_json")),review=decode(r.getString("risk_review_json"));List<String> issues=new ArrayList<>(evaluationIssues(d,kind.equals("CANDIDATE")));
-                if(!review.path("valid").asBoolean())issues.add("风险调查尚未经审核人员复核");
+                if(!(kind.equals("CANDIDATE")&&simpleAssessment(d))&&!review.path("valid").asBoolean())issues.add("风险调查尚未经审核人员复核");
                 Object calculation=null;try{calculation=cost(d);}catch(ResponseStatusException ignored){}
                 return new View(kind,id,r.getString("state"),r.getInt("stage"),r.getLong("version"),d,decode(r.getString("baseline_json")),decode(r.getString("proposal_json")),review,issues,calculation,history(kind,id));
             }).optional().orElseThrow(()->new ResponseStatusException(HttpStatus.NOT_FOUND,"工作台不存在"));
@@ -88,7 +88,7 @@ public class LaunchWorkspace {
                 jdbc.sql("UPDATE launch_workspace SET risk_review_json=:r WHERE kind=:k AND entity_id=:id").param("r",encode(r)).param("k",kind).param("id",id).update();
             }
             case "SUBMIT" -> {
-                if(kind.equals("CANDIDATE")){require(Set.of("EVALUATING","RETURNED").contains(state),"请先开始评估");ready(v);next="REVIEW";}
+                if(kind.equals("CANDIDATE")){require(Set.of("NEW","EVALUATING","RETURNED").contains(state),"当前状态不能提交评估");ready(v);next="REVIEW";}
                 else if(state.equals("DRAFT")){require(v.baseline().isEmpty(),"来源候选已批准，无需重复立项");ready(v);next="PROJECT_REVIEW";}
                 else{require(state.equals("ACTIVE")&&stage==4,"请完成开发阶段再送验收");completion(v);next="FINAL_REVIEW";}
             }

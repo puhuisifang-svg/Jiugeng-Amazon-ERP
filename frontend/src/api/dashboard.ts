@@ -9,7 +9,14 @@ export interface ShipmentDocument { id: string; kind: 'LABEL' | 'CARTON_LABEL'; 
 export type PendingProductStatus = 'PENDING' | 'COMPLETED' | 'ARCHIVED'
 export interface ShippingCustomerProduct { id: string; customerId: string; customerName: string; productId: string; variantId: string; customerProductCode: string; requirements: string }
 export interface NamePresentation { highlighted: boolean; styles?: import('@/utils/productName').NameStyleSpan[] | null }
+export type ShipmentType = 'DOMESTIC' | 'FBA'
+export interface BatchDetails { name: string; customerId: string; merchant: string; market: string; warehouse: string; destination: string; transport: string; reference: string }
+export interface FbaBatch { id: string; details: BatchDetails; version: number; updatedAt: string }
+export interface FbaLine { details?: BatchDetails | null; batchId: string; labelCode?: string | null; unitsPerBox?: number | null }
+export interface FbaShipment { details?: BatchDetails | null; batch: FbaBatch; labelCode?: string | null; unitsPerBox?: number | null }
 export interface TodayShipment {
+  shipmentType?: ShipmentType
+  fba?: FbaShipment | null
   orderAllocation?: Pick<import('./orders').OrderAllocation, 'id' | 'orderId' | 'orderNumber'> | null
   namePresentation?: NamePresentation | null
   variantId?: string | null
@@ -19,6 +26,8 @@ export interface TodayShipment {
   status: 'ACTIVE' | 'ARCHIVED' | 'SHIPPED'; sourcePendingShipmentId?: string; version: number; createdAt: string; updatedAt: string
 }
 export interface PendingShipment {
+  shipmentType?: ShipmentType
+  fba?: FbaShipment | null
   orderAllocation?: Pick<import('./orders').OrderAllocation, 'id' | 'orderId' | 'orderNumber'> | null
   namePresentation?: NamePresentation | null
   variantId?: string | null
@@ -38,6 +47,8 @@ export interface HomePendingProduct {
 export type DashboardItem = TodayShipment | PendingShipment | PendingProduct
 export type DashboardHomeItem = TodayShipment | PendingShipment | HomePendingProduct
 export interface ShipmentDispatch {
+  shipmentType?: ShipmentType
+  fba?: FbaShipment | null
   quantityUnit?: string
   orderAllocation?: Pick<import('./orders').OrderAllocation, 'id' | 'orderId' | 'orderNumber'> | null
   namePresentation?: NamePresentation | null
@@ -58,7 +69,7 @@ export interface HomeSlice<T> { items: T[]; totalCount: number; truncated: boole
 export interface Page<T> { items: T[]; page: number; size: number; totalElements: number; totalPages: number }
 export interface ImageReceipt { id: string; purpose: 'SHIPMENT' | 'PENDING_PRODUCT'; sourceFileName: string; mediaType: string; byteSize: number; width: number; height: number; sha256: string }
 export interface DashboardHistoryEvent { id: string; action: string; actorLoginName: string; actorDisplayName: string; beforeValue?: unknown; afterValue?: unknown; detail?: string; occurredAt: string }
-export interface ShipmentInput { customerProductId?: string; date: string; productId: string; variantId?: string; imageId?: string | undefined; quantity: number; boxCount: number; remark?: string | undefined; latestShipTime: string }
+export interface ShipmentInput { shipmentType?: ShipmentType; fba?: FbaLine | null; customerProductId?: string; date: string; productId: string; variantId?: string; imageId?: string | undefined; quantity: number; boxCount: number; remark?: string | undefined; latestShipTime: string }
 export interface PendingProductInput { productName: string; imageId?: string | undefined; expectedQuantity: number; remark?: string | undefined; expectedCompletionDate: string }
 
 export async function loadDashboardSummary(): Promise<DashboardSummary> {
@@ -86,6 +97,9 @@ function qs(filters: Record<string, string | number | undefined>) {
   return search.size ? `?${search}` : ''
 }
 export const dashboardApi = {
+  createFbaBatch: (details: BatchDetails, scope: string, items: ShipmentInput[], requestKey: string) => apiRequest<FbaBatch>('/v1/dashboard-maintenance/fba-batches', { method: 'POST', headers: { 'Idempotency-Key': requestKey }, body: JSON.stringify({ details, scope, items }) }),
+  addFbaItems: (batch: FbaBatch, scope: string, items: ShipmentInput[], requestKey: string) => apiRequest<FbaBatch>(`/v1/dashboard-maintenance/fba-batches/${batch.id}/items`, { method: 'POST', headers: { 'Idempotency-Key': requestKey }, body: JSON.stringify({ version: batch.version, scope, items }) }),
+  updateFbaBatch: (batch: FbaBatch, details: BatchDetails) => apiRequest<FbaBatch>(`/v1/dashboard-maintenance/fba-batches/${batch.id}`, { method: 'PUT', body: JSON.stringify({ details, version: batch.version }) }),
   productionProducts: (filters: { keyword: string; from: string; to: string; page: number; size: number }) => apiRequest<Page<HomePendingProduct>>(`/v1/dashboard/production-products${qs(filters)}`),
   dispatch: (id: string, version: number, requestKey: string) => apiRequest<ShipmentDispatch>(`/v1/shipping/today-shipments/${encodeURIComponent(id)}/dispatch`, { method: 'POST', headers: { 'Idempotency-Key': requestKey }, body: JSON.stringify({ version }) }),
   statistics: (filters: { from: string; to: string; keyword: string; page: number; size: number; orderId?: string }) => apiRequest<ShipmentStatistics>(`/v1/shipping/statistics${qs(filters)}`),

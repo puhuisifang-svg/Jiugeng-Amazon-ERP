@@ -8,9 +8,14 @@ import java.time.format.DateTimeFormatter;
 final class LabelFileName {
     private LabelFileName() {}
     static String carton(String date, BigDecimal quantity, String unit, String product) {
-        String prefix = LocalDate.parse(date).format(DateTimeFormatter.ofPattern("MM-dd")) + "-"
+        return carton(date, quantity, unit, product, "MMdd", "-外箱标.pdf");
+    }
+    static String legacyCarton(String date, BigDecimal quantity, String unit, String product) {
+        return carton(date, quantity, unit, product, "MM-dd", "-外箱标_100x100.pdf");
+    }
+    private static String carton(String date, BigDecimal quantity, String unit, String product, String pattern, String suffix) {
+        String prefix = LocalDate.parse(date).format(DateTimeFormatter.ofPattern(pattern)) + "-"
             + quantity.stripTrailingZeros().toPlainString() + safe(unit == null || unit.equals("SET") ? "套" : unit) + "-";
-        String suffix = "-外箱标_100x100.pdf";
         String name = safe(product);
         // Keep names valid on Windows/macOS and below common 255-byte filesystem limits.
         while (!name.isEmpty() && ((prefix + name + suffix).length() > 200

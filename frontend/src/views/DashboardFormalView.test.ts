@@ -33,7 +33,7 @@ describe('DashboardView in formal mode', () => {
       }
       const homeCalls = fetchMock.mock.calls.length
       const purchaseCalls = vi.mocked(purchaseManagementApi.page).mock.calls.length
-      await wrapper.get('.page-actions button').trigger('click')
+      await wrapper.get('.dashboard-refresh').trigger('click')
       await flushPromises()
       expect(fetchMock).toHaveBeenCalledTimes(homeCalls + 3)
       expect(purchaseManagementApi.page).toHaveBeenCalledTimes(purchaseCalls + 1)
@@ -71,9 +71,9 @@ describe('DashboardView in formal mode', () => {
     expect(fetchMock.mock.calls[3]?.[0]).toContain('/v1/products/p1')
     expect(wrapper.text()).toContain('今日发货 11')
     expect(wrapper.text()).toContain('1,200 套')
-    expect(wrapper.text()).toContain('仅展示前 10 条')
-    expect(wrapper.text()).toContain('当日安排，不代表已确认出库')
-    expect(wrapper.findAll('th').map(th => th.text())).toEqual(['', '发货 / 最晚日期', '产品图片', '产品名称 / SKU', '发货数量', '发货箱数', '备注', '标签 / 说明书'])
+    expect(wrapper.text()).toContain('更多记录请前往管理页查看')
+    expect(wrapper.text()).not.toContain('发货安排不代表已确认发运')
+    expect(wrapper.findAll('.shipment-lane')).toHaveLength(2)
     wrapper.unmount()
   })
 })

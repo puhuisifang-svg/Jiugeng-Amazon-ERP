@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest'
-import { PDFDocument, degrees, rgb } from 'pdf-lib'
+import { PDFDocument, PDFArray, PDFRawStream, decodePDFRawStream, degrees, rgb } from 'pdf-lib'
 import { ensurePrintable, imagesToPdf, loadPdf, MM, overlayPdf, pageGroups, splitPdf, squareLabels } from './pdfTools'
 const png = Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64'))
 async function fixture() {
@@ -48,6 +48,35 @@ describe('browser PDF tools', () => {
     expect(doc.getPage(1).getRotation().angle).toBe(90)
     expect(doc.getPage(1).node.Resources()?.toString()).toContain('/Image')
     expect(doc.getPage(0).node.Resources()?.toString()).not.toContain('/Image')
+  })
+  it('exports filled rectangles without a raster fringe or stroke, preserving hollow outlines and layer order', async () => {
+    const source = await PDFDocument.create(); source.addPage([306,432])
+    const rectangle = { x:.1,y:.1,width:.35,height:.09,color:'#ffffff',filled:true }
+    const out = await PDFDocument.load(await overlayPdf(await source.save(), [
+      {page:0,png}, {page:0,rectangle}, {page:0,png},
+      {page:0,rectangle:{...rectangle,color:'#ff0000',filled:false}},
+    ]))
+    const contents = out.getPage(0).node.Contents()
+    if (!(contents instanceof PDFArray)) throw new Error('Missing PDF content streams')
+    const operators = Array.from({length:contents.size()}, (_, i) => {
+      const stream = out.context.lookup(contents.get(i))
+      if (!(stream instanceof PDFRawStream)) throw new Error('Expected a saved PDF stream')
+      return Buffer.from(decodePDFRawStream(stream).decode()).toString()
+    }).join('\n')
+    const filled = operators.indexOf('1 1 1 rg'), outline = operators.indexOf('1 0 0 RG')
+    expect(operators.slice(0, filled)).toContain(' Do')
+    const between = operators.slice(filled, outline)
+    expect(between).toContain('\nf\n')
+    expect(between).not.toMatch(/\n(?:S|B|b)\n/)
+    expect(between).toContain(' Do')
+    expect(operators.slice(outline)).toContain('\nS\n')
+  })
+  it.each([0,90,180,270])('keeps a vector rectangle inside the rotated crop-box coordinate system (%s degrees)', async rotation => {
+    const source=await PDFDocument.create();const page=source.addPage([306,432]);page.setCropBox(10,20,280,380);page.setRotation(degrees(rotation))
+    const out=await PDFDocument.load(await overlayPdf(await source.save(),[{page:0,rectangle:{x:.1,y:.1,width:.35,height:.09,color:'#ffffff',filled:true}}]))
+    expect(out.getPage(0).getCropBox()).toEqual({x:10,y:20,width:280,height:380})
+    expect(out.getPage(0).getRotation().angle).toBe(rotation)
+    expect(out.getPage(0).node.Resources()?.toString()).not.toContain('/Image')
   })
   it('rejects corrupt files and refuses to silently lose interactive fields', async () => {
     await expect(loadPdf(new Uint8Array([1,2,3]))).rejects.toThrow('PDF无法读取')

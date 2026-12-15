@@ -25,7 +25,7 @@ final class LabelTypes {
     record Batch(@NotNull @Size(min=1,max=50) List<@Valid Entry> items,
                  @NotBlank @Pattern(regexp="[a-zA-Z0-9-]{1,36}") String requestKey) {}
     record Snapshot(Entry entry,String customerId,String customerName,java.math.BigDecimal quantity,int boxes,
-                    String unit,String shipDate,String customerProductId,Template template) {
+                    String unit,String shipDate,String customerProductId,Template template,String fileName) {
         int pages() { return template.config().singlePage()?1:boxes; }
     }
     record Draft(String shipmentId,long shipmentVersion,String customerId,String customerName,String productName,

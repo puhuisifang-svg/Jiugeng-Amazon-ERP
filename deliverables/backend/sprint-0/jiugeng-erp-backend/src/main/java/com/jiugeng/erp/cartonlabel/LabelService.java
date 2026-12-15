@@ -113,7 +113,8 @@ class LabelService {
             pages+=t.config().singlePage()?1:s.boxes();if(pages>500)throw invalid("单次最多生成 500 张标签，请分批导出");
             Entry e=new Entry(raw.shipmentId(),raw.shipmentVersion(),raw.templateId(),raw.templateVersion(),clean(raw.productName()),
                 clean(raw.customerCode()),clean(raw.purchaser()),clean(raw.contractNo()),clean(raw.destination()),clean(raw.carrier()),clean(raw.trackingNo()));
-            result.add(new Snapshot(e,s.customerId(),s.customerName(),s.quantity(),s.boxes(),s.unit(),s.date(),s.cp(),t));
+            result.add(new Snapshot(e,s.customerId(),s.customerName(),s.quantity(),s.boxes(),s.unit(),s.date(),s.cp(),t,
+                LabelFileName.carton(s.date(),s.quantity(),s.unit(),e.productName())));
         }
         return result;
     }
@@ -122,7 +123,7 @@ class LabelService {
     byte[] templatePreview(Config config) {
         return pdf.render(List.of(new Snapshot(new Entry("preview",0,"preview",0,"合成产品 黑色 457cm x 20cm",
             "SYN2670","示例采购人","","示例收货地点","示例快递","SYN123456"),
-            "preview","示例客户",java.math.BigDecimal.valueOf(80),1,"套","2026-01-01","preview",new Template("preview","preview","预览",config,true,true,0))));
+            "preview","示例客户",java.math.BigDecimal.valueOf(80),1,"套","2026-01-01","preview",new Template("preview","preview","预览",config,true,true,0),null)));
     }
     @Transactional
     Export generate(Batch batch,AuthenticatedActor actor) {
@@ -147,7 +148,7 @@ class LabelService {
             var s=snapshots.get(i);
             var previousExports=jdbc.sql("SELECT export_id FROM carton_label_export_item WHERE shipment_id=:shipment AND export_id<>:id")
                 .param("shipment",s.entry().shipmentId()).param("id",id).query(String.class).list();
-            shipmentDocuments.attachCartonLabel(id,s.entry().shipmentId(),s.customerProductId(),LabelFileName.carton(s.shipDate(),s.quantity(),s.unit(),s.entry().productName()),documents.get(i),previousExports,actor);
+            shipmentDocuments.attachCartonLabel(id,s.entry().shipmentId(),s.customerProductId(),s.fileName(),documents.get(i),previousExports,actor);
         }
         audit.record(new AuditTrail.BusinessOperation(actor.userId(),actor.loginName(),actor.displayName(),"CARTON_LABEL_EXPORT","CARTON_LABEL",id,true,null,
             Map.of("pages",pages,"records",snapshots.size()),"生成外箱标 PDF；采购人及物流信息仅存业务快照，不写审计正文"));
@@ -156,10 +157,12 @@ class LabelService {
     private static final String EXPORT_SELECT = "SELECT e.id,e.page_count,e.created_at,MIN(i.snapshot) AS snapshot,COUNT(*) AS records FROM carton_label_export e JOIN carton_label_export_item i ON i.export_id=e.id ";
     private static final String EXPORT_GROUP = " GROUP BY e.id,e.page_count,e.created_at ";
     private Export exportRow(ResultSet r,int n) throws SQLException {
-        String id=r.getString("id"), name="外箱标_100x100_"+id.substring(0,8)+".pdf";
+        var s=decode(r.getString("snapshot"),Snapshot.class);
+        // New exports freeze the name; snapshots without it retain the original download convention.
+        boolean legacy=s.fileName()==null;
+        String id=r.getString("id"), name=(legacy?"外箱标_100x100_":"外箱标_")+id.substring(0,8)+".pdf";
         if(r.getInt("records")==1) {
-            var s=decode(r.getString("snapshot"),Snapshot.class);
-            name=LabelFileName.carton(s.shipDate(),s.quantity(),s.unit(),s.entry().productName());
+            name=legacy?LabelFileName.legacyCarton(s.shipDate(),s.quantity(),s.unit(),s.entry().productName()):s.fileName();
         }
         return new Export(id,r.getInt("page_count"),r.getTimestamp("created_at").toInstant().toString(),name);
     }

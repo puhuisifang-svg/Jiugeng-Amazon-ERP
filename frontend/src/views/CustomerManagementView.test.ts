@@ -29,6 +29,23 @@ beforeEach(() => {
 })
 
 describe('客户管理', () => {
+  it('shows customer card contacts, the actual default shipping address and optional addresses',async()=>{
+    mocks.list.mockResolvedValue(page([{...customer,contactPerson:'合成联系人',phone:'13800000000',wechatId:'synthetic-wechat',remark:'第一行备注\n第二行备注',address:'旧摘要地址',addresses:[{contactPerson:'备用收货人',phone:'',address:'合成备用地址',defaultAddress:false},{contactPerson:'默认收货人',phone:'13900000000',address:'合成默认地址',defaultAddress:true}]}]))
+    const w=render();await flushPromises();const card=w.get('.customer-info-card')
+    expect(card.get('h2').text()).toBe('合成客户');expect(card.text()).toContain('默认客户')
+    expect(card.get('a[href^="tel:"]').attributes('href')).toBe('tel:13800000000')
+    expect(card.get('.customer-card-address>p:last-of-type').text()).toBe('合成默认地址')
+    expect(card.text()).not.toContain('旧摘要地址');expect(card.get('details').text()).toContain('合成备用地址')
+    expect(card.get('.customer-card-note').text()).toContain('第一行备注\n第二行备注');expect(mocks.save).not.toHaveBeenCalled();w.unmount()
+  })
+  it('keeps card failure, loading and empty states distinct',async()=>{
+    let complete!:(value:unknown)=>void;mocks.list.mockReturnValueOnce(new Promise(resolve=>complete=resolve))
+    const w=render();expect(w.get('.customer-directory').text()).toContain('正在加载');expect(w.text()).not.toContain('暂无符合条件')
+    complete(page([]));await flushPromises();expect(w.text()).toContain('暂无符合条件')
+    mocks.list.mockRejectedValueOnce(new Error('合成加载失败'));await w.get('form.filter-bar').trigger('submit');await flushPromises()
+    expect(w.get('.customer-directory').text()).toContain('加载失败');expect(w.get('.customer-directory').text()).not.toContain('暂无符合条件');w.unmount()
+  })
+
   it('enables export fields and deep-links to the company-name input',async()=>{
     const input={...customer,exportEnabled:true,exportProfile:{name:'合成出口公司',prefix:'SYN',address:'合成地址',phone:'',fax:''}};
     mocks.get.mockResolvedValue(input);mocks.routeQuery={editCustomer:'c1',section:'export'};HTMLElement.prototype.scrollIntoView=vi.fn();
@@ -59,26 +76,29 @@ describe('客户管理', () => {
   it('edits invoice details and selects the default customer without exposing them in list rows', async () => {
     mocks.list.mockResolvedValue(page([{ ...customer, defaultCustomer: false }]))
     const wrapper = render(); await flushPromises()
-    await wrapper.findAll('tbody button').find(button => button.text() === '设为默认')!.trigger('click'); await flushPromises()
+    await wrapper.findAll('.customer-info-card button').find(button => button.text() === '设为默认')!.trigger('click'); await flushPromises()
     expect((wrapper.get('dialog input[type="checkbox"]').element as HTMLInputElement).checked).toBe(true)
-    const field = (label: string) => wrapper.findAll('dialog label').find(item => item.text().startsWith(label))!.get('input')
+    await wrapper.findAll('.customer-entry-add').find(b=>b.text()==='添加发票抬头')!.trigger('click');await flushPromises()
+    const field = (label: string) => wrapper.findAll('.customer-entry-dialog label').find(item => item.text().startsWith(label))!.get('input')
     await field('开票抬头').setValue('合成发票抬头'); await field('纳税人识别号').setValue('SYN-TAX')
     await field('开户银行').setValue('合成银行'); await field('银行账号').setValue('SYN-ACCOUNT')
+    await wrapper.get('#customer-entry-form').trigger('submit');await flushPromises();expect(mocks.save).not.toHaveBeenCalled()
     await wrapper.get('dialog form').trigger('submit'); await flushPromises()
     expect(mocks.save).toHaveBeenCalledWith('c1', expect.objectContaining({ defaultCustomer: true, invoiceTitle: '合成发票抬头', taxNumber: 'SYN-TAX', bankName: '合成银行', bankAccount: 'SYN-ACCOUNT', version: 2 }))
-    expect(wrapper.get('tbody').text()).not.toContain('SYN-ACCOUNT'); wrapper.unmount()
+    expect(wrapper.get('.customer-info-card').text()).not.toContain('SYN-ACCOUNT'); wrapper.unmount()
   })
   it('adds and removes independent titles without changing the list row before saving', async () => {
     const first = { invoiceTitle: '合成甲', taxNumber: 'A', registeredAddress: '', registeredPhone: '', bankName: '', bankAccount: '' }
     mocks.list.mockResolvedValue(page([{ ...customer, invoiceTitles: [first] }]))
     const wrapper = render(); await flushPromises()
-    await wrapper.get('tbody button').trigger('click'); await flushPromises()
+    await wrapper.get('.customer-card-edit').trigger('click'); await flushPromises()
     await wrapper.findAll('dialog button').find(b => b.text() === '添加发票抬头')!.trigger('click')
-    expect(wrapper.findAll('.customer-title-card')).toHaveLength(2)
-    const second = wrapper.findAll('.customer-title-card')[1]!
-    await second.findAll('input')[0]!.setValue('合成乙')
-    await second.findAll('input')[1]!.setValue('B')
-    await wrapper.findAll('.customer-title-card')[0]!.get('button').trigger('click')
+    expect(wrapper.findAll('.customer-invoice-summary')).toHaveLength(1)
+    await wrapper.get('#customer-entry-form input').setValue('合成乙')
+    await wrapper.findAll('#customer-entry-form input')[1]!.setValue('B')
+    await wrapper.get('#customer-entry-form').trigger('submit');await flushPromises()
+    expect(wrapper.findAll('.customer-invoice-summary')).toHaveLength(2)
+    await wrapper.findAll('.customer-invoice-summary')[0]!.get('.customer-entry-remove').trigger('click')
     await wrapper.get('dialog form').trigger('submit'); await flushPromises()
     expect(mocks.save).toHaveBeenCalledWith('c1', expect.objectContaining({
       invoiceTitles: [expect.objectContaining({ invoiceTitle: '合成乙', taxNumber: 'B' })],
@@ -107,12 +127,12 @@ describe('客户管理', () => {
     wrapper.unmount()
   })
 
-  it('lists customers with fixed actions, search and pagination; read-only users cannot edit', async () => {
+  it('lists customer cards with search and pagination; read-only users cannot edit', async () => {
     mocks.list.mockResolvedValue(page([customer], 21)); mocks.canAccess.mockReturnValue(false)
     const wrapper = render(); await flushPromises()
-    expect(wrapper.text()).toContain('合成客户'); expect(wrapper.get('thead .customer-actions').text()).toBe('操作')
+    expect(wrapper.text()).toContain('合成客户'); expect(wrapper.findAll('.customer-info-card')).toHaveLength(1); expect(wrapper.find('.data-table').exists()).toBe(false)
     expect(wrapper.find('.material-toolbar button').exists()).toBe(false)
-    expect(wrapper.findAll('tbody button')).toHaveLength(0)
+    expect(wrapper.findAll('.customer-info-card button')).toHaveLength(0); expect(wrapper.get('.customer-card-actions').text()).toContain('客户商品')
     await wrapper.get('input[placeholder*="1688"]').setValue('buyer')
     await wrapper.get('form.filter-bar').trigger('submit'); await flushPromises()
     expect(mocks.list).toHaveBeenLastCalledWith(expect.objectContaining({ q: 'buyer', page: 0 }))
@@ -143,12 +163,12 @@ describe('客户管理', () => {
   })
   it('allows deliberate discard and preserves version on editing', async () => {
     const wrapper = render(); await flushPromises()
-    await wrapper.get('tbody button').trigger('click'); await flushPromises()
+    await wrapper.get('.customer-card-edit').trigger('click'); await flushPromises()
     await wrapper.get('dialog input[required]').setValue('修改合成客户')
     await wrapper.get('dialog [aria-label="关闭表单"]').trigger('click'); await flushPromises()
     await wrapper.get('.unsaved-discard').trigger('click')
     expect(wrapper.find('dialog').exists()).toBe(false); expect(mocks.save).not.toHaveBeenCalled()
-    await wrapper.get('tbody button').trigger('click'); await flushPromises()
+    await wrapper.get('.customer-card-edit').trigger('click'); await flushPromises()
     await wrapper.get('dialog form').trigger('submit'); await flushPromises()
     expect(mocks.save).toHaveBeenCalledWith('c1', expect.objectContaining({ name: '合成客户', version: 2 }))
     wrapper.unmount()
@@ -204,25 +224,26 @@ describe('客户管理', () => {
 })
 
 it('maintains multiple delivery addresses independently and reassigns the default after removal', async()=>{
- const addresses=[{contactPerson:'合成甲',phone:'SYN-A',address:'合成地址甲',defaultAddress:true}]
+ const addresses=[{contactPerson:'合成甲',phone:'13800000000',address:'合成地址甲',defaultAddress:true}]
  mocks.list.mockResolvedValue(page([{...customer,addresses}]))
- const w=render();await flushPromises();await w.get('tbody button').trigger('click');await flushPromises()
+ const w=render();await flushPromises();await w.get('.customer-card-edit').trigger('click');await flushPromises()
  await w.findAll('dialog button').find(b=>b.text()==='添加收货地址')!.trigger('click')
- const cards=w.findAll('fieldset').filter(c=>c.find('legend').exists()&&c.get('legend').text().startsWith('地址'))
- expect(cards).toHaveLength(2)
- await cards[1]!.findAll('input')[0]!.setValue('合成乙');await cards[1]!.findAll('input')[1]!.setValue('SYN-B');await cards[1]!.findAll('input')[2]!.setValue('合成地址乙')
- await cards[0]!.findAll('button').find(b=>b.text()==='移除地址')!.trigger('click')
+ expect(w.findAll('.customer-address-summary')).toHaveLength(1)
+ await w.findAll<HTMLInputElement>('#customer-entry-form input')[0]!.setValue('合成乙');await w.findAll<HTMLInputElement>('#customer-entry-form input')[1]!.setValue('13900000000');await w.get('#customer-entry-form label.customer-entry-wide textarea').setValue('合成地址乙')
+ await w.get('#customer-entry-form').trigger('submit');await flushPromises()
+ expect(w.findAll('.customer-address-summary')).toHaveLength(2)
+ await w.findAll('.customer-address-summary')[0]!.get('.customer-entry-remove').trigger('click')
  await w.get('dialog form').trigger('submit');await flushPromises()
- expect(mocks.save).toHaveBeenCalledWith('c1',expect.objectContaining({addresses:[{contactPerson:'合成乙',phone:'SYN-B',address:'合成地址乙',defaultAddress:true}]}))
+ expect(mocks.save).toHaveBeenCalledWith('c1',expect.objectContaining({addresses:[{contactPerson:'合成乙',phone:'13900000000',address:'合成地址乙',defaultAddress:true}]}))
  expect(addresses).toHaveLength(1);expect(addresses[0]?.address).toBe('合成地址甲');w.unmount()
 })
 
 it('recognizes pasted address text and hides customer status while keeping contact fields before 1688',async()=>{
- const w=render();await flushPromises();await w.get('tbody button').trigger('click');await flushPromises()
+ const w=render();await flushPromises();await w.get('.customer-card-edit').trigger('click');await flushPromises()
  const labels=w.findAll('dialog label').map(l=>l.text());expect(labels.some(t=>t==='状态启用停用')).toBe(false);expect(labels.findIndex(t=>t==='联系人')).toBeLessThan(labels.findIndex(t=>t==='1688账号'))
  await w.findAll('dialog button').find(b=>b.text()==='添加收货地址')!.trigger('click')
  const input=w.get('.address-recognition textarea');await input.trigger('paste',{clipboardData:{getData:()=> '测试市合成路6号C栋2楼，测试甲,13800000000'}})
- const fields=w.get('.customer-address-card').findAll('input');expect(fields[0]!.element.value).toBe('测试甲');expect(fields[1]!.element.value).toBe('13800000000');expect(fields[2]!.element.value).toBe('测试市合成路6号C栋2楼')
+ const fields=w.findAll<HTMLInputElement>('#customer-entry-form input');expect(fields[0]!.element.value).toBe('测试甲');expect(fields[1]!.element.value).toBe('13800000000');expect(w.get<HTMLTextAreaElement>('#customer-entry-form label.customer-entry-wide textarea').element.value).toBe('测试市合成路6号C栋2楼')
  expect(w.text()).toContain('上传微信名片');w.unmount()
 })
 
@@ -319,4 +340,35 @@ it('clears selection when customer or search changes, denies stale selections an
  await w.get('form.filter-bar').trigger('submit');await flushPromises();expect(w.text()).not.toContain('已勾选');w.unmount()
  mocks.canAccess.mockImplementation((caps:string[])=>!caps.includes('orders.write'))
  const reader=render('products');await flushPromises();expect(reader.find('.customer-batch-order').exists()).toBe(false);expect(reader.find('.tree-check input').exists()).toBe(false);reader.unmount()
+})
+
+it('keeps cancelled entry drafts separate and preserves other invoice fields',async()=>{
+ const invoice={invoiceTitle:'原抬头',taxNumber:'SYN-TAX',registeredAddress:'注册地址',registeredPhone:'0592-1234567',bankName:'合成银行',bankAccount:'SYN-ACCOUNT'}
+ mocks.list.mockResolvedValue(page([{...customer,invoiceTitles:[invoice]}]))
+ const w=render();await flushPromises();await w.get('.customer-card-edit').trigger('click');await flushPromises();await w.get('.customer-invoice-summary .customer-detail-edit').trigger('click');await flushPromises()
+ await w.get('#customer-entry-form input').setValue('未确认改名')
+ await w.get('.customer-entry-dialog [aria-label="关闭"]').trigger('click');await flushPromises();expect(w.get('[role=alertdialog]').text()).toContain('放弃')
+ await w.get('.unsaved-keep').trigger('click');await flushPromises();expect(w.get<HTMLInputElement>('#customer-entry-form input').element.value).toBe('未确认改名')
+ await w.get('.customer-entry-dialog [aria-label="关闭"]').trigger('click');await flushPromises();await w.get('.unsaved-discard').trigger('click');await flushPromises()
+ expect(w.find('.customer-entry-dialog').exists()).toBe(false);expect(w.get('.customer-invoice-summary').text()).toContain('原抬头');expect(mocks.save).not.toHaveBeenCalled()
+ await w.get('.customer-invoice-summary .customer-detail-edit').trigger('click');await flushPromises();await w.get('#customer-entry-form input').setValue('确认改名')
+ expect(mocks.leave.mock.calls[0]![0]()).toBe(false);await flushPromises();await w.get('.unsaved-keep').trigger('click');await flushPromises()
+ await w.get('#customer-entry-form').trigger('submit');await flushPromises();await w.get('.customer-dialog form').trigger('submit');await flushPromises()
+ expect(mocks.save).toHaveBeenCalledWith('c1',expect.objectContaining({invoiceTitles:[{...invoice,invoiceTitle:'确认改名'}]}));expect(invoice.invoiceTitle).toBe('原抬头');w.unmount()
+})
+it('preserves exactly one default in address card drafts and persists only on customer save',async()=>{
+ const addresses=[{contactPerson:'甲',phone:'',address:'地址甲',defaultAddress:true},{contactPerson:'乙',phone:'',address:'地址乙',defaultAddress:false}]
+ mocks.list.mockResolvedValue(page([{...customer,addresses}]))
+ const w=render();await flushPromises();await w.get('.customer-card-edit').trigger('click');await flushPromises()
+ await w.findAll('.customer-address-summary')[1]!.findAll('button').find(b=>b.text()==='设为默认地址')!.trigger('click')
+ expect(w.findAll('.customer-address-summary.is-default')).toHaveLength(1);expect(w.get('.customer-address-summary.is-default').text()).toContain('乙');expect(mocks.save).not.toHaveBeenCalled()
+ await w.get('.customer-address-summary.is-default .customer-detail-edit').trigger('click');await flushPromises();await w.get('#customer-entry-form label.customer-entry-wide textarea').setValue('地址乙更新')
+ await w.get('#customer-entry-form').trigger('submit');await flushPromises();await w.get('.customer-dialog form').trigger('submit');await flushPromises()
+ expect(mocks.save).toHaveBeenCalledWith('c1',expect.objectContaining({addresses:[{...addresses[0],defaultAddress:false},{...addresses[1],address:'地址乙更新',defaultAddress:true}]}));expect(addresses[0]!.defaultAddress).toBe(true);w.unmount()
+})
+it('blocks parent save and opens incomplete historical card fields for correction',async()=>{
+ mocks.list.mockResolvedValue(page([{...customer,addresses:[{contactPerson:'甲',phone:'',address:'',defaultAddress:true}]}]))
+ const w=render();await flushPromises();await w.get('.customer-card-edit').trigger('click');await flushPromises();await w.get('.customer-dialog form').trigger('submit');await flushPromises()
+ expect(mocks.save).not.toHaveBeenCalled();expect(w.get('.customer-entry-dialog').attributes('aria-label')).toBe('编辑收货地址')
+ await w.get('#customer-entry-form').trigger('submit');await flushPromises();expect(w.get('#customer-entry-form [role=alert]').text()).toContain('请填写详细地址');w.unmount()
 })

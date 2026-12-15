@@ -3,13 +3,14 @@ import CustomerProductGroupTable from '@/components/CustomerProductGroupTable.vu
 import CustomerOrderEditor from '@/components/CustomerOrderEditor.vue'
 import { ordersApi, type OrderInput } from '@/api/orders'
 import { createRequestId } from '@/utils/requestId'
-import RowMoreActions from '@/components/RowMoreActions.vue'
+import CustomerInfoCard from '@/components/CustomerInfoCard.vue'
 import '@/styles/businessWorkbench.css'
 import UnsavedChangesDialog from '@/components/UnsavedChangesDialog.vue'
 import CustomerCustomsFields from '@/components/CustomerCustomsFields.vue'
 import { blankCustoms, customsInput, type CustomsProfile } from '@/api/customs'
 import { vPhone } from '@/directives/phone'
-import AddressRecognition from '@/components/AddressRecognition.vue'
+import CustomerEntryEditor from '@/components/CustomerEntryEditor.vue'
+import {validChinaPhone,PHONE_MESSAGE} from '@/utils/chinaPhone'
 import SingleFileUpload from '@/components/SingleFileUpload.vue'
 import AuthenticatedCatalogImage from '@/components/AuthenticatedCatalogImage.vue'
 import {catalogApi} from '@/api/catalog'
@@ -19,8 +20,8 @@ import CustomerSkuPicker from '@/components/CustomerSkuPicker.vue'
 import ListPagination from '@/components/ListPagination.vue'
 const listSize = ref(20)
 import { computed, nextTick, reactive, ref, watch } from 'vue'
-import { onBeforeRouteLeave, onBeforeRouteUpdate, RouterLink, useRoute } from 'vue-router'
-import { customersApi, customerAddresses, type Customer, type CustomerInput, type CustomerProduct, type CustomerProductInput, type CustomerProductGroup, type CustomerStatus, type InvoiceTitle } from '@/api/customers'
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute } from 'vue-router'
+import { customersApi, customerAddresses, type Customer, type CustomerInput, type CustomerProduct, type CustomerProductInput, type CustomerProductGroup, type CustomerStatus, type InvoiceTitle, type CustomerAddress } from '@/api/customers'
 import { type SkuListItemDto } from '@/api/domain'
 import { session } from '@/state/session'
 import AccessDialog from '@/components/AccessDialog.vue'
@@ -57,12 +58,46 @@ const opened = ref(false), discard = ref(false), editingId = ref<string>()
 const dialog = ref<HTMLDialogElement>()
 const selectionSummary = ref(''), initial = ref('')
 const blankTitle = (): InvoiceTitle => ({ invoiceTitle: '', taxNumber: '', registeredAddress: '', registeredPhone: '', bankName: '', bankAccount: '' })
-const titleFields = [['invoiceTitle', '开票抬头', 200], ['taxNumber', '纳税人识别号', 64], ['registeredAddress', '注册地址', 500], ['registeredPhone', '注册电话', 32], ['bankName', '开户银行', 200], ['bankAccount', '银行账号', 64]] as const
 const blankExportProfile=()=>({name:'',prefix:'',address:'',phone:'',fax:''})
 const exportNameInput=ref<HTMLInputElement>()
-const blankCustomer = (): CustomerInput => ({ exportEnabled:false,exportProfile:blankExportProfile(),wechatImageId: '', addresses: [], invoiceTitles: [blankTitle()], name: '', account1688: '', contactPerson: '', phone: '', wechatId: '', invoiceTitle: '', taxNumber: '', registeredAddress: '', registeredPhone: '', bankName: '', bankAccount: '', defaultCustomer: false, address: '', remark: '', status: 'ACTIVE', version: undefined })
+const blankCustomer = (): CustomerInput => ({ exportEnabled:false,exportProfile:blankExportProfile(),wechatImageId: '', addresses: [], invoiceTitles: [], name: '', account1688: '', contactPerson: '', phone: '', wechatId: '', invoiceTitle: '', taxNumber: '', registeredAddress: '', registeredPhone: '', bankName: '', bankAccount: '', defaultCustomer: false, address: '', remark: '', status: 'ACTIVE', version: undefined })
 const blankProduct = (): CustomerProductInput => ({ customs: blankCustoms(), skuCode: '', customerId: '', productId: '', variantId: '', supplyPrice: '', priceUnit: '件', customerProductCode: '', requirements: '', status: 'ACTIVE', version: undefined })
 const customerForm = reactive(blankCustomer()), productForm = reactive(blankProduct())
+const entryEditor=ref<{kind:'invoice'|'address';index:number;value:InvoiceTitle|CustomerAddress}>()
+const entryDialog=ref<InstanceType<typeof CustomerEntryEditor>>()
+function editEntry(kind:'invoice'|'address',index=-1){
+  if(saving.value||!writable.value||entryEditor.value)return
+  if(index<0&&(kind==='invoice'?customerForm.invoiceTitles?.length??0:customerForm.addresses?.length??0)>=50)return
+  const value=kind==='invoice'?(index<0?blankTitle():customerForm.invoiceTitles?.[index]):(index<0?{contactPerson:'',phone:'',address:'',defaultAddress:!customerForm.addresses?.length}:customerForm.addresses?.[index])
+  if(value)entryEditor.value={kind,index,value:{...value}}
+}
+function applyEntry(value:InvoiceTitle|CustomerAddress){
+  if(saving.value||!writable.value||!entryEditor.value)return
+  const {kind,index}=entryEditor.value
+  if(kind==='invoice'){
+    const list=customerForm.invoiceTitles??(customerForm.invoiceTitles=[])
+    if(index<0)list.push({...value as InvoiceTitle});else list[index]={...value as InvoiceTitle}
+  }else{
+    const list=customerForm.addresses??(customerForm.addresses=[]),entry={...value as CustomerAddress}
+    if(entry.defaultAddress)list.forEach(a=>a.defaultAddress=false)
+    if(index<0)list.push(entry);else list[index]=entry
+    if(list.length&&!list.some(a=>a.defaultAddress))list[0]!.defaultAddress=true
+  }
+  entryEditor.value=undefined;formError.value=''
+}
+function defaultAddress(index:number){if(!saving.value)customerForm.addresses?.forEach((a,i)=>a.defaultAddress=i===index)}
+function validateEntries(){
+  const titles=customerForm.invoiceTitles??[]
+  for(const [index,entry] of titles.entries()){
+    if(Object.values(entry).some(v=>v.trim())&&(!entry.invoiceTitle.trim()||!validChinaPhone(entry.registeredPhone))){
+      formError.value=!entry.invoiceTitle.trim()?'请填写开票抬头，或移除不用的信息。':PHONE_MESSAGE;editEntry('invoice',index);return false
+    }
+  }
+  for(const [index,entry] of (customerForm.addresses??[]).entries()){
+    if(!entry.address.trim()||!validChinaPhone(entry.phone)){formError.value=!entry.address.trim()?'请填写详细收货地址。':PHONE_MESSAGE;editEntry('address',index);return false}
+  }
+  return true
+}
 function removeAddress(index:number) {
   customerForm.addresses?.splice(index,1)
   if(customerForm.addresses?.length && !customerForm.addresses.some(a=>a.defaultAddress)) customerForm.addresses[0]!.defaultAddress=true
@@ -164,6 +199,7 @@ async function load() {
 function search() { selectedProducts.value=[];expandedGroups.value=[];page.value = 0; void load() }
 function turnPage(delta: number) { page.value += delta; void load() }
 async function open(item?: Customer | CustomerProduct) {
+  entryEditor.value=undefined
   productTab.value='basic';customsRow.value=0;editingId.value = item?.id; discard.value = false; formError.value = ''; success.value = ''
   Object.assign(customerForm, blankCustomer()); Object.assign(productForm, blankProduct())
   batchProducts.value=[];batchSaved.value=0;selectedSku.value = undefined; selectionSummary.value = ''; skuPickerOpen.value = false
@@ -177,19 +213,22 @@ async function open(item?: Customer | CustomerProduct) {
     Object.assign(customerForm, { exportEnabled:item.exportEnabled??false,exportProfile:{...blankExportProfile(),...item.exportProfile},wechatImageId: item.wechatImageId ?? '', addresses: customerAddresses(item), invoiceTitles: item.invoiceTitles?.map(t => ({ ...t })) ?? [{ ...blankTitle(), invoiceTitle: item.invoiceTitle ?? '', taxNumber: item.taxNumber ?? '', registeredAddress: item.registeredAddress ?? '', registeredPhone: item.registeredPhone ?? '', bankName: item.bankName ?? '', bankAccount: item.bankAccount ?? '' }], name: item.name, account1688: item.account1688, contactPerson: item.contactPerson,
       phone: item.phone, wechatId: item.wechatId, invoiceTitle: item.invoiceTitle ?? '', taxNumber: item.taxNumber ?? '', registeredAddress: item.registeredAddress ?? '', registeredPhone: item.registeredPhone ?? '', bankName: item.bankName ?? '', bankAccount: item.bankAccount ?? '', defaultCustomer: item.defaultCustomer ?? false, address: item.address, remark: item.remark, status: item.status, version: item.version })
   }
+  if(!isProduct.value)customerForm.invoiceTitles=(customerForm.invoiceTitles??[]).filter(entry=>Object.values(entry).some(value=>value.trim()))
   initial.value = snapshot(); opened.value = true
   await nextTick(); dialog.value?.showModal(); dialog.value?.querySelector<HTMLInputElement>('input')?.focus()
 }
 async function chooseDefault(item: Customer) { await open(item); customerForm.defaultCustomer = true }
-function close() { skuPickerOpen.value = false; dialog.value?.close(); opened.value = false; discard.value = false }
+function close() { entryEditor.value=undefined;skuPickerOpen.value = false; dialog.value?.close(); opened.value = false; discard.value = false }
 async function requestClose() {
   if (saving.value) return
+  if(entryEditor.value){entryDialog.value?.requestClose();return}
   if (snapshot() === initial.value) { close(); return }
   discard.value = true
 }
 function keepEditing() { discard.value = false }
 function escape() { if (discard.value) void keepEditing(); else void requestClose() }
 function guardNavigation() {
+  if(entryEditor.value){entryDialog.value?.requestClose();return false}
   if (!opened.value) return true
   if (saving.value) return false
   if (snapshot() !== initial.value) { void requestClose(); return false }
@@ -197,8 +236,9 @@ function guardNavigation() {
 }
 onBeforeRouteLeave(guardNavigation); onBeforeRouteUpdate(guardNavigation)
 async function save() {
-  if (saving.value || discard.value || !writable.value) return
+  if (saving.value || discard.value || entryEditor.value || !writable.value) return
   formError.value = ''; success.value = ''
+  if(!isProduct.value&&!validateEntries())return
   if (isProduct.value && (!productForm.customerId || (editingId.value ? !productForm.variantId : !batchProducts.value.length))) { formError.value = '请选择客户及具体 SKU。'; return }
   if (isProduct.value && productForm.supplyPrice !== '' && productForm.supplyPrice != null && !/^\d{1,12}(\.\d{1,2})?$/.test(String(productForm.supplyPrice))) { formError.value = '供货价须为非负金额，最多两位小数。'; return }
   if(isProduct.value && !editingId.value && batchProducts.value.some(row=>!row.form.priceUnit.trim() || (row.form.supplyPrice!=='' && row.form.supplyPrice!=null && !/^\d{1,12}(\.\d{1,2})?$/.test(String(row.form.supplyPrice))))){formError.value='请填写每项计价单位；供货价须为非负金额，最多两位小数。';return}
@@ -338,7 +378,7 @@ watch(()=>[props.kind,route.query.editCustomer,route.query.section],async()=>{
       </button>
     </form>
     <article
-      class="panel table-panel"
+      :class="isProduct ? 'panel table-panel' : 'customer-directory'"
       :aria-busy="loading"
     >
       <p
@@ -351,7 +391,7 @@ watch(()=>[props.kind,route.query.editCustomer,route.query.section],async()=>{
         v-else
         class="table-scroll"
       >
-        <TableViewport>
+        <TableViewport v-if="isProduct">
           <CustomerProductGroupTable
             v-if="isProduct"
             :groups="productGroups"
@@ -368,91 +408,22 @@ watch(()=>[props.kind,route.query.editCustomer,route.query.section],async()=>{
             @labels="showLegacyLabels=false;labelProduct=$event"
             @delete="requestDelete"
           />
-          <table
-            v-else
-            class="data-table"
-          >
-            <thead>
-              <tr v-if="!isProduct">
-                <th>客户名称</th><th>1688账号</th><th>联系人</th><th>手机号</th><th>微信</th><th>收货地址</th><th>备注</th><th>状态</th><th class="customer-actions">
-                  操作
-                </th>
-              </tr>
-            </thead>
-            <tbody v-if="!isProduct">
-              <tr
-                v-for="item in customerRows"
-                :key="item.id"
-              >
-                <td>
-                  {{ item.name }}<small
-                    v-if="item.defaultCustomer"
-                    class="customer-default-badge"
-                  >默认客户</small>
-                </td><td>{{ item.account1688 || '—' }}</td><td>{{ item.contactPerson || '—' }}</td><td>
-                  <a
-                    v-if="item.phone"
-                    :href="`tel:${encodeURIComponent(item.phone)}`"
-                  >{{ item.phone }}</a><span v-else>—</span>
-                </td><td>
-                  {{ item.wechatId || '—' }}<button
-                    v-if="item.wechatImageId"
-                    type="button"
-                    class="customer-wechat-link"
-                    @click="wechatPreview=item.wechatImageId"
-                  >
-                    查看名片
-                  </button>
-                </td><td class="customer-long-text">
-                  {{ item.address || '—' }}
-                </td><td class="customer-long-text business-note">
-                  {{ item.remark || '—' }}
-                </td><td>
-                  <span
-                    class="business-status"
-                    :data-state="item.status"
-                  >{{ item.status === 'ACTIVE' ? '启用' : '停用' }}</span>
-                </td>
-                <td class="customer-actions">
-                  <div class="customer-action-buttons">
-                    <button
-                      v-if="writable"
-                      type="button"
-                      @click="open(item)"
-                    >
-                      编辑
-                    </button><RowMoreActions
-                      v-if="writable"
-                      :label="`${item.name}更多操作`"
-                    >
-                      <button
-                        v-if="writable"
-                        type="button"
-                        @click="templateCustomer = item"
-                      >
-                        外箱标模板
-                      </button><button
-                        v-if="writable && item.status === 'ACTIVE' && !item.defaultCustomer"
-                        type="button"
-                        @click="chooseDefault(item)"
-                      >
-                        设为默认
-                      </button><RouterLink :to="{ path: '/customers/products', query: { customerId: item.id } }">
-                        客户商品
-                      </RouterLink>
-                    </RowMoreActions>
-                    <RouterLink
-                      v-if="!writable"
-                      :to="{ path: '/customers/products', query: { customerId: item.id } }"
-                    >
-                      客户商品
-                    </RouterLink>
-                  </div>
-                </td>
-              </tr>
-            </tbody>
-          </table>
         </TableViewport>
+        <div
+          v-else
+          class="customer-card-grid"
+        >
+          <CustomerInfoCard
+            v-for="item in customerRows"
+            :key="item.id"
+            :customer="item"
+            :writable="writable"
+            @edit="open"
+            @default="chooseDefault"
+            @templates="templateCustomer=$event"
+            @wechat="wechatPreview=$event"
+          />
+        </div>
       </div>
       <p
         v-if="!loading && !(isProduct ? productRows.length : customerRows.length)"
@@ -559,40 +530,55 @@ watch(()=>[props.kind,route.query.editCustomer,route.query.section],async()=>{
               :disabled="saving"
               placeholder="公司或客户名称"
             ></label>
-            <h3 class="form-wide">
-              开票信息（可维护多个抬头）
-            </h3>
-            <fieldset
-              v-for="(entry, index) in customerForm.invoiceTitles"
-              :key="index"
-              class="form-wide customer-title-card"
-              :disabled="saving"
-            >
-              <legend>抬头 {{ index + 1 }}</legend>
-              <label
-                v-for="[key, label, max] in titleFields"
-                :key="key"
-              >{{ label }}<input
-                v-model="entry[key]"
-                v-phone="key === 'registeredPhone' ? 'contact' : false"
-                :maxlength="max"
-              ></label>
-              <button
-                type="button"
-                class="secondary-button business-remove"
-                @click="customerForm.invoiceTitles?.splice(index, 1)"
+            <section class="form-wide customer-entry-section">
+              <div class="customer-entry-heading">
+                <h3>发票抬头 <span>{{ customerForm.invoiceTitles?.length??0 }}</span></h3><button
+                  type="button"
+                  class="customer-entry-add"
+                  :disabled="saving||(customerForm.invoiceTitles?.length??0)>=50"
+                  @click="editEntry('invoice')"
+                >
+                  添加发票抬头
+                </button>
+              </div>
+              <div
+                v-if="customerForm.invoiceTitles?.length"
+                class="customer-entry-cards"
               >
-                移除此抬头
-              </button>
-            </fieldset>
-            <button
-              type="button"
-              class="secondary-button form-wide"
-              :disabled="saving || (customerForm.invoiceTitles?.length ?? 0) >= 50"
-              @click="customerForm.invoiceTitles?.push(blankTitle())"
-            >
-              添加发票抬头
-            </button>
+                <article
+                  v-for="(entry,index) in customerForm.invoiceTitles"
+                  :key="index"
+                  class="customer-entry-card customer-invoice-summary"
+                >
+                  <h4>{{ entry.invoiceTitle||'待补充抬头名称' }}</h4><p>税号：{{ entry.taxNumber||'未填写' }}</p><p v-if="entry.bankName">
+                    {{ entry.bankName }}
+                  </p>
+                  <div class="customer-entry-actions">
+                    <button
+                      type="button"
+                      :disabled="saving"
+                      class="customer-detail-edit"
+                      @click="editEntry('invoice',index)"
+                    >
+                      编辑抬头
+                    </button><button
+                      type="button"
+                      :disabled="saving"
+                      class="customer-entry-remove"
+                      @click="customerForm.invoiceTitles?.splice(index,1)"
+                    >
+                      移除此抬头
+                    </button>
+                  </div>
+                </article>
+              </div>
+              <p
+                v-else
+                class="customer-entry-empty"
+              >
+                暂无发票抬头，需要开票时可添加。
+              </p>
+            </section>
             <h3 class="form-wide">
               联系信息
             </h3>          <label>联系人<input
@@ -651,60 +637,68 @@ watch(()=>[props.kind,route.query.editCustomer,route.query.section],async()=>{
                 :upload="uploadWechat"
               />
             </div>
-            <h3 class="form-wide">
-              收货地址 <small>可维护多个地址，订单可直接选用</small>
-            </h3>
-            <fieldset
-              v-for="(entry,index) in customerForm.addresses"
-              :key="index"
-              class="form-wide customer-title-card customer-address-card"
-              :disabled="saving"
-            >
-              <legend>地址 {{ index + 1 }}</legend>
-              <AddressRecognition
-                class="form-wide"
-                :disabled="saving"
-                @recognize="Object.assign(entry,$event)"
-              />
-              <label>联系人<input
-                v-model="entry.contactPerson"
-                maxlength="64"
-              ></label>
-              <label>联系电话<input
-                v-model="entry.phone"
-                v-phone
-                type="tel"
-                maxlength="32"
-              ></label>
-              <label class="form-wide">详细地址 *<input
-                v-model="entry.address"
-                required
-                maxlength="500"
-              ></label>
-              <div class="form-wide customer-address-actions">
-                <label><input
-                  type="radio"
-                  name="default-address"
-                  :checked="entry.defaultAddress"
-                  @change="customerForm.addresses?.forEach((a,i)=>a.defaultAddress=i===index)"
-                > 默认地址</label>
-                <button
+            <section class="form-wide customer-entry-section">
+              <div class="customer-entry-heading">
+                <h3>收货地址 <span>{{ customerForm.addresses?.length??0 }}</span></h3><button
                   type="button"
-                  class="customer-address-remove"
-                  @click="removeAddress(index)"
+                  class="customer-entry-add"
+                  :disabled="saving||(customerForm.addresses?.length??0)>=50"
+                  @click="editEntry('address')"
                 >
-                  移除地址
+                  添加收货地址
                 </button>
               </div>
-            </fieldset>
-            <button
-              type="button"
-              class="secondary-button form-wide"
-              :disabled="saving || (customerForm.addresses?.length ?? 0)>=50"
-              @click="customerForm.addresses?.push({contactPerson:'',phone:'',address:'',defaultAddress:!customerForm.addresses.length})"
-            >
-              添加收货地址
-            </button>
+              <div
+                v-if="customerForm.addresses?.length"
+                class="customer-entry-cards"
+              >
+                <article
+                  v-for="(entry,index) in customerForm.addresses"
+                  :key="index"
+                  class="customer-entry-card customer-address-summary"
+                  :class="{'is-default':entry.defaultAddress}"
+                >
+                  <div class="customer-entry-card-heading">
+                    <h4>{{ entry.contactPerson||'未填写收货人' }}</h4><span
+                      v-if="entry.defaultAddress"
+                      class="customer-entry-default-badge"
+                    >默认地址</span>
+                  </div><p>{{ entry.phone||'未填写联系电话' }}</p><p class="customer-entry-address-text">
+                    {{ entry.address||'待补充详细地址' }}
+                  </p>
+                  <div class="customer-entry-actions">
+                    <button
+                      type="button"
+                      :disabled="saving"
+                      class="customer-detail-edit"
+                      @click="editEntry('address',index)"
+                    >
+                      编辑地址
+                    </button><button
+                      v-if="!entry.defaultAddress"
+                      type="button"
+                      :disabled="saving"
+                      @click="defaultAddress(index)"
+                    >
+                      设为默认地址
+                    </button><button
+                      type="button"
+                      :disabled="saving"
+                      class="customer-entry-remove"
+                      @click="removeAddress(index)"
+                    >
+                      移除地址
+                    </button>
+                  </div>
+                </article>
+              </div>
+              <p
+                v-else
+                class="customer-entry-empty"
+              >
+                暂无收货地址，添加后可在订单中选用。
+              </p>
+            </section>
             <section class="form-wide customer-export-section">
               <div class="customer-export-heading">
                 <h3>境内发货人信息</h3><label class="customer-export-toggle"><span>是否境外出口</span><button
@@ -1007,6 +1001,16 @@ watch(()=>[props.kind,route.query.editCustomer,route.query.section],async()=>{
         </div>
       </form>
     </dialog>
+    <CustomerEntryEditor
+      v-if="entryEditor"
+      ref="entryDialog"
+      :kind="entryEditor.kind"
+      :value="entryEditor.value"
+      :is-new="entryEditor.index<0"
+      :busy="saving"
+      @apply="applyEntry"
+      @close="entryEditor=undefined"
+    />
     <UnsavedChangesDialog
       v-if="discard"
       @keep="discard = false"
@@ -1111,4 +1115,31 @@ small { display: block; margin-top: 6px; color: #68758c; }
 
 <style scoped>
 #app .business-dialog .customer-address-remove{display:inline-flex;align-items:center;justify-content:center;flex:none;width:auto;min-height:32px;padding:4px 12px;border:1px solid #edcbc7;border-radius:4px;background:#fff;color:#b42318;font-size:13px;line-height:20px;white-space:nowrap;cursor:pointer}#app .business-dialog .customer-address-remove:hover{background:#fff1f0;border-color:#d99b95}#app .business-dialog .customer-address-remove:focus-visible{outline:2px solid #b42318;outline-offset:2px}
+</style>
+
+<style scoped>
+.customer-directory{min-width:0}
+.customer-card-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));gap:12px;align-items:stretch}
+.customer-directory>.data-state{border:1px solid var(--line);border-radius:8px;background:var(--surface,#fff)}
+</style>
+
+<style scoped>
+.customer-entry-section{min-width:0}
+.customer-entry-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+.customer-entry-heading h3{display:flex;align-items:center;gap:8px;margin:0;font-size:14px;line-height:24px}
+.customer-entry-heading h3>span{padding:0 6px;border-radius:4px;background:#eef2f7;color:#6a7a90;font-size:12px;font-weight:400}
+.customer-entry-cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;align-items:stretch}
+.customer-entry-card{display:flex;flex-direction:column;gap:6px;min-width:0;padding:12px;border:1px solid #dfe6ef;border-radius:6px;background:#fafbfd}
+.customer-entry-card.is-default{border-color:#bedbc9;background:#fbfdfb}
+.customer-entry-card h4{margin:0;font-size:13px;line-height:1.6;overflow-wrap:anywhere}.customer-entry-card p{margin:0;color:#65758c;font-size:12px;line-height:1.6;overflow-wrap:anywhere;white-space:pre-wrap}
+.customer-entry-card .customer-entry-address-text{color:var(--ink)}
+.customer-entry-card-heading{display:flex;gap:8px;align-items:flex-start;justify-content:space-between}
+.customer-entry-default-badge{flex:none;border-radius:4px;background:#eaf5ee;color:#21834a;padding:2px 6px;font-size:12px}
+.customer-entry-actions{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:auto;padding-top:4px}
+#app .business-dialog .customer-entry-actions button,#app .business-dialog .customer-entry-add{width:auto;min-height:28px;padding:3px 7px;border:1px solid #d7e2f2;border-radius:4px;background:white;color:#2864c5;font-size:12px;line-height:20px;cursor:pointer}
+#app .business-dialog .customer-entry-add{min-height:32px;padding:4px 10px;font-size:13px}
+#app .business-dialog .customer-entry-actions .customer-entry-remove{margin-left:auto;border-color:transparent;background:transparent;color:#b42318}
+#app .business-dialog .customer-entry-actions button:disabled,#app .business-dialog .customer-entry-add:disabled{opacity:.5;cursor:not-allowed}
+.customer-entry-empty{margin:0;padding:12px;border:1px dashed var(--line);border-radius:6px;color:var(--muted);font-size:12px;line-height:1.6}
+@media(max-width:560px){.customer-entry-cards{grid-template-columns:minmax(0,1fr)}}
 </style>

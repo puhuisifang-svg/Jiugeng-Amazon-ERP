@@ -18,11 +18,14 @@ function paste(e:ClipboardEvent){const list=Array.from(e.clipboardData?.files??[
     @dragover.prevent
     @drop.prevent="add(Array.from($event.dataTransfer?.files??[]))"
   >
+    <div class="dev-upload-heading">
+      <strong>上传图片与文件</strong><span>拖放到此处，或聚焦后粘贴图片</span>
+    </div>
     <div class="dev-inline">
       <label>分类<select
         v-model="category"
         v-single-select
-        :disabled="busy"
+        :disabled="busy||disabled"
       ><option
         v-for="(label,key) in fileCategories"
         :key="key"
@@ -30,7 +33,7 @@ function paste(e:ClipboardEvent){const list=Array.from(e.clipboardData?.files??[
       >{{ label }}</option></select></label><label>款式<select
         v-model="styleId"
         v-single-select
-        :disabled="busy"
+        :disabled="busy||disabled"
       ><option value="">通用资料</option><option
         v-for="s in styles"
         :key="s.id"
@@ -43,7 +46,7 @@ function paste(e:ClipboardEvent){const list=Array.from(e.clipboardData?.files??[
         @change="select"
       ></label>
     </div><p class="dev-muted">
-      支持粘贴、拖放与多选。图片20MB，PDF 50MB，源稿200MB；源稿另传预览图。
+      图片 ≤20MB · PDF ≤50MB · 源稿 ≤200MB；源稿需另传预览图。文件上传后立即保存。
     </p><p
       v-if="error"
       role="alert"
@@ -64,7 +67,7 @@ function paste(e:ClipboardEvent){const list=Array.from(e.clipboardData?.files??[
     </div><button
       v-if="jobs.some(j=>j.error)"
       class="dev-secondary"
-      :disabled="busy"
+      :disabled="busy||disabled"
       @click="run"
     >
       继续上传失败文件

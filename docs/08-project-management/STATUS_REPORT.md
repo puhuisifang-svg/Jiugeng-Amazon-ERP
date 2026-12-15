@@ -1,3 +1,234 @@
+## ERP-141～149 统一验证通过与发布交接（2026-12-15，Codex → PJM）
+
+- 用户已明确授权统一测试通过后交给PJM发布线上。本节覆盖下方各任务“完整门禁待交接”的历史状态；分支 `fix/ERP-141-development-ui`、HEAD/基线 `d0c4ca3d873996d517ad1fe985acbe1476085356`，75项累计变更全部未提交/未暂存，70项应用/测试/迁移文件，无无关修改。正式交接消息发出后Codex释放独占写槽，PJM接管提交、受保护合并、生产发布和最终回执；Codex不跟踪线上发布。
+- `frontend: pnpm quality`退出0，195文件993项测试、lint、类型和生产构建通过；后端 `./mvnw clean verify`最终20:13:45 BUILD SUCCESS，539项中538通过/1既有OSS条件跳过，0失败/错误；`frontend: pnpm exec playwright test`生产构建20项通过。定制模块矩阵15组最终通过，发货页面三尺寸3组通过，含200条完整显示、互斥选择、灰底、长备注、固定表头和国外录入；全API合成截获，无真实业务写入。实际PNG/PDF及预览适配的既有定向证据复用，最终源文件未再变。
+- 发现并修复 `DevelopmentExports` 后台回滚异常：缺文件/项目删除后，原FAILED更新随事务回滚导致QUEUED堵塞；现在生成回滚后另事务条件落FAILED，下一任务继续。新增2项真实事务/后台回归，先复现再修复；`./mvnw -Dtest=DevelopmentExportsTest,VisualDevelopmentTest test`11项通过并最终重跑后端全门禁。`VisualDevelopmentTest`独立H2数据库避免后台测试上下文互抢。最终日志无该后台异常。
+- 本地最终包 `.local/releases/backend/erp141149-verified-20261215/backend.jar`，SHA256 `98d72490cdac108adf6a5c1c79e84f56726740021e24a9fc1c68a94d983e5d61`。与此前本地包116份迁移资源名称/字节相同，无新增本地迁移；旧包/启动脚本备份、MySQL数据/配置/文件保留。原tmux backend重启，20:21:27直连健康UP、5173首页HTTP200，实际进程新包/mysql，前端当前源码生效。
+- 相对生产基线存在V116新增FBA关联和类型字段，PJM发布需按原流程备份并核对迁移；既有OSS探针未配置而跳过、PDF大分块提示保留，非失败。import-contract未改不跑独立门禁，Safari/Windows实机及实物打印未覆盖。`git diff --check`、状态/最终差异/文档引用与应用指纹检查通过；无未解决的本轮验证失败。
+- [完整交接与逐文件清单](../../deliverables/pjm/ERP141_149_RELEASE_HANDOFF_2026-12-15.md)；持久本地证据 `.local/qa/erp141149/`，清单SHA256 `a920ad8e0419770b53a96ac8384f94d35cdbcf74297ebd6edccf3890fcef94ca`。已实现/本地测试通过；提交、合并、上线和业务验收不在本节冒认。
+
+## ERP-145 发货列表留白与国内备注布局（2026-12-15，本地生效）
+
+- 用户要求最后一行与空白区明确区分，并将国内备注移入商品和数量间的空白。沿用Codex独占写槽、分支 `fix/ERP-141-development-ui`、HEAD `d0c4ca3d873996d517ad1fe985acbe1476085356`；累计71项未提交，无暂存或无关修改。本次仅修改HomeShipmentBoard、HomeShipmentCard及三份文档。
+- `HomeShipmentBoard.vue` 两栏空白改浅灰 `#f3f5f8`，看板最小高度覆盖可用列表区，少量/空数据也显示真实空白；国外卡间/不足一行处同底色。`HomeShipmentCard.vue` 保留国内末行底边，桌面国内新增中间备注列，与商品资料和右侧数量并排，备注/特殊需求完整换行；1100px及以下转回下方排列，沿用更窄屏原布局。今日/待发货共用规则，32px日期区、吸顶、勾选和车辆按钮保留。
+- 根目录 `node .local/erp145-remark-space-ui.cjs` 退出0（`/tmp/erp145-remark-space-browser.log`）：全API合成截获，1440×960两页签备注在品名与数量之间，空白浅灰/行白色且末行1px边界，相同记录行高及备注位置一致；1024/390两页签长备注无截断/横向溢出，车辆入口仍可见；桌面滚动标题吸顶，单条国内+国外空栏时看板填满748px可用列表。0页面异常/业务写入。`.local/erp145-remark-today-desktop.png`、`.local/erp145-remark-pending-390.png`已目视检查。
+- 前端目录 `pnpm exec eslint src/components/HomeShipmentBoard.vue src/components/HomeShipmentCard.vue --max-warnings=0` 退出0（`/tmp/erp145-remark-space-lint.log`）；`git diff --check`及引用路径检查通过。PJM确认本地完成及71项未提交，Codex继续独占写槽。Vite5173本地生效，无后端/数据库/运行配置改动或重启；完整门禁和累计回归仍待正式交接，未提交、推送、合并或生产发布。
+
+## ERP-145 国内今日 / 待发货行对齐（2026-12-15，本地生效）
+
+- 用户反馈首页两处国内列表不一致。沿用Codex独占写槽、分支 `fix/ERP-141-development-ui`、HEAD `d0c4ca3d873996d517ad1fe985acbe1476085356`；累计71项未提交，无暂存或无关修改。上次ERP-149仅改变预览弹窗，国内列表仍共用HomeShipmentCard；本次定位到日期区今日16px、待发货被转入按钮撑至32px，导致同内容行高130/146px、图片与附件纵向偏移。
+- `HomeShipmentCard.vue` 仅给国内日期区增加共享 `--ui-control-height` 最小高度32px，使今日与待发货对齐；保持长内容自然换行、今日勾选、待发货车辆按钮及权限/确认流程，国外卡片与导出不改。
+- 根目录 `node .local/erp145-domestic-compare.cjs` 复现（`/tmp/erp145-domestic-before.log`）；修正后 `node .local/erp145-domestic-alignment-ui.cjs` 退出0（`/tmp/erp145-domestic-after.log`）：1440×960相同国内内容含有/无说明书两例，六个区域相对位置与整体尺寸在两个页签完全一致；390×844两页签无页面/卡片横向溢出，勾选及转入弹窗取消有效。全API合成截获，0页面异常/业务写入；两张 `.local/erp145-domestic-*-after.png` 已目视检查。前端目录 `pnpm exec eslint src/components/HomeShipmentCard.vue --max-warnings=0` 退出0（`/tmp/erp145-domestic-lint.log`）。
+- `git diff --check`及引用路径检查通过；PJM确认本地完成、71项未提交与Codex继续独占写槽。Vite5173本地生效，无后端/数据库/服务重启；完整质量门禁及累计回归仍待正式交接，未提交、推送、合并或生产发布。
+
+## ERP-149 单商品导出预览适配（2026-12-15，本地生效）
+
+- 用户反馈单个国外商品导出竖图超出弹窗。沿用ERP-149独占写槽、分支 `fix/ERP-141-development-ui` 与HEAD `d0c4ca3d873996d517ad1fe985acbe1476085356`；本次仅修改 `DashboardView.vue` 预览容器、`styles/main.css` 对应样式及三份说明文档，累计71项未提交，无暂存/无关修改。
+- 预览弹窗按视口限制宽高，标题/下载/关闭和缺图提示独立占位，图片区按剩余空间等比contain完整显示。移除按宽度强制放大竖图的旧规则；仅改变预览，PNG生成、原图尺寸和下载内容不变。
+- 根目录 `node .local/erp149-export-preview-ui.cjs` 退出0（`/tmp/erp149-preview-browser.log`）：全API合成截获，1440×960验证国外1件/11件、国内1件，390×844验证国外1件；弹窗、图片及按钮均在视口内且无内部溢出，下载单商品PNG仍642×834，其他原图2322×2438/1600×400。0页面异常/业务写入；截图 `.local/erp149-preview-single-desktop.png`、`.local/erp149-preview-single-mobile.png` 已目视检查。此为问题定向验证，非完整视口矩阵。
+- 前端目录 `pnpm exec eslint src/views/DashboardView.vue --max-warnings=0` 退出0（`/tmp/erp149-preview-lint.log`），`git diff --check`及引用路径检查通过。PJM已确认本地完成及71项未提交，Codex继续独占写槽。Vite5173源码本地生效，无后端/数据库/运行配置修改或服务重启；完整门禁与累计回归仍待正式交接，未提交、推送、合并或生产发布。
+
+## ERP-148 / ERP-149 运单图片预览、国外导出与分区勾选（2026-12-15，本地生效）
+
+- PJM确认ERP-148首页采购运单预览、ERP-149国外图片导出及互斥选择，括号文案归ERP-145同轮修正；继续Codex独占写槽。分支 `fix/ERP-141-development-ui`、HEAD/基线 `d0c4ca3d873996d517ad1fe985acbe1476085356`，累计70项未提交、无暂存/无关修改；非正式交接或发布。
+- ERP-148：`DashboardPurchaseReceipts.vue` 图片运单显示可点击文字，复用 `PurchaseItemImage.vue` 新可选label入口、ImagePreviewDialog与AuthenticatedCatalogImage原图鉴权/错误重试/关闭释放流程；进入弹窗才读取图片，不调用运单轨迹查询。`purchaseWaybills` 兼容只有历史waybillImageId而无单号的记录，真实运单优先。已有商品缩略图入口和单号物流详情保持。
+- ERP-149：`HomeShipmentBoard.vue` 国内/国外吸顶标题各自带全选/半选，仅今日发货显示并排除未绑定记录；`DashboardView.vue` 勾选另一类自动清除原类，底部标明已选国内/国外数量，原总全选移除，导出图片/外箱标及一键发货共用该互斥选择。`shipmentExport.ts` 首先拒绝混选；国内沿用原1600px清单，国外分支按黄底字段列、白底商品列、黑网格、红色数量/箱数/标签/备注绘制，每组最多5件，超出续组，最后不足5件不伪造空商品。图片完整contain，名称样式/长标签/备注换行，备注含真实每箱装量及特殊需求；浏览器超大画布限制显式提示分批而非截断。国外文件名独立前缀，标题用今日发货及实际业务日期。HomeShipmentCard国外装量改为全角括号。
+- 前端目录首次 `pnpm exec vitest run src/components/DashboardPurchaseReceipts.test.ts src/components/HomeShipmentBoard.test.ts src/views/ShipmentDispatch.test.ts src/ui/shipmentExport.test.ts` 28通过/1失败（`/tmp/erp148149-tests.log`），旧“混合两类一键发货”用例与新互斥规则冲突；将部分成功重试用例改为同类两项，保留原幂等键/只重试剩余项检查，并补互斥个选/全选测试。补充国外1/5/6/11件绘图及混选拒绝后，`pnpm exec vitest run src/views/ShipmentDispatch.test.ts src/ui/shipmentExport.test.ts` 25项通过（`/tmp/erp149-tests-final.log`），复用未受修改影响采购7项/双栏2项，共34项通过。
+- `pnpm exec vue-tsc --noEmit`退出0（`/tmp/erp148149-types.log`）；最终 `pnpm exec eslint src/components/PurchaseItemImage.vue src/components/DashboardPurchaseReceipts.vue src/components/DashboardPurchaseReceipts.test.ts src/components/HomeShipmentBoard.vue src/components/HomeShipmentCard.vue src/views/DashboardView.vue src/views/ShipmentDispatch.test.ts src/api/purchaseManagement.ts src/ui/shipmentExport.ts src/ui/shipmentExport.test.ts --max-warnings=0`退出0（`/tmp/erp148149-lint-final.log`）。
+- 根目录 `node .local/erp148149-ui.cjs`通过（`/tmp/erp148149-browser.log`）：全业务API合成截获，1440×960检查6项国内/11项国外互斥全选、个选切换、标题全选及待发货隐藏，实际下载国外2322×2438 PNG为5+5+1组，国内1600×400 PNG保留原样。图片运单第一次注入500后原组件重试成功（原图2次请求），弹窗关闭正常；390×844仍可分区勾选，无页面横向溢出。0页面异常/业务写入（shipment-summaries的POST为截获的读取查询）。截图 `.local/erp148149-home.png`、`.local/erp148-waybill-preview.png`、`.local/erp149-selection-mobile.png`及实际 `.local/erp149-foreign-11.png`、`.local/erp149-domestic.png` 已检查；不是完整视口矩阵。
+- 本地5173 Vite已生效，`/home` HTTP200；`git diff --check`及引用路径检查通过。PJM已收到完成状态并确认70项未提交、Codex继续独占写槽，不并行操作或发布。无后端/数据库/运行配置修改或重启，本地后端仍ERP-146/147包。完整质量门禁及累计回归待正式交接；未提交、推送、合并或生产发布。
+
+## ERP-146 / ERP-147 外箱标命名与PDF矩形黑边（2026-12-15，本地生效）
+
+- PJM按用户追加要求分配ERP-146命名简化、ERP-147矩形导出修复，并确认沿用ERP-141～145当前分支与Codex独占写槽。分支 `fix/ERP-141-development-ui`、HEAD/基线 `d0c4ca3d873996d517ad1fe985acbe1476085356`；新增触及8个应用/测试文件，累计65项未提交、无暂存/无关修改。非正式交接或发布请求。
+- ERP-146：`LabelFileName.java` 新单份规则为 `MMdd-数量单位-产品名称-外箱标.pdf`，保持非法字符/UTF-8长度处理。`LabelTypes.Snapshot.fileName` 在现有JSON快照保存生成时名称；`LabelService` 新附件及历史下载采用快照名称。旧快照缺此字段时保留原 `MM-dd..._100x100` 规则，旧批量名称也保持；新多商品合并包为 `外箱标_<短ID>.pdf`。不回填/重命名旧附件、旧快照或PDF内容，无数据库迁移，原幂等重试/生成替换语义不变。
+- ERP-147：在白底合成PDF上复现透明PNG矩形边缘细线。`pdfTools.ts` 新增矢量矩形叠加，实心只填充、不描边，空心保留所选边框颜色；旋转/裁剪框沿用展示坐标变换。`PdfToolsView.vue` 在矩形前后分别提交相邻栅格图层，保持文字/图片/高亮与矩形叠放顺序，原PDF内容不栅格化。
+- 后端目录 `./mvnw -Dtest=LabelFileNameTest,LabelControllerTest test` 14项通过（`/tmp/erp146-label-tests.log`），包括新名称、旧快照/附件/内容不改、旧请求重试、旧/新多商品合并名称与原生成权限/事务流程。`./mvnw -DskipTests package`退出0（`/tmp/erp146-local-package.log`），用于本地运行包，非完整后端门禁。
+- 前端目录 `pnpm exec vitest run src/utils/pdfTools.test.ts src/views/PdfToolsView.test.ts src/components/CartonLabelExport.test.ts` 首轮37通过/1失败（`/tmp/erp146147-frontend-tests.log`），新PDF流断言使用normalizedEntries引入未序列化流导致失败；改读已保存Contents后，`pnpm exec vitest run src/utils/pdfTools.test.ts` 13项通过（`/tmp/erp147-pdf-tests-final.log`），复用未受改动影响25项，共38项通过。首次类型检查发现pdf-lib可选颜色不能显式undefined，已用条件属性修正；最终 `pnpm exec vue-tsc --noEmit`（`/tmp/erp147-types-final.log`）、`pnpm exec eslint src/utils/pdfTools.ts src/utils/pdfTools.test.ts src/views/PdfToolsView.vue --max-warnings=0`（`/tmp/erp147-pdf-lint-final.log`）均退出0。
+- 实际文件验证：根目录 `node .local/erp147-pdf/check.cjs before`复现、`node .local/erp147-pdf/check.cjs after`通过（合成API、0页面错误、无业务写入）；`pdftoppm -r 144 -png -singlefile .local/erp147-pdf/after.pdf .local/erp147-pdf/after`及layered-ui输出目视无黑边，覆盖文字被矩形遮挡、后续文字保持在上层。PPM像素核对同一白底样例修复前214个灰黑像素、修复后0。`node .local/erp147-pdf/vector-check.cjs`和 `pdftoppm -cropbox -r 144 .local/erp147-pdf/rotated-layer-order.pdf .local/erp147-pdf/rotated`验证0/90/180/270度非零裁剪框、下层红色/中层白色/上层绿色及蓝色空心矩形，四页采样均正确，旋转页PNG已目视检查。证据均为合成PDF，未使用业务文件。
+- 本地运行包 `.local/releases/backend/erp146147-label-pdf-20261215/backend.jar`，SHA256 `8f3ee955f8ebad793e249d074221520feb0646e074c48275565b4ebc17fadd3d`；与上一ERP-145包103份迁移文件名称/字节逐一相同，无迁移。原包保留，新目录保存previous-run-backend.sh/previous-erp-backend.env/previous-integrations.properties；仅启动脚本JAR路径改变，MySQL/本地文件存储/隔离配置保持。既有 `jiugeng-mvp:0.0` 顺序停止并重启，8080无竞争监听；`/actuator/health` HTTP200/UP，进程JAR路径和mysql profile已核验；5173首页/PDF工具均HTTP200。
+- `git diff --check`和引用路径检查通过；PJM已确认收到本地实现/验证/服务更新结果，累计65项未提交，Codex继续独占ERP-141～147写槽。完整质量门禁、多视口及累计回归留用户要求的正式交接；未推送、合并或发布生产，业务验收待用户本地查看。
+
+## ERP-145 同轮：国外装箱说明与附件分行（2026-12-15，本地实现）
+
+- 按用户两张截图，`HomeShipmentCard.vue` 将国外今日/待发货“每箱 X 单位”从标签编码行移到箱数之后，沿用真实装量/单位与缺失提示。国外商品标、外箱标、已上传说明书改为逐行展示，固定名称列、文件名占剩余宽度并完整换行；说明书条件、绿色预览、国内及管理页文件布局不变。窄卡装量可随可用空间换行，箱数与单位保持同组。
+- 沿用ERP-145同轮Codex独占写槽，分支 `fix/ERP-141-development-ui`、HEAD/基线 `d0c4ca3d873996d517ad1fe985acbe1476085356`，累计57项未提交、无暂存/无关变动。本次仅一个前端组件及既有文档，无业务/API/后端/数据库改动或服务重启。
+- 前端目录 `pnpm exec eslint src/components/HomeShipmentCard.vue --max-warnings=0` 退出0（`/tmp/erp145-pack-files-lint.log`）；根目录 `node .local/erp145-pack-files-ui.cjs` 退出0（`/tmp/erp145-pack-files-browser.log`）。全API合成截获，今日/待发货1440×960验证装量在箱数右侧、标签行无重复装量，附件纵向独立、说明书有则三行/无则两行；390×844验证长文件名与装量换行、卡片及页面无溢出，0页面错误/业务写入。窄卡数量列改为等宽后复跑同脚本通过；截图 `.local/erp145-pack-files-today.png`、`.local/erp145-pack-files-pending.png`、`.local/erp145-pack-files-mobile.png`，已检查桌面与窄屏效果。
+- 本地Vite已读取更新，`/home` HTTP200，`git diff --check`及引用路径检查通过；PJM已收到完成状态并确认Codex继续独占写槽，不并行操作或发布。未新增镜像样式单测、未运行完整门禁/视口矩阵，累计验证待正式交接；未提交、推送、合并或发布生产。
+
+## ERP-145 同轮：首页提示文案移除（2026-12-15，本地实现）
+
+- 按用户要求，`DashboardView.vue` 今日/待发货移除“发货安排不代表已确认发运”及相邻提示图标，顶部变为页签/刷新两列，不保留空说明行。新品/采购说明和发货操作逻辑不变；既有 `DashboardFormalView.test.ts` 断言随文案调整，UI标准同步覆盖旧规则。
+- 沿用Codex独占写槽，分支 `fix/ERP-141-development-ui`、HEAD/基线 `d0c4ca3d873996d517ad1fe985acbe1476085356`，累计57项未提交、无暂存/无关修改。`git diff --check`通过；Vite热更新后 `GET /src/views/DashboardView.vue` HTTP200，旧文案已移除且采购提示保留。本次为小文案调整，不单独运行测试或视口矩阵，累计完整验证待正式交接；仅本地Vite更新，无后端/配置/数据库改动、服务重启或生产发布。
+
+## ERP-145 同轮：国内 / 国外标题吸顶（2026-12-14，本地生效）
+
+- 用户要求首页今日/待发货滚动时固定国内、国外标题及数量。PJM确认继续 ERP-145 同轮 Codex 独占写槽；分支 `fix/ERP-141-development-ui`、HEAD/基线 `d0c4ca3d873996d517ad1fe985acbe1476085356`，累计57项未提交、无暂存/无关修改，非正式交接或发布。
+- 仅 `HomeShipmentBoard.vue` 样式：标题 `position:sticky; top:0; z-index:2`，保留原36px高度、实色背景及分隔线；栏容器改用 `overflow:clip`，避免原hidden容器截获吸顶滚动祖先。桌面两栏等高拉伸，短栏或空栏标题也保持到共同清单底部；600px以下继续上下排列，各标题只在所属区间吸顶，不互相覆盖。沿用原外层TableViewport单一滚动，不增加独立滚动条、不改业务逻辑或公共组件。
+- 前端目录 `pnpm exec eslint src/components/HomeShipmentBoard.vue --max-warnings=0` 退出0（`/tmp/erp145-sticky-headings-lint.log`）。根目录 `node .local/erp145-sticky-headings-ui.cjs` 退出0（`/tmp/erp145-sticky-headings-browser.log`）：全API合成截获，1440×960下今日/待发货分别滚动250px、950px和底部，两个标题均贴列表顶部154px且前景可见；待发货滚动底部1247px，短国内栏标题仍固定。390×844下从国内滚至国外标题接替吸顶，无横向溢出；国内0项时桌面两个标题仍固定。0页面错误/业务写入，桌面与窄屏截图 `.local/erp145-sticky-headings-desktop.png`、`.local/erp145-sticky-headings-mobile.png` 已目视核验。仅针对本次滚动问题检查，未新增镜像样式单测或运行完整回归。
+- 本地Vite读取当前源码，`/home` HTTP200，`git diff --check`及引用路径检查通过，无后端/API/数据库/配置变化或服务重启。PJM已收到完成状态，确认57项未提交并保留Codex独占写槽、不并行操作或发布。完整质量门禁、多视口及累计业务回归仍留用户要求的正式交接；未提交、推送、合并或发布生产。
+
+## ERP-145 同轮：客户信息、说明书条件展示与国外卡片（2026-12-14，本地生效）
+
+- 用户最新要求首页今日/待发货隐藏SKU，国内逐行显示客户与客户编码，国外不显示默认客户资料；仅展示已上传说明书，加强数量/箱数并重排国外卡片。PJM确认纳入ERP-145，覆盖此前国内隐藏客户的规则，但不恢复客户分组。Codex继续独占写槽，分支 `fix/ERP-141-development-ui`、HEAD/基线 `d0c4ca3d873996d517ad1fe985acbe1476085356` 不变；本轮新增触及 `ShipmentManuals.vue`、`ShipmentDocuments.test.ts`，累计57项未提交，无暂存/无关修改，非正式交接/发布请求。
+- `HomeShipmentCard.vue` 国内在品名下显示“客户：… / 客户编码：…”，缺失显示未绑定/—，首页国内/国外均不再展示SKU字段。数量和箱数分为带标签的独立区，桌面22px/750字重，数量蓝色、箱数深色，窄卡20px；原值/单位保持。国外图片/品名/数量同头部，标签编码与每箱装量同组，备注浅底，店铺/目的仓/运输/货件/收货地址按明确字段排列，日期与文件分隔；今日日期并排、待发货保留红色最晚日期与车辆转入按钮。全部物流信息和长备注完整保留，继续50/50、国外两卡一行，批次/目的站点不显示。
+- `ShipmentManuals.vue` 复用原当前商品SKU的 MANUAL 请求与鉴权预览，增加 loading/available/empty/error 状态事件；`ShipmentDocuments.vue` 仅 compact 首页模式据此隐藏未确认或无文件的说明书组，有文件后才显示名称和链接。隐藏期间子组件保持读取，无重复接口；失败显示独立“商品文件读取失败”提示，不误认为未上传。原管理页的说明书占位、加载/错误及预览行为保持。SKU切换清空旧可见状态、迟到结果不覆盖当前项；无说明书两列文件，有文件三列，窄国外卡说明书独占一行，防止文件名被挤成逐字竖排。
+- 前端目录 `pnpm exec vitest run src/components/ShipmentDocuments.test.ts src/components/ShipmentFiles.test.ts src/views/ShipmentDispatch.test.ts` 首轮27通过/1失败（`/tmp/erp145-card-refine-tests.log`）：失败为脱离DOM的测试容器对动态v-show可见性断言。将新增说明书测试挂入DOM后，`pnpm exec vitest run src/components/ShipmentDocuments.test.ts` 4通过（`/tmp/erp145-manual-final.log`），复用其他未受修改影响24项，合计28项通过。覆盖当前SKU有/无文件、读取失败、迟到响应、原鉴权预览，以及客户展示/国外隐藏、数量值、转今日/一键发货/导出权限及重试等原流程。
+- 前端目录 `pnpm exec vue-tsc --noEmit` 退出0（`/tmp/erp145-card-refine-types.log`）；`pnpm exec eslint src/components/HomeShipmentCard.vue src/components/ShipmentDocuments.vue src/components/ShipmentManuals.vue --fix` 退出0（`/tmp/erp145-card-refine-lint-fix.log`）；最终 `pnpm exec eslint src/components/HomeShipmentCard.vue src/components/ShipmentDocuments.vue src/components/ShipmentManuals.vue src/components/ShipmentDocuments.test.ts src/views/ShipmentDispatch.test.ts --max-warnings=0` 退出0（`/tmp/erp145-card-refine-lint-final.log`）。
+- 根目录 `node .local/erp145-card-refine-ui.cjs`：全业务API合成截获，桌面1440×960两栏均687.5px、国外两卡同排；全量17件中仅2件绑定有说明书的SKU，首页只显示2组说明书；国内客户/客户编码与国外隐藏、SKU隐藏、22px/750数量样式、标签/装量/完整物流验证。17个待发货车辆按钮保持，打开转入确认后取消无写入。首轮目视发现窄卡文件名宽度过小，修正文件flex基准/窄卡说明书跨列后重复同脚本通过；390×844无页面/卡片横向溢出、0页面错误/写请求。最终日志 `/tmp/erp145-card-refine-browser-final.log`，截图 `.local/erp145-card-refine-today.png`、`.local/erp145-card-refine-pending.png`、`.local/erp145-card-refine-foreign.png`、`.local/erp145-card-refine-mobile.png` 已目视核验。合成完整物流及说明书样例卡307px，长资料按内容增高；未执行完整视口矩阵。
+- 本轮仅3个前端组件、2个测试和3份既有文档变化，本地5173 Vite已读取更新，`/home` HTTP200，无后端/API/迁移/配置或重启。`git diff --check`、引用路径与文档链接校验通过；PJM已收到本地完成状态，确认57项未提交、Codex继续独占写槽，不并行操作或发布。完整门禁、多视口/全业务回归及前轮待验项继续留正式交接；未提交、推送、合并或生产发布，尚未业务验收。
+
+## ERP-145 同轮：首页底部操作栏设计（2026-12-14，本地生效）
+
+- 用户要求重做截图中的底部操作区；PJM确认纳入ERP-145，Codex继续独占写槽。分支 `fix/ERP-141-development-ui`、HEAD/基线 `d0c4ca3d873996d517ad1fe985acbe1476085356` 不变，累计55项未提交，无暂存/无关修改。本次仅修改 `DashboardView.vue` 和3份既有文档，不是正式交接/发布请求。
+- 左侧为全选/半选、明确已选数量及带箭头的管理入口，右侧依次为导出图片、导出外箱标PDF、一键发货；按钮统一32px并配图标，主发货蓝色，选中后的导出浅绿描边，禁用态浅灰且不再整体半透明。保留原选择/权限/禁用条件、所有入口和事件，`CartonLabelExport` 仍由原 labelIds 驱动，原发货确认和导出业务逻辑未改。
+- 今日/待发货首页使用局部纵向弹性布局，顶部/底部占实际高度，中间原 TableViewport 独立滚动；仅该实例取消估算max-height上限，不改共享组件。避免窄屏底部多行按钮被72px预留高度挤出视口。700px以下导出两列、一键发货跨整行，管理入口与数量仍可见；新品/采购其他布局不受此弹性模式影响。
+- 前端目录 `pnpm exec vitest run src/views/ShipmentDispatch.test.ts -t 'selects all eligible|requires selection|shows dispatch'`：3通过、12未选中，日志 `/tmp/erp145-home-footer-tests.log`，覆盖全选/半选、历史未绑定排除、权限和所选导出。`pnpm exec eslint src/views/DashboardView.vue --fix` 及最终 `pnpm exec eslint src/views/DashboardView.vue --max-warnings=0` 均退出0（`/tmp/erp145-home-footer-lint-fix.log`、`/tmp/erp145-home-footer-lint.log`）。未新增镜像样式测试或重复完整发货回归。
+- 根目录 `node .local/erp145-home-footer-ui.cjs`：全业务API合成截获。1440×960底栏49px，三个按钮均32px；选择国内/国外各一项显示“已选2条”和半选，导出/发货启用，确认窗2项、取消无写入。390×844底栏121px，三个按钮底部均在视口内（最后829px），待发货管理入口与17项车辆图标保持；0页面异常/横向溢出/写请求。截图 `.local/erp145-home-footer-empty.png`、`.local/erp145-home-footer-selected.png`、`.local/erp145-home-footer-desktop.png`、`.local/erp145-home-footer-mobile.png` 已目视核验，日志 `/tmp/erp145-home-footer-browser.log`。仅针对新布局检查桌面/窄屏，不是完整视口矩阵。
+- 本地5173 Vite已读取更新，`/home` HTTP200，无后端/API/迁移/配置变动或重启。`git diff --check`、引用路径与文档链接校验通过；PJM已收到本地完成状态，确认55项未提交、Codex继续独占写槽且不并行操作或发布。完整门禁、多视口/全业务回归及前轮待验项留正式交接统一执行；未提交、推送、合并或生产发布，尚未业务验收。
+
+## ERP-145 同轮：首页顶部工具栏设计（2026-12-14，本地生效）
+
+- 用户要求重做截图中的首页说明/刷新与四页签区域；PJM确认纳入ERP-145，Codex继续独占写槽。分支 `fix/ERP-141-development-ui`、HEAD/基线 `d0c4ca3d873996d517ad1fe985acbe1476085356` 不变，累计55项未提交，无暂存/无关修改。本次修改 `DashboardView.vue`、既有 `DashboardFormalView.test.ts` 及3份文档，非正式交接/发布请求。
+- 删除独立说明栏，在工作清单面板内合并一条顶部工具栏：左侧四个图标/文字/数量分段页签，当前项蓝底白字、零数量弱化；右侧保留简短情境说明和32px图标刷新。今日/待发货说明仍明确发货安排不代表已确认发运，新品/采购分别显示相应说明。页签ID、计数来源、切换、采购忙碌禁用及手动刷新逻辑保持；下方车辆图标、一键发货、导出和卡片未改。样式仅限定首页，不修改公共页签规则；1100px以下说明移至第二行，页签自身横向滚动、刷新独立可见。
+- 前端目录 `pnpm exec vitest run src/views/DashboardFormalView.test.ts`：3项通过（`/tmp/erp145-home-header-tests.log`），覆盖四页签、真实计数/开发跳转、手动刷新与无定时轮询；仅更新刷新按钮定位。`pnpm exec eslint src/views/DashboardView.vue src/views/DashboardFormalView.test.ts --fix`、最终同两文件 `--max-warnings=0` 均退出0（`/tmp/erp145-home-header-lint-fix.log`、`/tmp/erp145-home-header-lint.log`）。本次无新增业务逻辑，未重复运行全门禁或此前发货回归。
+- 根目录 `node .local/erp145-home-header-ui.cjs`：业务API全合成截获，1440×960桌面工具栏53px高；390×844针对性核对工具栏76px高、刷新32px高且在视口内，页签容器276px/内容504px可横向滚动。四页签切换/选中唯一、刷新和首页一键发货入口可见，0页面异常/页面横向溢出/写请求；不是完整视口矩阵。截图 `.local/erp145-home-header.png`、`.local/erp145-home-header-desktop.png`、`.local/erp145-home-header-mobile.png` 已目视核验，日志 `/tmp/erp145-home-header-browser.log`。
+- 仅前端本地更新，原5173 Vite已读取当前代码，`/home` HTTP200，无后端/迁移/配置变动或服务重启。`git diff --check`、引用路径与文档链接校验通过。PJM已收到完成状态并确认55项未提交、Codex继续独占写槽，不并行操作或发布。完整门禁、多视口/全业务回归及前轮待验项仍留正式交接；未提交、推送、合并或生产发布，尚未业务验收。
+
+## ERP-145 同轮修复：车辆图标与首页一键发货恢复（2026-12-14，本地生效）
+
+- 用户明确要求恢复待发货“今日发货”车辆图标及首页今日发货“一键发货”；PJM 确认纳入 ERP-145，覆盖下方历史“最终确认仅管理页”的描述。Codex继续独占写槽，分支 `fix/ERP-141-development-ui`、HEAD/基线 `d0c4ca3d873996d517ad1fe985acbe1476085356` 未变，累计55项未提交，无暂存/无关修改，非正式交接或发布请求。
+- `HomeShipmentCard.vue` 恢复原车辆 SVG，16×16、白色描边，国内/国外待发货均保留图标与文字、32px按钮高度。`DashboardView.vue` 底部恢复“一键发货”，按原管理权限和勾选状态启用；国内/国外共用选择、全选/半选及原 dispatch API。AccessDialog 展示已选商品、SKU、数量、箱数、备注并确认实际已发货；取消无写入，提交期间锁定确认/选择/导出，每项沿用独立版本和幂等键，成功项立即移除、失败只保留未完成项供原请求重试。完成后的列表刷新失败仍保留成功反馈，不重复确认成功项。
+- 前端目录 `pnpm exec vitest run src/views/ShipmentDispatch.test.ts`：15项通过，日志 `/tmp/erp145-dispatch-restore-tests.log`。覆盖原转今日流程和车辆图标、国内/国外确认、取消/重复提交、跨两栏部分成功后重试剩余项、刷新失败反馈、权限、历史未绑定商品及导出/备注等回归。`pnpm exec vue-tsc --noEmit` 退出0（`/tmp/erp145-dispatch-restore-types.log`）；`pnpm exec eslint src/components/HomeShipmentCard.vue src/views/DashboardView.vue src/views/ShipmentDispatch.test.ts --max-warnings=0` 退出0（`/tmp/erp145-dispatch-restore-lint.log`）。
+- 根目录 `node .local/erp145-dispatch-restore-ui.cjs`：1440×960 Chromium、全部业务接口合成截获。17条待发货车辆图标16×16且白色描边；今日发货未选择按钮禁用，选择国内/国外各一项后启用，确认窗2项、取消0写入；确认后两项移除、17变15并显示成功。0页面错误/横向溢出，两个确认请求仅在合成路由响应，未写真实业务数据。截图 `.local/erp145-restore-truck.png`、`.local/erp145-restore-dispatch.png`、`.local/erp145-restore-confirm.png` 已目视核验；日志 `/tmp/erp145-dispatch-restore-browser.log`。未跑完整视口矩阵。
+- 本次仅上述2个应用文件、既有测试及3份文档更新，5173 Vite已读取当前代码，`/home` HTTP200；无后端/API/迁移/运行配置变更或服务重启，仍使用现有 compact-shipping 后端包。`git diff --check`、引用路径和文档链接校验通过。PJM已收到本地完成状态，确认累计55项未提交、Codex继续独占写槽且不并行操作或发布。完整门禁、多视口及前轮未验项留正式交接统一执行；未提交、推送、合并或生产发布，尚未业务验收。
+
+## ERP-145 同轮修复：首页待发货操作与字段补齐（2026-12-14，本地生效）
+
+- 用户追加4项：文件“标签”改“商品标”、最晚日期红色加粗、恢复待发货原“今日发货”按钮、补齐备注字段。PJM 已确认纳入 ERP-145，Codex 继续独占写槽；分支 `fix/ERP-141-development-ui`、HEAD/基线 `d0c4ca3d873996d517ad1fe985acbe1476085356` 未变，累计55项文件未提交，无暂存或无关修改，非正式交接/发布请求。
+- `ShipmentDocuments.vue` 仅首页 compact 文案改为“商品标”，其他管理页保持“商品标签”。`HomeShipmentCard.vue` 最晚日期使用 `#b42318`、700字重，备注固定显示“备注：内容”，空值为“—”，特殊需求单独标识并保留换行。桌面国内/国外50/50和国外两卡一行保持。
+- `HomeShipmentBoard.vue` 将待发货操作事件接回 `DashboardView.vue` 原 transfer-to-today API。国内/国外待发货均恢复“今日发货”按钮，管理权限可见，未绑定SKU/客户商品或非PENDING状态不可提交；沿用 AccessDialog 确认、原数量/箱数/备注、版本与幂等键、提交锁和结果未确认时原请求重试。确认弹窗不展示客户资料；成功后本地先移除待发货记录并刷新两列表，刷新失败仍保留成功反馈。最终发货确认仍在原管理页。
+- 前端目录 `pnpm exec vitest run src/views/ShipmentDispatch.test.ts src/components/HomeShipmentBoard.test.ts src/components/ShipmentDocuments.test.ts`：3文件14项通过（日志 `/tmp/erp145-home-fixes-tests.log`），涵盖国内/国外转入、取消无写入、重复提交、失败原请求重试、刷新失败后的成功反馈、权限与历史未绑定记录，以及备注/文件文案。恢复并适配原首页转入测试，未删除原权限/失败断言。
+- 前端目录 `pnpm exec vue-tsc --noEmit` 退出0（`/tmp/erp145-home-fixes-types.log`）；`pnpm exec eslint src/components/HomeShipmentCard.vue src/components/HomeShipmentBoard.vue src/components/ShipmentDocuments.vue src/views/DashboardView.vue src/views/ShipmentDispatch.test.ts --max-warnings=0` 退出0（`/tmp/erp145-home-fixes-lint.log`）。
+- 根目录 `node .local/erp145-home-fixes-ui.cjs`：1440×960 Chromium，全部业务请求合成截获；两栏各687.5px同高起点，最晚日期计算样式 `rgb(180, 35, 24)`/700，文件名称和空备注正确。17条待发货按钮均可见，取消无写入，确认国外一项后剩16条；0页面异常/横向溢出，唯一转入请求在合成路由内响应，未改本地业务数据。截图 `.local/erp145-home-fixes-pending.png` 已目视核验，日志 `/tmp/erp145-home-fixes-browser.log`。未执行完整视口矩阵。
+- 仅前端更新，原5173 Vite自动读取源码，`/home` HTTP200；后端/数据库/运行配置未改，继续使用下方 compact-shipping 运行包，健康HTTP200/UP，无需重启后端。`git diff --check`、本节引用路径和文档链接检查通过。PJM 已收到本地完成状态，确认55项未提交且Codex继续独占写槽，不并行修改或发布。完整门禁、全业务/多视口及前轮未验项继续留用户正式交接；未提交、推送、合并或生产发布，尚未业务验收。
+
+## ERP-145 同轮紧凑修正：国内连续行、国外两列小卡（2026-12-14，本地部署）
+
+- 本节覆盖下方 ERP-145 初版的客户/订单与批次分组、批次名称/站点录入及运行包描述。用户要求首页进一步压缩；PJM 已确认同任务追加、Codex 保持独占写槽，不并行修改/测试/重启。分支 `fix/ERP-141-development-ui`、HEAD/基线 `d0c4ca3d873996d517ad1fe985acbe1476085356` 未变；累计55项文件未提交，无暂存或无关修改。当前仅本地迭代，不是正式交接或生产发布请求。
+- `HomeShipmentBoard.vue` / `HomeShipmentCard.vue` 保持桌面左右50%，标题改为“国内 / 国外”，移除“自营FBA备货”。国内按商品连续行展示，不显示客户或客户编码、不按客户/订单分组；国外保持每行两张商品卡，取消批次/日期分组，不显示批次名称和目的站点。商品、数量、箱数、标签/每箱装量、蓝色备注、日期和文件保留，长内容自然撑高；国内52px、国外64px缩略图。`ShipmentDocuments.vue` 新增首页专用 compact 单行文件布局，原管理页默认文件布局不变。
+- 现有今日/待发货管理统一维护，入口改为“新增国外发货”。`FbaShipmentBatchEditor.vue` 去掉批次名、目的站点及批次编辑/追加模式，仍支持一次录入多件商品；主体与可选店铺、仓库、运输、货件编号、收货地址/货代保留。今日发货最晚日期跟随计划日期，待发货仍可单独设置。`DashboardMaintenanceView.vue` 按行编辑物流信息并显示历史差异；图片导出同步取消批次/站点文字，国内导出行为保持。
+- 后端 `DashboardTypes`、`DashboardRepository`、`DashboardService` 在现有 `fba_line` JSON 内保存可选逐行物流信息；没有覆盖时读取原批次信息。单行更新不影响同批其他商品，旧客户端省略信息时保留已存值；禁止主体与原关联不一致，双向转单和发货冻结快照保留逐行信息。`ShipmentBatchService` 允许批次名/站点为空，历史关联、旧字段及审计保留。本次修正无新增/变更迁移，旧批次API仅为兼容内部关联，不再决定首页分组。
+- 后端目录执行 `JAVA_HOME=/opt/homebrew/opt/openjdk@21 ./mvnw -q -Dtest=DashboardControllerTest test`：19通过、0失败/错误，日志 `/tmp/erp145-compact-backend-tests.log`；覆盖无批次字段创建、主体校验、逐行编辑隔离、旧输入兼容、转单/发货保留。`JAVA_HOME=/opt/homebrew/opt/openjdk@21 ./mvnw -q -DskipTests package` 退出0，日志 `/tmp/erp145-compact-package.log`，仅打包不代表完整后端门禁。
+- 前端目录执行 `pnpm exec vitest run src/components/HomeShipmentBoard.test.ts src/components/FbaShipmentBatchEditor.test.ts src/components/ShipmentDocuments.test.ts src/views/DashboardMaintenanceFormal.test.ts src/views/DashboardFormalView.test.ts src/views/ShipmentDispatch.test.ts src/ui/shipmentExport.test.ts`：7文件35项通过，日志 `/tmp/erp145-compact-frontend-tests.log`。后续历史差异显示补充后执行 `pnpm exec vitest run src/views/DashboardMaintenanceFormal.test.ts -t 'history'`：2通过、15未选中，日志 `/tmp/erp145-compact-history-final.log`。
+- 前端目录 `pnpm exec vue-tsc --noEmit` 最终退出0（`/tmp/erp145-compact-types-final.log`）；修正测试组件包装器类型后无剩余类型错误。`pnpm exec eslint src/components/HomeShipmentBoard.vue src/components/HomeShipmentCard.vue src/components/ShipmentDocuments.vue src/components/FbaShipmentBatchEditor.vue src/components/HomeShipmentBoard.test.ts src/components/FbaShipmentBatchEditor.test.ts src/api/dashboard.ts src/views/DashboardView.vue src/views/DashboardMaintenanceView.vue src/views/DashboardMaintenanceFormal.test.ts src/views/ShipmentDispatch.test.ts src/ui/shipmentExport.ts --max-warnings=0` 退出0（`/tmp/erp145-compact-lint-final.log`）。最后两文件补验 `pnpm exec eslint src/components/HomeShipmentBoard.test.ts src/views/DashboardMaintenanceView.vue --max-warnings=0` 退出0（`/tmp/erp145-compact-last-lint.log`）。
+- 根目录 `node .local/erp145-compact-ui.cjs`：1440×960 Chromium，业务接口全部使用合成截获。两栏各687.5px、顶部均202px；国内行113px，国外一行229px，约国内两行对应国外一行；国外首两卡同排、第三卡换行，11件国外/6件国内全部保留。首页无客户/批次/站点/自营FBA标签；新增国外表单无批次名/站点字段，选品保存通过。检查中发现移除条件后的裸 template 隐藏商品区域，已替换为正常容器并复验通过。0页面异常、0横向溢出，唯一写请求由合成路由接收，没有向本地业务库写演示数据。截图 `.local/erp145-compact-home.png`、`.local/erp145-compact-editor.png`，日志 `/tmp/erp145-compact-browser.log`；未跑完整视口矩阵。
+- 更新本地运行包 `.local/releases/backend/erp145-compact-shipping-20261214/backend.jar`，SHA256 `131a9ab654bfc7623324d5ce32492422e4526c4095cbfb733e2e51aecfe5ba71`。与上一包比较116项迁移资源完全相同，无需重复应用迁移；上一运行包和私有启动/运行配置均保留，原 V116 迁移前数据库备份仍在。`.local/runtime/run-backend.sh` 仅切换jar路径，沿用mysql持久数据及采集隔离。发送 Ctrl-C 并确认旧后端退出后，执行 `tmux respawn-pane -t jiugeng-mvp:backend -c /Users/thinkperfect/.openclaw/workspace-jiugeng_pjm/jiugeng-amazon-erp 'exec .local/runtime/run-backend.sh'`。8080唯一监听进程使用新包，直连 `/actuator/health` HTTP200/UP；5173的 `/home`、`/dashboard-maintenance/today-shipments`、`/dashboard-maintenance/pending-shipments` 均HTTP200。无数据、上传文件或凭证清理。
+- `git diff --check`、本节引用路径及新增文档链接校验通过。PJM 已收到本地更新完成状态，确认仍为55项未提交、非正式交接，Codex继续独占 ERP-141～145 写槽，PJM不并行编辑/测试/重启或执行发布。完整 `pnpm quality`、`./mvnw clean verify`、多视口和全业务回归、全量首页性能及 ERP-141～144 原待验项（含开发异步导出日志）继续在用户正式交接时统一执行。未提交、推送、合并或生产部署，尚未业务验收。
+
+## ERP-145 国内 / FBA 发货统一维护与首页等宽双栏（2026-12-14，本地部署）
+
+- 用户明确授权按已确认方案开发并先部署本地；PJM 分配 ERP-145，批准在当前迭代追加，Codex 继续独占写槽，PJM 不并行修改、测试或重启。分支 `fix/ERP-141-development-ui`、HEAD/基线 `d0c4ca3d873996d517ad1fe985acbe1476085356` 未变；保留 ERP-141～144 原32项修改，新增/修改22项应用与测试文件，累计54项未提交文件（含现有3份文档），无无关修改、无暂存文件。不是正式交接或发布请求。
+- 国内 / 自营 FBA 共用原今日发货、待发货管理入口与权限。新增国外批次创建、批次信息编辑、追加商品；批次字段包含备货主体、名称、站点、店铺、目的仓、运输、收货地址/货代、参考编号。沿用已有客户商品关联作为自营主体商品来源，不创建海外客户订单；每行维护数量、箱数、标签编码、每箱装量和包装备注。日期与商品编辑保留原行为，国内记录不被推断为国外。
+- V116 新增批次表及今日/待发货类型和行属性，历史行默认 DOMESTIC；发货流水保存 FBA 批次快照。创建/追加批次原子提交，原请求幂等重试；主体匹配、类型/批次不可随意切换、版本冲突、权限和参数校验覆盖。编辑、双向转单、归档及确认发货复用原路径；批次变化追加审计，已确认发货快照不随之后批次改名变化。维护页新增类型筛选和批次/标签搜索。
+- 首页保留今日/待发货页签，国内在左、FBA在右，桌面可用宽度各50%；国外按批次和安排日期分组，每行两张商品卡，完整显示商品/数量/箱数/标签/装量/备注/文件，取消原10条截断。国内沿用真实订单与日期分组，不把同日期独立安排拼成订单。600px及以下整页单列，国外卡片仍两列（360px以下一列）；空栏有真实空状态。维护动作集中原管理页，首页保留选择导出、文件预览/打印和管理入口。图片导出增加 FBA 批次、站点、仓库、标签和装量文字；不新增单独国外管理页。
+- 后端目录执行 `JAVA_HOME=/opt/homebrew/opt/openjdk@21 ./mvnw -q -Dtest=DashboardControllerTest test`：18通过，0失败/错误，包含完整首页、批次回滚/重复提交/权限/筛选/追加版本、编辑兼容与双向转单、发货冻结快照。新增控制器最初未纳入领域异常映射导致2项错误，补入 DashboardExceptionHandler 后18项全部通过，日志 `/tmp/erp145-backend-tests.log`。`JAVA_HOME=/opt/homebrew/opt/openjdk@21 ./mvnw -q -DskipTests package` 退出0（仅打包，不冒充全门禁），日志 `/tmp/erp145-package.log`。
+- 前端执行 `pnpm exec vitest run src/components/FbaShipmentBatchEditor.test.ts src/components/HomeShipmentBoard.test.ts src/views/DashboardMaintenanceFormal.test.ts src/views/DashboardFormalView.test.ts src/views/ShipmentDispatch.test.ts src/ui/shipmentExport.test.ts`：原5文件29项通过，导出字段扩展初有1项国内坐标断言失败；保留国内导出原行为后 `pnpm exec vitest run src/ui/shipmentExport.test.ts` 4通过。追加 `pnpm exec vitest run src/views/DashboardMaintenanceFormal.test.ts -t 'filters FBA'` 1通过/16未选中；默认主体加载不应算用户未保存修改的修正后 `pnpm exec vitest run src/components/FbaShipmentBatchEditor.test.ts` 3通过，复用其余未受影响结果，合计34项定向测试通过。日志 `/tmp/erp145-frontend-tests.log`、`erp145-export-tests.log`、`erp145-management-fba.log`、`erp145-batch-editor-final.log`（均在 `/tmp/`）。
+- `pnpm exec vue-tsc --noEmit` 退出0（`/tmp/erp145-types.log`）；`pnpm exec eslint src/api/dashboard.ts src/components/FbaShipmentBatchEditor.vue src/components/FbaShipmentBatchEditor.test.ts src/components/HomeShipmentBoard.vue src/components/HomeShipmentBoard.test.ts src/components/HomeShipmentCard.vue src/views/DashboardMaintenanceView.vue src/views/DashboardView.vue src/views/DashboardMaintenanceFormal.test.ts src/views/DashboardFormalView.test.ts src/views/ShipmentDispatch.test.ts src/ui/shipmentExport.ts` 退出0（`/tmp/erp145-lint-final.log`）。
+- 根目录 `node .local/erp145-ui.cjs`：1440×960 Chromium，全部业务接口使用合成截获；两栏各683.5px、顶部均204px，国外卡片各325.75px且首两张同排、第三张换行；同批11项全部保留，新增批次选品/录入/保存通过。0页面异常，唯一写请求在合成路由中接收，未往本地业务库写入演示批次。截图 `.local/erp145-home.png`、`.local/erp145-batch-editor.png`，日志 `/tmp/erp145-browser.log`。未运行完整视口矩阵。
+- 迁移前经 Docker 本地 MySQL 执行 `mysqldump --single-transaction --quick --no-tablespaces --routines --triggers --set-gtid-purged=OFF`，凭证仅在容器中读取；校验退出0、gzip可完整读取及完成标记。备份位于忽略目录 `.local/backups/erp145-before-v116-20261214/`，目录700、备份/旧配置600；保留数据库、上版jar、启动脚本与运行配置，不复制到受控文档。数据库备份SHA256 `daf030a591273dd151aafe8f00d1d65e721478edf4aca7b745950b0fc057b6d5`。
+- 运行包更新为 `.local/releases/backend/erp145-shipment-batches-20261214/backend.jar`，SHA256 `93513421d0768e872cc45b2a4d4c678ed69edd117be60fc5d5860348936450c8`。相对ERP-142仅新增V116，原115项迁移资源指纹未改变；旧包SHA256仍为 `311099a6b7354ecd9a8777cfb0865c4699c6fe185f1980e6c951f1dd32c1be7d`。`.local/runtime/run-backend.sh` 仅替换jar路径，继续原mysql配置/采集隔离。对 `jiugeng-mvp:backend` 发送 Ctrl-C 后确认旧监听退出，`tmux respawn-pane -t jiugeng-mvp:backend -c /Users/thinkperfect/.openclaw/workspace-jiugeng_pjm/jiugeng-amazon-erp 'exec .local/runtime/run-backend.sh'` 启动新包；无竞争实例，无数据或文件清空。
+- 本地SQL只读确认 Flyway `116 / success=1`，已有今日/待发货类型均有效；8080实际监听进程的jar路径与新包一致。直连本地 `/actuator/health` HTTP200、UP；Vite5173的 `/home`、`/dashboard-maintenance/today-shipments`、`/dashboard-maintenance/pending-shipments` 均HTTP200。初次Python健康探测误走环境代理得到502，改用仅针对本机的无代理直连后成功，未据此反复重启。
+- `git diff --check`、新增代码/文档路径校验通过。PJM已同步本地部署状态；完整 `pnpm quality`、`./mvnw clean verify`、全视口/业务回归及 ERP-141～144原待验项（含异步导出日志）继续在用户正式交接时统一执行。首页全量活动清单的大数据量性能在该阶段复核。没有提交、推送、合并或生产发布，尚未业务验收。
+
+## ERP-144 供应商信息卡片展示（2026-12-13，本地实现）
+
+- 用户要求供应商信息也使用卡片；PJM 分配 ERP-144 并确认并入当前迭代，Codex 继续独占写槽，PJM 不并行编辑/测试/重启。沿用 `fix/ERP-141-development-ui`，HEAD/基线 `d0c4ca3d873996d517ad1fe985acbe1476085356`；保留 ERP-141～143 原29项变更，本轮新增 `frontend/src/components/SupplierInfoCard.vue`、修改 `frontend/src/views/SuppliersView.vue` 及其测试、更新现有3份文档，累计32项未提交文件，无无关或暂存修改。
+- 供应商宽表改为自适应卡片：名称/分类/启停、联系图片或首字标记、联系人/电话/微信/采购来源分层；蓝色备注紧随名称区直接显示、长内容自然换行。复用 SupplierImage、SupplierContactValue、RowMoreActions，保留图片预览、电话/微信复制、外链和名称详情入口。详情、编辑常驻，复制、启停、删除保留独立权限和原业务保护。
+- 单卡勾选、本页全选及半选、清空/勾选导出、搜索/筛选、服务端分页和固定底栏沿用原处理；共享 TableViewport 承载卡片纵向滚动。无后端/API/数据库迁移改动，原编辑、状态影响确认和删除关联检查组件不变。
+- 前端 `pnpm exec eslint src/components/SupplierInfoCard.vue src/views/SuppliersView.vue src/views/SuppliersView.test.ts --fix` 退出0；最终不带 `--fix` 同3文件检查退出0。`pnpm exec vue-tsc --noEmit` 退出0，日志 `/tmp/erp144-types.log`。为确认操作与权限迁移，`pnpm exec vitest run src/views/SuppliersView.test.ts` 初次7通过/1失败（自定义编辑器测试替身缺少组件名，无法按名称读取props）；补齐替身名称后 `pnpm exec vitest run src/views/SuppliersView.test.ts -t 'separate read'` 1通过/7未选中，复用未受影响7项结果，合计8项通过。日志 `/tmp/erp144-tests.log`、`/tmp/erp144-permissions-retest.log`。
+- 根目录 `node .local/erp144-ui.cjs`：1280×800 Chromium全接口合成截获，6张卡片3列（卡宽412px），长名称换行、勾选/全选/清空、详情、编辑回填、停用影响提示和关联存在时禁删通过。脚本初次等待详情数据不足、随后关闭按钮定位歧义，仅修正脚本等待/定位后复验通过；0页面异常、0文档横向溢出、0写请求，未读写真实供应商业务数据。截图 `.local/erp144-suppliers.png`，日志 `/tmp/erp144-ui.log`；未执行完整视口矩阵。
+- 原Vite5173已读取当前源码，`curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:5173/suppliers` 返回200；不重启后端、不更改ERP-142运行包或mysql配置/数据。`git diff --check` 与代码/文档路径检查通过。PJM 同步仅本地实现状态，不是正式交接或发布请求；完整门禁、供应商多尺寸/全流程回归及 ERP-141～143 未验项（含导出异步日志）继续留到用户正式交接统一处理。未提交、未上线、未业务验收。
+
+## ERP-143 同轮追加：客户编辑抬头与地址摘要卡片（2026-12-13，本地实现）
+
+- 用户追加要求压缩客户编辑中的发票抬头、收货地址占用；PJM 确认纳入 ERP-143 同轮 UI 扩展，Codex 保持独占写槽。仍在 `fix/ERP-141-development-ui`，HEAD/基线 `d0c4ca3d873996d517ad1fe985acbe1476085356`；保留此前28项变更，本轮新增 `frontend/src/components/CustomerEntryEditor.vue`，继续修改 `CustomerManagementView.vue`、其测试及现有文档。累计29项文件未提交，无无关修改，无提交/推送/生产授权。
+- 原完整字段组改成两列摘要卡片（窄屏单列）：抬头名称/税号/银行，收货人/电话/地址/默认标记；添加入口放组标题右侧，编辑/移除留在卡片内。未填写抬头不再默认铺空白表单；历史部分填写资料保留并可修正。
+- 单项编辑复用 AccessDialog，新增/编辑草稿独立拷贝，“确认”只更新父客户表单，最终仍由客户“保存”一次提交。全部原字段、电话校验、地址本地识别、50项上限、取消/未保存确认及默认地址唯一性保持；移除默认地址给剩余首条补位。父级保存校验折叠后的必填/电话字段，遇到不完整历史记录打开对应编辑器；子弹窗未关闭时阻止父级保存与路由离开，Escape只处理顶层。已有默认地址不能在子窗直接取消，改由另一地址“设为默认”切换。
+- 前端 `pnpm exec eslint src/components/CustomerEntryEditor.vue src/views/CustomerManagementView.vue src/views/CustomerManagementView.test.ts --fix` 最终退出0。`pnpm exec vue-tsc --noEmit` 初次发现测试DOM类型和可选数组赋值问题，补充具体DOM类型及空数组兜底后退出0；中间新增默认锁定变量未被模板引用的lint错误已修正，无剩余失败（`/tmp/erp143-edit-types.log`）。
+- 为确认草稿隔离与隐藏字段校验，执行 `pnpm exec vitest run src/views/CustomerManagementView.test.ts -t 'card|invoice details|independent titles|deliberate discard|address|entry drafts'`：11通过/15未选中；锁定既有默认选项后 `pnpm exec vitest run src/views/CustomerManagementView.test.ts -t 'default in address|delivery addresses'`：2通过/24未选中，复用未受影响9项结果。日志 `/tmp/erp143-edit-tests.log`、`/tmp/erp143-edit-default-retest.log`。
+- 根目录 `node .local/erp143-edit-ui.cjs`：1280×800 Chromium合成接口，2张抬头卡片各135px高；无摘要输入框，独立子编辑器、Escape继续填写、未展示的银行账号保留、默认地址唯一和仅父保存一次写入通过。补齐识别文本框局部样式后同脚本复验通过。0页面异常、0文档横向溢出，唯一写请求由合成路由截获，没有真实业务写入。截图 `.local/erp143-edit-summary.png`、`erp143-edit-invoice.png`、`erp143-edit-address-cards.png`、`erp143-edit-address.png`；日志 `/tmp/erp143-edit-ui.log`。未跑完整视口矩阵。
+- 原Vite5173已加载当前源码，客户信息页HTTP200；不重启后端、不修改API/数据库/私有配置。`git diff --check`及新增入口/文档路径检查通过。PJM同步仅为本地状态，完整门禁、客户全流程、多尺寸与前轮异步导出日志复核仍在用户正式交接时统一执行；未发布、未业务验收。
+
+## ERP-143 客户信息卡片展示（2026-12-13，本地实现）
+
+- 用户要求客户信息改用卡片；PJM 分配 ERP-143 并确认并入当前本地迭代，Codex 继续独占写槽。分支 `fix/ERP-141-development-ui`，HEAD/基线 `d0c4ca3d873996d517ad1fe985acbe1476085356`；保留 ERP-141/142 原25项变更，本轮新增/修改客户相关3项应用文件及现有状态/UI文档，累计全部未提交，无无关修改。
+- 新增 `frontend/src/components/CustomerInfoCard.vue`，`CustomerManagementView.vue` 客户信息分支从宽表改为自适应卡片网格。名称、默认标记/启停、联系人/电话/微信/1688账号分层；默认收货地址优先，其他地址可展开，备注蓝色保留换行。客户商品成为卡片常驻入口，编辑及共享更多菜单沿用权限，外箱标模板、设为默认和微信名片预览均保留。客户商品页继续使用原表格；既有编辑/保存、版本、未保存保护和服务端查询/分页不变，无后端/API/迁移改动。
+- 前端目录 `pnpm exec eslint src/components/CustomerInfoCard.vue src/views/CustomerManagementView.vue src/views/CustomerManagementView.test.ts --fix` 退出0；`pnpm exec vue-tsc --noEmit` 退出0（`/tmp/erp143-types.log`）。为核对卡片操作迁移及历史地址显示，执行 `pnpm exec vitest run src/views/CustomerManagementView.test.ts -t 'card|invoice details|independent titles|deliberate discard|address|wechat'`：8通过/15未选中，退出0（`/tmp/erp143-tests.log`）；不是完整客户回归。
+- 根目录 `node .local/erp143-ui.cjs`：1280×800 Chromium合成6客户，3列布局、长名称换行、多地址展开、更多菜单、编辑回填及带客户参数的商品链接通过；0页面异常、0横向文档溢出、0写请求。初次看到更多按钮采用原生样式，局部补齐32px描边按钮后复验通过；截图 `.local/erp143-customers.png`，日志 `/tmp/erp143-ui.log`。全部 API 截获，未读取或写入真实客户数据；未执行多视口矩阵。
+- 本地原Vite5173读取当前源码，`/customers/info`可打开；没有重启后端、改变mysql数据或替换ERP-142运行包。已同步PJM本地完成状态，仍不提交/推送/合并/生产部署。
+- `git diff --check`、新增代码及文档引用路径检查通过。完整 `pnpm quality`、客户全流程与800px/360px UI验证留到用户正式交接时，与ERP-141/142累计验收；前轮导出异步日志复核待办仍保留。当前仅本地实现及必要局部验证，未发布/未业务验收。
+
+## ERP-142 候选评估简化与新品开发衔接（2026-12-12，本地实现）
+
+- 用户追加要求简化候选池评估并与新品开发打通；PJM 已分配 ERP-142，允许继续使用 ERP-141 当前迭代分支和 Codex 独占写槽。分支 `fix/ERP-141-development-ui`，HEAD/基线 `d0c4ca3d873996d517ad1fe985acbe1476085356`；ERP-141 原改动保留，累计变更全部未提交，无无关修改。未请求提交、推送、合并或生产部署。
+- 新候选默认简要评估：保留名称、负责人、站点，填写机会依据、开发方向和风险初判；评分、成本、详细需求/调查收进“补充资料（选填）”。无需单独开始评估或风险复核即可提交，最终审核权限、版本冲突、自审确认、锁定和追加历史保持；已记录的疑点/整改/阻断和无效授权仍阻止提交。旧详细评估在可编辑状态保存简要评估后启用简化流程，不清空原资料；已送审或已通过历史记录保持既有审核规则。
+- 审核通过沿用模块公开事件创建独立开发项目，随后前端跳转；已有项目不重复创建或覆盖。目标站点/开发方向及可编辑规格、验收要求带入，完整原始文档保留于来源快照。超过目标长度/数量或不完整的明细不强行截断，在开发“来源评估”内查看并显示转入数量；参考链接保留，不自动复制竞品图片。删除开发后重建改为读取候选工作台快照。审核响应丢失时先读回当前状态，不盲目重发审核。
+- 主要应用文件：后端 `launch/LaunchRules.java`、`launch/LaunchWorkspace.java`、`selection/CandidateWorkbench.java`、`development/VisualDevelopment.java`；前端 `CandidateAssessmentDialog.vue`、`schema.ts`、`CandidateWorkbenchView.vue`、`candidateWorkbench.css`，新增 `DevelopmentSource.vue` 并接入开发详情及类型；相关5个前端测试文件及 `LaunchWorkbenchTest` 覆盖本轮与累计行为。
+
+必要定向验证（非迭代完整门禁）：
+
+- 后端目录执行 `JAVA_HOME=/opt/homebrew/opt/openjdk@21 ./mvnw -q -Dtest=LaunchWorkbenchTest,VisualDevelopmentTest,DevelopmentControllerTest package`：退出0，9+9+2共20项通过、0失败/错误/跳过；日志 `/tmp/erp142-backend-tests.log`。包括简要流程、权限、自审、已知风险阻断、旧完整评估、资料转入、重复创建和删除后重建。日志出现开发导出后台线程 `UnexpectedRollbackException`，对应导出/下载测试仍成功；未修改导出模块，统一门禁时须复核该异步日志，不将退出0解释为日志完全无异常。
+- 前端目录执行 `pnpm exec vitest run src/components/launch/CandidateAssessmentDialog.test.ts src/components/development/DevelopmentSource.test.ts src/views/CandidateWorkbenchView.test.ts src/views/DevelopmentWorkbenchView.test.ts src/views/VisualDevelopmentView.test.ts`：初次34通过/3失败（只读提示和按钮文案断言）；修正只读提示及针对按钮的断言后，`pnpm exec vitest run src/components/launch/CandidateAssessmentDialog.test.ts src/views/CandidateWorkbenchView.test.ts` 17/17通过。未受改动影响的另20项结果复用，合计37项通过。日志 `/tmp/erp142-frontend-tests.log`、`/tmp/erp142-frontend-retest.log`。最后收紧添加按钮断言，`pnpm exec vitest run src/views/CandidateWorkbenchView.test.ts` 5/5通过（`/tmp/erp142-candidate-list-final.log`）。
+- `pnpm exec vue-tsc --noEmit` 退出0。`pnpm exec eslint src/components/launch/CandidateAssessmentDialog.vue src/components/launch/schema.ts src/components/launch/CandidateAssessmentDialog.test.ts src/components/development/DevelopmentSource.vue src/components/development/DevelopmentSource.test.ts src/views/CandidateWorkbenchView.vue src/views/DevelopmentWorkbenchView.vue src/api/visualDevelopment.ts --fix` 退出0；提示修正后补跑 `pnpm exec eslint src/components/launch/CandidateAssessmentDialog.vue src/views/CandidateWorkbenchView.test.ts --fix` 退出0。
+- 仓库根 `node .local/erp142-ui.cjs`：1280×800 Chromium真实组件、全部 API 截获为合成数据，编辑→保存→提交→自审确认→通过→关联开发→来源资料通过；仅有 SUBMIT/APPROVE 两次合成动作，0页面异常、0文档横向溢出。控件高度修正后同脚本复验通过，输入/单选40px；截图 `.local/erp142-assessment.png`、`erp142-editor.png`、`erp142-source.png`。没有真实业务数据写入、外部采集或付费请求，未运行完整视口矩阵。
+- `git diff --check` 通过；文档引用和代码入口路径已核验。
+
+本地运行与待办：
+
+- 已提前同步 PJM；PJM 确认继续独占写槽、不并行操作。更新 tmux `jiugeng-mvp:backend`，运行包 `.local/releases/backend/erp142-candidate-development-20261212/backend.jar`，SHA-256 `311099a6b7354ecd9a8777cfb0865c4699c6fe185f1980e6c951f1dd32c1be7d`；上一 ERP-141 包及 `previous-run-backend.sh` 保留。115项迁移资源（102 SQL+13 Java）摘要完全一致，无数据库迁移；沿用 mysql 配置、业务库/上传文件及采集隔离。
+- 启动脚本 `bash -n .local/runtime/run-backend.sh` 通过。停旧进程后在同 pane 重启，8080 `/actuator/health` 为 UP，5173 `/selection/candidates` HTTP200；进程参数仅核对并确认 mysql profile和 ERP-142 jar，未输出私有配置。Vite沿用当前源码。当前仅本地实现及定向验证，未合并、未上线、未业务验收。
+- 用户正式交接时对 ERP-141/142 累计 diff 统一执行 `pnpm quality`、`./mvnw clean verify`、必要业务回归与UI矩阵，复核上述异步导出日志；当前不运行完整门禁。旧详细评估切换简要需一次显式保存，已有开发不被新来源覆盖，超长内容须在来源资料核对后整理。
+
+## ERP-141 同轮追加：项目删除与新建精简（2026-12-12，本地未提交）
+
+本节覆盖下节首轮“仅前端/不重启后端”的范围。用户追加要求已由PJM确认并入ERP-141，Codex保持独占写槽。仍在 `fix/ERP-141-development-ui`，基线 `d0c4ca3d873996d517ad1fe985acbe1476085356`；累计12项文件均属本轮，全部未提交，无无关修改或暂存文件。
+
+- 项目详情对有 `development.write` 权限的用户显示“删除项目”，支持草稿、开发中、暂停、终止、完成；确认文案说明移出列表、页面不可恢复、解除候选关联且不影响产品。上传/提交期间禁用；取消不写入，未知结果仍使用原请求核对。
+- `VisualDevelopment.command` 在项目行锁内处理逻辑删除、修订递增、候选解除和追加删除历史；设计/样品/交接快照与文件保留，关联产品/SKU不删除。删除后的详情、文件和交接包入口不可访问；相同删除请求响应丢失后可安全重试，仅同一操作者与完整指纹一致才返回成功。不同请求、载荷、项目或操作者不可复用回执；过期修订返回409。
+- 新建首个弹窗仅项目名称、负责人、站点；不再发送goal。详情的开发目标编辑及历史目标保持。
+- 本次额外涉及后端 `development/VisualDevelopment.java`、`VisualDevelopmentTest.java`、`DevelopmentControllerTest.java`；前端延续下节文件。无迁移、生产配置或其他模块改动。
+
+必要定向检查：后端目录 `JAVA_HOME=/opt/homebrew/opt/openjdk@21 ./mvnw -q -Dtest=VisualDevelopmentTest,DevelopmentControllerTest package` 退出0，9+2=11项通过、无跳过/失败；包含各状态、旧修订/未授权、删除重试隔离、候选解除后重新建立、保留方案/样品/交接/文件和产品关联。日志 `/tmp/erp141-delete-backend.log`。前端目录 `pnpm exec vitest run src/views/DevelopmentWorkbenchView.test.ts src/views/VisualDevelopmentView.test.ts` 2文件18项通过；`pnpm exec vue-tsc --noEmit` 及`pnpm exec eslint src/views/DevelopmentWorkbenchView.vue src/views/DevelopmentWorkbenchView.test.ts src/views/VisualDevelopmentView.test.ts --fix` 通过。`git diff --check`通过。
+
+本地更新：115项迁移资源与上一运行JAR逐字节相同，无新迁移；核实原运行profile为mysql。保留旧ERP-139包及 `.local/releases/backend/erp141-development-delete-20261212/previous-run-backend.sh`，启动器只替换JAR路径，私有env/数据/上传文件/隔离配置未改。新包 `.local/releases/backend/erp141-development-delete-20261212/backend.jar`，SHA256 `06859c56d88a18d3035f12f7f75cb6dc71e5cf88a2f92c678e222a2b50b1e9c7`。通过tmux `jiugeng-mvp:backend`停止旧进程；首次respawn时pane尚在退出，等待确认pane_dead=1后重试成功，未启动竞争实例。健康接口返回UP，并核对8080进程实际加载新包及mysql；5173返回的Vite组件包含删除入口且不含首屏目标字段。没有为验收删除本地真实项目。
+
+待正式交接：累计前端 `pnpm quality`、后端 `./mvnw clean verify`、相关浏览器与多尺寸回归。没有提交/推送/生产发布或线上追踪。
+
+## ERP-141 新品开发 UI 整改（2026-12-12，本地未提交）
+
+- 用户要求先修改并更新本地。PJM 经 OpenClaw 分配 ERP-141、交还 Codex 独占写槽；基线 `d0c4ca3d873996d517ad1fe985acbe1476085356`，分支 `fix/ERP-141-development-ui`。无本轮提交、推送或生产发布授权；当前全部未提交。
+- 工作台修复搜索框被公共宽度规则压缩；项目卡片分层展示阶段、负责人、计划日与下一步，列表模式按列对齐；状态筛选、排序和视图切换统一密度与选中态。
+- 详情增加当前阶段说明及资料数量，设计版本采用图片/规格验收两列；版本状态、文件分类、上传说明与编辑分组更清晰。页签具备 tablist/tab/tabpanel、方向键与 Home/End；仅切换视图，不推进业务。日期展示/默认收样日复用北京时间工具。
+- 编辑框和单选统一40px，主操作/危险/禁用态明确；保留原权限、未保存保护、未知结果原请求重试。加载、无匹配、错误和历史空态区分，清除筛选不改变视图模式。上传分类与重试遵守父级 busy 禁用。
+- 修改文件：`frontend/src/views/DevelopmentWorkbenchView.vue`、同目录 `DevelopmentWorkbenchView.test.ts` / `VisualDevelopmentView.test.ts`、`frontend/src/components/development/DevelopmentEditor.vue` / `DevelopmentUpload.vue`、`frontend/src/styles/visualDevelopment.css`，以及本状态、接手指南和 UI 规范。无后端、迁移、生产配置或其他任务改动。
+
+必要定向验证（不是迭代统一验收）：
+
+| 工作目录 | 命令 | 结果 |
+| --- | --- | --- |
+| frontend | `pnpm exec vitest run src/views/DevelopmentWorkbenchView.test.ts src/views/VisualDevelopmentView.test.ts` | 2文件10项通过；过滤与空态、只读权限、重复提交、原请求恢复、页签切换无业务写入 |
+| frontend | `pnpm exec vue-tsc --noEmit` | 通过 |
+| frontend | `pnpm exec eslint src/views/DevelopmentWorkbenchView.vue src/components/development/DevelopmentEditor.vue src/components/development/DevelopmentUpload.vue src/views/VisualDevelopmentView.test.ts src/views/DevelopmentWorkbenchView.test.ts --fix` | 通过；设计布局追加后单独对工作台再次 lint 通过 |
+| 仓库根目录 | `node .local/erp141-ui.cjs` | Chromium 1280×800真实组件/合成接口：卡片、列表、设计、图库、编辑检查通过；搜索宽度≥120px；6个编辑控件外框均40px；无修改保存禁用；无pageerror、无业务写请求、页面宽1280px |
+| 仓库根目录 | `git diff --check` | 通过；最终文档补充后复验通过，新增交接链接与所列代码路径存在性检查通过 |
+
+浏览器首次高度断言误把日期控件38px内部输入当作外框，修正检查目标为40px日期组件外框后通过，未修改共享日期组件。截图与只读合成脚本在忽略目录 `.local/erp141-*`，不代表真实业务验收。
+
+PJM 已确认收到本地更新同步，记录为“非发布交接”；Codex继续独占本轮写槽，PJM不并行编辑/测试/切分支/重启，也不提交或部署。
+
+本地更新：沿用 `jiugeng-mvp` 的5173 Vite，自动读取本轮源码；未重启后端、未清理数据或触发迁移。8080健康UP、5173 HTTP200。待用户交接时统一执行前端 `pnpm quality`、完整受影响交互回归和多尺寸（含窄屏/手机）验收，尤其长名称、多文件、样品及交接页、焦点恢复与上传失败重试。本轮没有执行后端完整门禁或生产检查。
+
 ## ERP-139 / ERP-140 已发布：最终回执（2026-12-12，PJM）
 
 本节覆盖下方“未提交／待发布”的历史阶段描述。

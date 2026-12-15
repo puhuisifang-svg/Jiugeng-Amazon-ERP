@@ -9,7 +9,7 @@ import SuccessToast from '@/components/SuccessToast.vue'
 import { normalizePdfImage, MAX_PDF_IMAGE_TOTAL, MAX_PDF_IMAGE_PIXELS } from '@/utils/pdfImageInput'
 import { drawPdfText } from '@/utils/pdfTextLayout'
 import { vSingleSelect } from '@/directives/singleSelect'
-import { downloadPdf, ensurePrintable, imagesToPdf, loadPdf, MAX_PDF_BYTES, MM, overlayPdf, pageGroups, splitPdf, squareLabels, type PdfImage } from '@/utils/pdfTools'
+import { downloadPdf, ensurePrintable, imagesToPdf, loadPdf, MAX_PDF_BYTES, MM, overlayPdf, pageGroups, splitPdf, squareLabels, type PdfImage, type PdfOverlay } from '@/utils/pdfTools'
 
 type Tab = 'split' | 'images' | 'edit' | 'fba'
 type ImageItem = PdfImage & { id: number; name: string; url: string; pixels: number; sourceSize: number }
@@ -228,7 +228,7 @@ function resizeLayer(event: PointerEvent, layer: Layer, corner: Corner) {
 async function renderLayers() {
   if (layers.value.some(l => l.kind === 'text' && (!Number.isFinite(l.fontSize) || l.fontSize < 6 || l.fontSize > 120))) throw new Error('字号应为6～120pt')
   await document.fonts?.ready
-  const doc = await loadPdf(source.value!), output: { page: number; png: Uint8Array }[] = []
+  const doc = await loadPdf(source.value!), output: PdfOverlay[] = []
   for (const pageIndex of new Set(layers.value.map(l => l.page))) {
     const pdfPage = doc.getPage(pageIndex), box = pdfPage.getCropBox(), swap = Math.abs(pdfPage.getRotation().angle % 180) === 90
     const w = swap ? box.height : box.width, h = swap ? box.width : box.height
@@ -238,19 +238,30 @@ async function renderLayers() {
       const ctx = canvas.getContext('2d')
       if (!ctx) throw new Error('浏览器无法绘制标注，请关闭其他大文件后重试')
       ctx.scale(canvas.width / w, canvas.height / h)
+      let rasterDrawn = false
+      const flushRaster = async () => {
+        if (!rasterDrawn) return
+        const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob(b => b ? resolve(b) : reject(new Error('标注导出失败，请减少单页标注后重试')), 'image/png'))
+        output.push({ page: pageIndex, png: new Uint8Array(await blob.arrayBuffer()) })
+        ctx.clearRect(0, 0, w, h)
+        rasterDrawn = false
+      }
       for (const l of layers.value.filter(i => i.page === pageIndex)) {
+        if (l.kind === 'rectangle') {
+          await flushRaster()
+          output.push({ page: pageIndex, rectangle: { x: l.x, y: l.y, width: l.width, height: l.height, color: l.color, filled: l.filled !== false } })
+          continue
+        }
         ctx.save(); ctx.fillStyle = l.color; ctx.strokeStyle = l.color
         if (l.kind === 'text') {
           drawPdfText(ctx, l, l.x * w, l.y * h)
         } else if (l.kind === 'image' && l.url) {
           const img = new Image(); img.src = l.url; await img.decode(); ctx.drawImage(img, l.x * w, l.y * h, l.width * w, l.height * h)
         } else if (l.kind === 'highlight') { ctx.globalAlpha = .4; ctx.fillRect(l.x * w, l.y * h, l.width * w, l.height * h) }
-        else if (l.filled) { ctx.fillRect(l.x * w, l.y * h, l.width * w, l.height * h) }
-        else { ctx.lineWidth = 1; ctx.strokeRect(l.x * w + .5, l.y * h + .5, l.width * w - 1, l.height * h - 1) }
         ctx.restore()
+        rasterDrawn = true
       }
-      const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob(b => b ? resolve(b) : reject(new Error('标注导出失败，请减少单页标注后重试')), 'image/png'))
-      output.push({ page: pageIndex, png: new Uint8Array(await blob.arrayBuffer()) })
+      await flushRaster()
     } finally { canvas.width = 0; canvas.height = 0 }
   }
   return output

@@ -4,6 +4,11 @@ const f=(key:string,label:string,type?:Field['type'],options?:string[][]):Field=
 const text=(key:string,label:string)=>f(key,label,'textarea')
 const select=(key:string,label:string,options:string[][])=>f(key,label,'select',options)
 export const riskNames:Record<string,string>={TRADEMARK:'商标与品牌',COPYRIGHT:'版权与素材',DESIGN:'外观专利/设计权',PATENT:'功能结构专利',COMPLIANCE:'亚马逊类目与商品要求'}
+export const quickAssessment:Section={key:'overview',title:'简要评估',description:'说明为什么值得做、准备开发什么，并完成风险初判。成本、评分和详细调查按需补充。',fields:[
+ f('name','候选名称'),f('owner','负责人'),select('market','目标站点',[['US','美国 US'],['CA','加拿大 CA'],['UK','英国 UK'],['DE','德国 DE'],['JP','日本 JP']]),
+ select('simpleRisk','风险初判',[['PENDING','待确认 / 有疑点'],['CLEAR','暂未发现阻断问题'],['BLOCKED','存在阻断问题']]),
+ text('reason','机会与依据'),text('conclusion','开发方向'),text('simpleRiskNote','风险初判依据'),
+]}
 export const sections:Section[]=[
  {key:'overview',title:'评估概览',description:'说明目标客户、开发机会与决策依据。未知销售数据不等于零销量。',fields:[f('name','候选/项目名称'),f('owner','负责人'),f('buyer','采购协作人员'),select('market','目标销售市场',[['US','美国站 US']]),text('reason','入池 / 立项理由'),text('customer','目标客户'),text('scenario','使用场景'),text('conclusion','建议结论'),f('startDate','计划开始日','date'),f('endDate','计划完成日','date'),f('imageUrl','产品图片 HTTPS 链接'),text('legacyNotes','历史打样记录')]},
  {key:'market',title:'市场与销售',description:'保留来源口径与观测日期。50+是下界，不能当作精确销量。',fields:[f('platform','来源平台'),f('asin','ASIN / 参考货号'),f('sourceUrl','来源链接'),f('salesValue','近30天销售表现（保留50+等原文）'),select('salesType','销售数据性质',[['OBSERVED','前台展示'],['MANUAL','人工录入'],['ESTIMATE','估算']]),f('salesPeriod','统计期间'),f('salesSource','销售数据依据 / 链接'),text('salesMissingReason','无数据原因与替代验证依据'),f('referencePrice','参考售价及币种'),f('rating','星级评分'),f('ratingCount','评分数'),f('rank','大小类排名及类目'),f('observedAt','观测日期','date'),f('availableDate','来源首次上架日期','date')]},

@@ -15,7 +15,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 
-@SpringBootTest(properties="app.development.storage-dir=${java.io.tmpdir}/jiugeng-erp117-tests") @AutoConfigureMockMvc @ActiveProfiles("test")
+@SpringBootTest(properties={"app.development.storage-dir=${java.io.tmpdir}/jiugeng-erp117-tests","spring.datasource.url=jdbc:h2:mem:visual-development-test;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1"}) @AutoConfigureMockMvc @ActiveProfiles("test")
 class VisualDevelopmentTest {
  @Autowired MockMvc mvc;@Autowired ObjectMapper json;@Autowired JdbcTemplate jdbc;@Autowired VisualDevelopment work;
  String token,userId;static final String BASE="/api/v1/development/projects";
@@ -32,6 +32,29 @@ class VisualDevelopmentTest {
   var details=getProject(id);ObjectNode d=(ObjectNode)details.path("project").path("document").deepCopy();d.put("title","合成开发项目").put("ownerId",userId);send(id,command(id,"SAVE_PROJECT",d),200);assertThat(getProject(id).path("project").path("revision").asLong()).isEqualTo(2);
   send(id,command(id,"COMPLETE",object()),400);
  }
+ @org.junit.jupiter.params.ParameterizedTest
+ @org.junit.jupiter.params.provider.ValueSource(strings={"DRAFT","ACTIVE","PAUSED","TERMINATED"})
+ void deletesAcrossStatesAndRetriesOnlyTheOriginalRequest(String state)throws Exception{
+  String id=create();if(!state.equals("DRAFT"))send(id,command(id,"START",object()),200);
+  if(state.equals("PAUSED"))send(id,command(id,"PAUSE",object().put("reason","合成暂停")),200);
+  if(state.equals("TERMINATED"))send(id,command(id,"TERMINATE",object().put("reason","合成终止")),200);
+  ObjectNode deletion=command(id,"DELETE",object());long revision=deletion.path("revision").asLong();
+  assertThat(send(id,deletion,200).path("deleted").asBoolean()).isTrue();
+  assertThat(send(id,deletion,200).path("deleted").asBoolean()).isTrue();
+  assertThat(jdbc.queryForObject("SELECT revision FROM development_project WHERE id=?",Long.class,id)).isEqualTo(revision+1);
+  assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM development_record WHERE project_id=? AND kind='HISTORY' AND document_json LIKE '%删除项目%'",Long.class,id)).isEqualTo(1);
+  mvc.perform(get(BASE+"/"+id).header("Authorization",token)).andExpect(status().isGone());
+  mvc.perform(get(BASE).param("owner",userId).header("Authorization",token)).andExpect(status().isOk()).andExpect(jsonPath("$.total").value(0));
+  send(id,deletion.deepCopy().put("requestId",UUID.randomUUID().toString()),410);
+  send(id,deletion.deepCopy().put("revision",revision+1),400);
+  String other=create();send(other,deletion,400);
+  setup();send(id,deletion,400); // Another authorized actor cannot reuse this receipt.
+ }
+ @Test void rejectsStaleDeletionWithoutRemovingUpdatedProject()throws Exception{
+  String id=create();ObjectNode stale=command(id,"DELETE",object());send(id,command(id,"START",object()),200);
+  send(id,stale,409);assertThat(getProject(id).path("project").path("state").asText()).isEqualTo("ACTIVE");
+  mvc.perform(post(BASE+"/"+id+"/commands").contentType(MediaType.APPLICATION_JSON).content(stale.toString())).andExpect(status().isUnauthorized());
+ }
  @Test void fileUploadResumeIsolationAndImmutableDesign()throws Exception{
   String id=create(),other=create(),fid=UUID.randomUUID().toString();var image=new java.awt.image.BufferedImage(32,24,java.awt.image.BufferedImage.TYPE_INT_RGB);var bytes=new java.io.ByteArrayOutputStream();javax.imageio.ImageIO.write(image,"png",bytes);byte[] data=bytes.toByteArray();
   var upload=object().put("id",fid).put("name","synthetic.png").put("size",data.length).put("category","DESIGN").put("styleId","");
@@ -47,6 +70,10 @@ class VisualDevelopmentTest {
   send(id,command(id,"WITHDRAW_DESIGN",object().put("id",designId)),400);
   mvc.perform(put(BASE+"/"+id+"/files/"+fid).header("Authorization",token).contentType(MediaType.APPLICATION_JSON).content(object().put("requestId",UUID.randomUUID().toString()).put("revision",getProject(id).path("project").path("revision").asLong()).put("remove",true).toString())).andExpect(status().isBadRequest());
   var second=send(id,command(id,"SAVE_DESIGN",d),200);assertThat(records(second,"DESIGN")).hasSize(2);assertThat(second.path("readiness").toString()).contains("未完成的设计版本");
+  send(id,command(id,"DELETE",object()),200);
+  assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM development_record WHERE project_id=? AND kind='DESIGN'",Long.class,id)).isEqualTo(2);
+  assertThat(jdbc.queryForObject("SELECT state FROM development_file WHERE id=?",String.class,fid)).isEqualTo("READY");
+  mvc.perform(get(BASE+"/"+id+"/files/"+fid+"/download").header("Authorization",token)).andExpect(status().isGone());
  }
  @Test void blocksForeignReferencesAndMissingSampleEvidence()throws Exception{
   String id=create();ObjectNode design=object().put("name","草稿");design.putArray("previewIds").add(UUID.randomUUID().toString());send(id,command(id,"SAVE_DESIGN",design),400);
@@ -72,6 +99,13 @@ class VisualDevelopmentTest {
   String job=json.readTree(mvc.perform(post(BASE+"/"+id+"/exports").header("Authorization",token)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString()).path("id").asText();
   for(int i=0;i<40;i++){Thread.sleep(250);var state=json.readTree(mvc.perform(get(BASE+"/"+id+"/exports/"+job).header("Authorization",token)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString()).path("state").asText();if(!state.equals("QUEUED")){assertThat(state).isEqualTo("READY");break;}}
   byte[] zip=mvc.perform(get(BASE+"/"+id+"/exports/"+job+"/download").header("Authorization",token)).andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray();try(var input=new java.util.zip.ZipInputStream(new java.io.ByteArrayInputStream(zip))){List<String> names=new ArrayList<>();java.util.zip.ZipEntry entry;while((entry=input.getNextEntry())!=null)names.add(entry.getName());assertThat(names).contains("交接摘要.pdf","交接资料.json");assertThat(names.stream().anyMatch(n->n.endsWith("evidence.png"))).isTrue();}
+  String snapshot=jdbc.queryForObject("SELECT document_json FROM development_record WHERE project_id=? AND kind='HANDOVER'",String.class,id);
+  var deletion=command(id,"DELETE",object());send(id,deletion,200);send(id,deletion,200);
+  assertThat(jdbc.queryForObject("SELECT document_json FROM development_record WHERE project_id=? AND kind='HANDOVER'",String.class,id)).isEqualTo(snapshot);
+  assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM development_record WHERE project_id=? AND kind='SAMPLE'",Long.class,id)).isEqualTo(1);
+  assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM product_variant WHERE id=? AND product_id=?",Long.class,sku,product)).isEqualTo(1);
+  assertThat(jdbc.queryForObject("SELECT state FROM development_file WHERE id=?",String.class,fid)).isEqualTo("READY");
+  mvc.perform(get(BASE+"/"+id+"/exports/"+job+"/download").header("Authorization",token)).andExpect(status().isGone());
  }
  List<JsonNode> records(JsonNode detail,String kind){List<JsonNode> result=new ArrayList<>();detail.path("records").forEach(e->{if(e.path("kind").asText().equals(kind))result.add(e);});return result;}
 }

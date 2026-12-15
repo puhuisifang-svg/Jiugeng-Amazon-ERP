@@ -63,11 +63,12 @@ class DashboardController {
     @GetMapping("/dashboard-maintenance/today-shipments") @PreAuthorize("hasAuthority('dashboard.shipments.manage')")
     Page<TodayShipment> todayList(@RequestParam(required=false) @Size(max=128) String keyword,
             @RequestParam(required=false) @Size(max=36) String orderId,
+            @RequestParam(required=false) ShipmentType shipmentType,
             @RequestParam(required=false) TodayStatus status,
             @RequestParam(required=false) @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam(required=false) @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate to,
             @RequestParam(defaultValue="0") @Min(0) int page,@RequestParam(defaultValue="20") @Min(1) @Max(100) int size){
-        return service.todayPage(keyword,status,from,to,page,size,orderId);}
+        return service.todayPage(keyword,status,from,to,page,size,orderId,shipmentType);}
 
     @PostMapping("/dashboard-maintenance/today-shipments") @PreAuthorize("hasAuthority('dashboard.shipments.manage')")
     TodayShipment createToday(@Valid @RequestBody ShipmentRequest request,@RequestHeader("Idempotency-Key") String key,
@@ -94,11 +95,12 @@ class DashboardController {
     @GetMapping("/dashboard-maintenance/pending-shipments") @PreAuthorize("hasAuthority('dashboard.shipments.manage')")
     Page<PendingShipment> pendingShipmentList(@RequestParam(required=false) @Size(max=128) String keyword,
             @RequestParam(required=false) @Size(max=36) String orderId,
+            @RequestParam(required=false) ShipmentType shipmentType,
             @RequestParam(required=false) PendingShipmentStatus status,
             @RequestParam(required=false) @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam(required=false) @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate to,
             @RequestParam(defaultValue="0") @Min(0) int page,@RequestParam(defaultValue="20") @Min(1) @Max(100) int size){
-        return service.pendingShipmentPage(keyword,status,from,to,page,size,orderId);}
+        return service.pendingShipmentPage(keyword,status,from,to,page,size,orderId,shipmentType);}
 
     @PostMapping("/dashboard-maintenance/pending-shipments") @PreAuthorize("hasAuthority('dashboard.shipments.manage')")
     PendingShipment createPendingShipment(@Valid @RequestBody ShipmentRequest request,
@@ -184,9 +186,9 @@ class DashboardController {
 
     record ShipmentRequest(@NotNull LocalDate date,@NotBlank @Size(max=36) String productId,@Size(max=36) String imageId,
                            @NotNull @Positive @Digits(integer=9,fraction=3) java.math.BigDecimal quantity,@Positive int boxCount,@Size(max=500) String remark,
-                           @NotNull LocalDateTime latestShipTime,@NotBlank @Size(max=36) String variantId,@NotBlank @Size(max=36) String customerProductId){
+                           @NotNull LocalDateTime latestShipTime,@NotBlank @Size(max=36) String variantId,@NotBlank @Size(max=36) String customerProductId, ShipmentType shipmentType,FbaLine fba){
         ShipmentInput input(){return new ShipmentInput(date,productId,imageId,quantity,boxCount,remark,
-                latestShipTime.atZone(DashboardService.BUSINESS_ZONE).toInstant(),variantId,customerProductId,null);}}
+                latestShipTime.atZone(DashboardService.BUSINESS_ZONE).toInstant(),variantId,customerProductId,null,shipmentType,fba);}}
     record ShipmentUpdateRequest(@Valid @NotNull ShipmentRequest shipment,@Min(0) long version,@Size(max=500) String correctionReason){}
     record TransferRequest(@NotNull @Positive @Digits(integer=9,fraction=3) java.math.BigDecimal quantity,@Positive int boxCount,@Size(max=500) String remark,
                            @NotNull LocalDateTime latestShipTime,@Size(max=36) String imageId,@Min(0) long version){

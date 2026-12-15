@@ -46,6 +46,9 @@ onMounted(async()=>{if(props.action==='COMPLETE')try{products.value=(await domai
         {{ error }}
       </p>
       <template v-if="action==='SAVE_PROJECT'">
+        <h3 class="dev-form-heading">
+          基本信息
+        </h3>
         <div class="dev-fields">
           <label>项目名称<input
             v-model.trim="form.title"
@@ -84,6 +87,9 @@ onMounted(async()=>{if(props.action==='COMPLETE')try{products.value=(await domai
         ></label>
       </template>
       <template v-if="action==='SAVE_DESIGN'">
+        <h3 class="dev-form-heading">
+          方案信息
+        </h3>
         <div class="dev-fields">
           <label>方案名称<input
             v-model.trim="form.name"
@@ -131,7 +137,12 @@ onMounted(async()=>{if(props.action==='COMPLETE')try{products.value=(await domai
               >
                 ＋ 添加
               </button>
-            </div><div
+            </div><p
+              v-if="!form[group.key].length"
+              class="dev-row-hint"
+            >
+              {{ group.key==='styles'?'按颜色、尺寸或组合添加需要开发的款式。':group.key==='specifications'?'添加尺寸、材质等参数，便于设计与打样核对。':'添加可核对的验收标准。' }}
+            </p><div
               v-for="(row,i) in form[group.key]"
               :key="row.id"
               class="dev-inline"

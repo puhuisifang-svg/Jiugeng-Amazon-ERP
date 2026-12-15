@@ -80,7 +80,24 @@ public final class LaunchRules {
             }
         }return issues;
     }
+    public static boolean simpleAssessment(JsonNode d){return text(d,"assessmentMode").equals("SIMPLE");}
+    public static List<String> simpleAssessmentIssues(JsonNode d){
+        List<String> out=new ArrayList<>();
+        for(String f:List.of("name","owner","reason","conclusion","market"))if(text(d,f).isBlank())out.add("待补充："+(f.equals("name")?"候选名称":f.equals("conclusion")?"开发方向":label(f)));
+        if(!text(d,"simpleRisk").equals("CLEAR"))out.add("请完成风险初判；有疑点或不可接受的候选暂不能转入开发");
+        if(text(d,"simpleRiskNote").isBlank())out.add("请填写风险初判依据");
+        // Existing identified risks cannot be cleared merely by changing assessment mode.
+        for(JsonNode r:d.path("risks")){
+            if(Set.of("DOUBT","REMEDIATE","BLOCKED").contains(text(r,"conclusion")))out.add("详细风险调查仍有待处理事项："+label(text(r,"type")));
+            if(text(r,"conclusion").equals("LICENSED")){
+                if(text(r,"licenseScope").isBlank()||text(r,"expires").isBlank())out.add("已有授权记录须明确范围和期限");
+                else if(date(text(r,"expires")).isBefore(LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"))))out.add("已有授权记录已过期，请重新核对");
+            }
+        }
+        return out;
+    }
     public static List<String> evaluationIssues(JsonNode d,boolean candidate){
+        if(candidate&&simpleAssessment(d))return simpleAssessmentIssues(d);
         List<String> out=new ArrayList<>();
         for(String f:List.of("owner","reason","customer","scenario","conclusion","market"))if(text(d,f).isBlank())out.add("待补充："+label(f));
         if(d.path("needs").isEmpty())out.add("至少填写一条需求证据或明确假设");

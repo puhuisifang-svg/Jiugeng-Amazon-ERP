@@ -1,3 +1,115 @@
+## ERP-141～149 统一验证与发布接管（2026-12-15）
+
+本轮累计改动已经到用户授权的正式发布交接节点，覆盖下方各节“完整门禁待交接/发布待授权”的历史阶段。完整前端993项、后端538通过/1外部探针条件跳过、生产构建浏览器20项及模块/发货18组检查通过。分支 `fix/ERP-141-development-ui`、HEAD `d0c4ca3d873996d517ad1fe985acbe1476085356`；75项未提交，正式交接后PJM独占接管提交/合并/部署，Codex不跟踪生产。精确命令、70项应用指纹、文件清单、验证边界见[正式交接](../../deliverables/pjm/ERP141_149_RELEASE_HANDOFF_2026-12-15.md)和[状态报告](../08-project-management/STATUS_REPORT.md)。
+
+新增排查入口：`development/DevelopmentExports.java` 的后台生成在失败时先回滚生成事务，再独立条件落FAILED；检查项目仍存在，避免缺文件或已删项目的任务永久QUEUED、阻塞后续导出。`DevelopmentExportsTest`以真实事务代理/调度入口覆盖失败持久化、后续成功及删除项目；`VisualDevelopmentTest`使用独立H2测试库，不与其他上下文共享后台队列。若导出停滞，依次查EXPORT状态、HANDOVER文件可用性、项目删除状态和后台日志。
+
+本地最终包 `.local/releases/backend/erp141149-verified-20261215/backend.jar` 已在原tmux/mysql配置下运行，健康UP、5173首页200；与前一本地包116份迁移资源一致。**相对生产基线仍有V116**，PJM发布需按既有备份与迁移流程处理；历史外箱标名称/附件保持。没有生产上线或业务验收结论。
+
+## ERP-148 / ERP-149 首页运单与国外导出入口（2026-12-15，本地未提交）
+
+首页图片运单由 `DashboardPurchaseReceipts.vue` 调用 `PurchaseItemImage.vue` 的可选label入口，沿用ImagePreviewDialog和AuthenticatedCatalogImage原图/鉴权/重试，不走物流轨迹接口。`purchaseWaybills` 支持旧图片运单无单号的回退，已有真实运单优先。
+
+`HomeShipmentBoard.vue` 两栏标题各自全选，`DashboardView.vue` 全选/个选均按shipmentType互斥，切换类别清除另一类；底部显示选中类别，导出/外箱标/一键发货复用同一选择。`shipmentExport.ts` 国内渲染保持，国外独立黄底字段表格、每组最多5商品；创建服务拒绝混选，禁止只靠UI判断。无文件折叠或备注截断，过大画布提示分批。国外每箱装量文案加全角括号。
+
+单商品竖图预览追加修正：`DashboardView.vue` / `styles/main.css` 的 `.shipment-export-preview` 限定视口宽高，操作区独立占位，图片区用剩余空间contain；预览不再按宽度撑高，原PNG生成和下载不变。定位预览尺寸问题应检查该容器，不能缩小生成画布来规避。
+
+34项相关检查、类型/lint、合成浏览器及国内/国外实际PNG通过；追加预览在1440×960检查国外1/11件、国内1件，390×844检查国外1件，按钮/图片无溢出、原图尺寸保持，单文件lint通过。精确命令见[状态报告](../08-project-management/STATUS_REPORT.md)。Vite本地生效，无后端/迁移/重启；同轮累计71项未提交、Codex独占，完整门禁待正式交接，未发布生产。
+
+## ERP-146 / ERP-147 新文件名与PDF矩形导出（2026-12-15，本地未提交）
+
+新外箱标单份文件名由 `cartonlabel/LabelFileName.java` 生成 `MMdd-数量单位-产品名称-外箱标.pdf`，并写入现有 `LabelTypes.Snapshot.fileName`；`LabelService` 附件/下载取冻结名称，旧JSON无此字段走legacyCarton，旧附件/快照/PDF不修改。新多商品包去掉100x100，旧包名称保持。排查历史名称先检查快照fileName是否存在，不可用新规则重算旧记录；无需迁移。
+
+PDF编辑 `PdfToolsView.renderLayers` 按原图层顺序输出相邻栅格组和矢量矩形，`utils/pdfTools.overlayPdf` 处理旋转裁剪坐标。实心矩形只填充、空心按选色描边，避免透明PNG边缘灰黑线；不得把矩形全部置顶而改变文字/图片遮挡关系。白底导出对比及四种旋转/非零裁剪框/图层颜色局部检查通过。
+
+14项后端、38项前端定向检查（含修正断言后的13项复验）、类型/lint通过；完整门禁与累计回归仍待正式交接，精确命令/限制见[状态报告](../08-project-management/STATUS_REPORT.md)。当前本地运行包 `.local/releases/backend/erp146147-label-pdf-20261215/backend.jar`，原ERP-145包和配置保留；103份迁移字节不变、mysql隔离配置不变、8080健康UP、5173源码已生效。沿用Codex独占当前分支，累计65项未提交，未发布生产。
+
+## ERP-145 首页客户与国外卡片修订（2026-12-14，本地未提交）
+
+2026-12-15留白与备注修订：`HomeShipmentBoard.vue` 两栏空白为浅灰、看板最小高度覆盖可用列表区；`HomeShipmentCard.vue` 国内末行保留底边，宽屏商品资料/备注/数量并排，1100px及以下备注回到下方且不截断。两页签共用布局，保留吸顶与原操作。桌面位置/背景/单条和空栏、1024/390长备注局部检查及两组件lint通过；精确证据见状态报告，完整门禁仍待正式交接。
+
+2026-12-15国内行对齐补充：两页签继续共用 `HomeShipmentCard.vue`，国内日期区统一最小32px，修正今日无转入按钮时日期区仅16px、图片/附件位置随之上移的问题。相同内容含有/无说明书的桌面几何对齐、窄屏无溢出和选择/取消检查通过；精确命令见状态报告。当前累计71项未提交、同一独占写槽，完整门禁仍待正式交接。
+
+2026-12-15用户补充覆盖下文旧布局：`HomeShipmentCard.vue` 国外每箱装量移到箱数右侧，商品标/外箱标/有文件的说明书各占一行，长文件名自然换行；仅国外首页局部覆盖，国内及管理页不变。单文件lint与合成桌面/窄屏局部检查通过，命令及待统一验证见状态报告。
+
+同轮吸顶补充：`HomeShipmentBoard.vue` 国内/国外标题在外层TableViewport顶部吸顶；栏容器使用overflow:clip而非hidden，桌面等高拉伸保证短栏/空栏标题不提前离开。窄屏各栏标题仅在所属区间吸顶。局部桌面/窄屏滚动与单文件lint通过，精确命令和证据见状态报告最新节；仍57项未提交、完整门禁待正式交接。
+
+`HomeShipmentCard.vue` 国内品名下恢复客户/客户编码、仍逐行不分组，国外不展示默认客户资料，首页均隐藏SKU显示字段；该规则覆盖下方旧“隐藏国内客户”。数量/箱数22px分区，国外按头部商品/数量、标签/装量、备注、完整物流、日期与文件排列，50/50及每行两卡保持。选择、车辆转入、一键发货和文件预览沿用原事件/API。
+
+`ShipmentManuals.vue` 新增状态事件，`ShipmentDocuments.vue` 仅compact首页在当前SKU确有MANUAL文件时显示说明书，空/加载隐藏、错误独立提示；原管理页默认占位不变。排查顺序：商品/绑定SKU→MANUAL接口与状态事件→compact可见性→预览鉴权。SKU更换清除旧状态并忽略旧响应，窄国外卡说明书跨文件区整行。
+
+28项定向检查（含4项修正测试容器后的说明书复验）、类型/5文件lint及桌面/窄屏合成检查通过，本地5173生效，无后端/迁移/重启。累计57项未提交，Codex继续独占写槽；精确命令和待统一门禁见[状态报告](../08-project-management/STATUS_REPORT.md)，未发布生产。
+
+## ERP-145 首页底部操作栏（2026-12-14，本地未提交）
+
+`DashboardView.vue` 底部改为左侧全选/已选数量/管理入口、右侧两个次级导出和主“一键发货”，均32px图标文字按钮；原选择/权限/确认/导出处理不变。仅今日/待发货首页启用 `.shipment-home-page` 弹性布局，头尾按实际高度占位，中间原 TableViewport 滚动且局部取消其估算max-height，保证窄屏多行操作仍在视口；共享TableViewport、新品和采购布局不改。700px以下导出两列、主发货跨整行。
+
+3项现有定向检查及单文件lint、1440/390合成布局/确认取消检查通过，5173生效。55项未提交、Codex独占写槽，完整门禁和待验项见[状态报告](../08-project-management/STATUS_REPORT.md)；无后端/迁移/发布。
+
+## ERP-145 首页顶部工具栏（2026-12-14，本地未提交）
+
+`DashboardView.vue` 将原独立说明/刷新栏与页签合并为 `.dashboard-worklist-header`：四个分段页签使用首页专属 `.dashboard-toolbar-tabs`，避免影响公共页签样式；保留原ID、计数、切换、采购忙碌及刷新处理。桌面左侧页签/右侧说明与刷新，1100px以下说明第二行、页签内部横向滚动且刷新保持可见。下方已恢复的车辆图标、一键发货和双栏布局不变。3项原功能测试及2文件lint、桌面/窄屏局部合成检查通过，5173已生效；55项未提交、Codex独占写槽、完整门禁待统一交接，见[状态报告](../08-project-management/STATUS_REPORT.md)。无后端/迁移/发布。
+
+## ERP-145 首页发货操作恢复（2026-12-14，本地未提交）
+
+用户最新要求覆盖下方“最终确认仅管理页”描述：`HomeShipmentCard.vue` 的“今日发货”已恢复原车辆图标，`DashboardView.vue` 底部恢复勾选后的“一键发货”。首页可确认国内/国外已发货记录，沿用原 dispatch API、管理权限、版本、逐条幂等键及部分成功后仅重试剩余项；AccessDialog 展示选中记录，取消无写入，提交锁和刷新失败后的成功反馈保持。原管理页仍可维护/确认。
+
+仅2个前端应用文件和既有测试/文档变化，15项定向测试、类型/3文件lint和桌面合成浏览器检查通过，5173当前源码已生效，无后端/迁移/重启。分支/基线、55项未提交和Codex独占写槽不变；精确验证及待统一门禁见[状态报告](../08-project-management/STATUS_REPORT.md)，未生产发布。
+
+## ERP-145 首页待发货补齐（2026-12-14，本地未提交）
+
+同轮追加已恢复首页国内/国外待发货“今日发货”按钮：`HomeShipmentCard.vue` → `HomeShipmentBoard.vue` → `DashboardView.vue` 的转入事件接回原 API 与 AccessDialog 确认，权限、版本、幂等重试、成功本地移除及刷新失败反馈保持。首页备注字段始终可见、空值“—”，特殊需求保留；最晚日期红色700字重，`ShipmentDocuments.vue` compact 文案为“商品标”。本节覆盖先前“首页维护动作全部回管理页”的表述：待发货转入可在首页操作，最终确认发货仍在管理页。
+
+仅前端及测试/文档变化，5173当前源码生效，无后端/迁移/重启；3文件14项定向测试、类型、5文件lint和桌面合成浏览器检查通过。累计55项未提交，Codex继续独占当前写槽；完整门禁及待验项见[状态报告](../08-project-management/STATUS_REPORT.md)，未发布生产。
+
+## ERP-145 紧凑修正入口（2026-12-14，本地未提交）
+
+本节覆盖下方 ERP-145 初版分组、表单及本地运行包说明。`HomeShipmentBoard.vue` / `HomeShipmentCard.vue` 以“国内 / 国外”各50%展示，国内连续商品行、国外每行两张小卡；无客户/订单/批次分组，不显示客户编码、批次名称、目的站点和“自营FBA备货”。`ShipmentDocuments.vue` 的可选 compact 仅用于首页文件单行展示。长备注与日期保留，行高自然增长，常规合成内容实测国内113px、国外229px。
+
+维护入口仍为 `DashboardMaintenanceView.vue`，新增国外发货通过 `FbaShipmentBatchEditor.vue` 一次录入多商品，不再要求批次名/目的站点。店铺/仓库/运输/货件/地址在单行编辑中维护；`DashboardTypes`、`DashboardRepository`、`DashboardService` 通过现有 `fba_line` JSON 的可选 details 保存逐行物流信息，无覆盖时读取旧批次资料。`ShipmentBatchService` 接受空名称/站点；历史关联和批次API仍保留作兼容，旧客户端省略 details 不清空已存值，转单与发货快照保留有效资料。排查顺序为类型/主体关联→逐行 details 或批次回退→转单/快照→平铺渲染；此次无迁移变化。
+
+本地运行包为 `.local/releases/backend/erp145-compact-shipping-20261214/backend.jar`，8080健康UP、5173当前源码已生效，旧包/配置/迁移前备份和持久业务数据保留。19项后端、35项前端定向检查及补充2项历史检查、类型/lint、桌面合成预览通过；完整门禁和多视口继续留正式交接。分支/基线不变，Codex保持当前迭代独占写槽，累计55项未提交，无暂存/无关修改，未生产发布/业务验收。精确命令、运行包SHA及待验项见[状态报告](../08-project-management/STATUS_REPORT.md)。
+
+## ERP-145 统一发货与首页双栏入口（2026-12-14，本地未提交）
+
+沿用 ERP-141～144 当前迭代、分支和 Codex 独占写槽。国内/FBA共用 `DashboardController`、`DashboardService` 的今日/待发货生命周期；新增 `ShipmentBatchController` / `ShipmentBatchService` 位于 dashboard 同模块，创建/追加批次原子提交并复用 dashboard_command 幂等记录。`DashboardExceptionHandler` 覆盖新控制器。V116添加 `dashboard_fba_batch` 与发货行 `shipment_type/fba_batch_id/fba_line`，历史行默认 DOMESTIC；`ShipmentDispatchService` 保存独立 FBA快照，后续批次修改不改写流水。
+
+前端 `DashboardMaintenanceView.vue` 仍为唯一发货维护入口，`FbaShipmentBatchEditor.vue` 复用 AccessDialog、既有主体/商品选择器及日期控件，提供新批次、批次编辑、追加商品。单行编辑保留批次/标签/装量；搜索含批次与标签。`DashboardView.vue` 接入 `HomeShipmentBoard.vue` / `HomeShipmentCard.vue`，国内/FBA等宽分栏；FBA按批次+日期分组，两卡一行，不截断批次。原10条首页限制移除；首页维护动作回到既有管理页，文件预览和导出保留。
+
+本地运行包 `.local/releases/backend/erp145-shipment-batches-20261214/backend.jar`，MySQL已完成V116，原配置/数据/文件保留；迁移前备份及旧包在忽略目录 `.local/backups/erp145-before-v116-20261214/`。本地8080健康UP、Vite5173已生效；18项后端、34项前端定向检查及桌面合成预览通过。排查顺序：发货类型/批次关联→批次主体与客户商品归属→转单保留→流水冻结快照→首页分组。完整门禁与前轮待验项留正式交接，详见[状态报告](../08-project-management/STATUS_REPORT.md)。累计54项未提交，未发布/未业务验收。
+
+## ERP-144 供应商信息卡片入口（2026-12-13，本地未提交）
+
+同 ERP-141～143 迭代，Codex 继续独占写槽。`SuppliersView.vue` 用新增 `SupplierInfoCard.vue` 替代供应商宽表，TableViewport/固定分页及原搜索、选择/导出状态保留。卡片以事件复用父级详情、编辑、复制、启停及删除；继续使用 SupplierImage/SupplierContactValue/RowMoreActions，写与删除权限独立。原编辑、影响和删除关联保护组件未改，无新API或迁移。
+
+Vite5173已生效，后端仍沿用ERP-142包；8项相关定向检查及桌面合成预览通过。完整门禁、供应商多尺寸/全流程和前轮待验项在正式迭代交接统一执行，详见[状态报告](../08-project-management/STATUS_REPORT.md)。累计32项未提交文件，无提交/发布授权。
+
+## ERP-143 客户信息卡片入口（2026-12-13，本地未提交）
+
+同轮编辑追加：抬头/地址在父客户表单显示摘要卡片，`CustomerEntryEditor.vue` 复用AccessDialog编辑独立本地草稿；确认后通过apply事件合入父表单，仍由客户保存一次提交。`validateEntries`负责原字段折叠后的必填/电话校验，子编辑器存在时阻止父保存与导航；地址默认补位和全部旧字段保持。无新后端接口，验证及待验详见状态报告顶部追加记录。
+
+与ERP-141/142同一本地迭代及Codex独占写槽。`CustomerManagementView.vue` 的 `kind=info` 使用新增 `CustomerInfoCard.vue` 网格，默认收货地址由既有 `customerAddresses` 兼容读取；卡片通过事件复用原编辑、设默认、模板和名片预览，客户商品路由带customerId。`kind=products` 仍为原分组表格，API及权限不变。Vite5173已生效，无后端或数据库改动；定向检查/桌面合成预览及完整待验项见[状态报告](../08-project-management/STATUS_REPORT.md)，尚未提交/发布。
+
+## ERP-142 候选简要评估与开发来源（2026-12-12，本地未提交）
+
+同 ERP-141 迭代，Codex 继续独占写槽。`CandidateWorkbench.initialize` 对新工作台设置 `assessmentMode=SIMPLE`，`LaunchRules` 对候选简要模式仅要求机会/方向/风险初判并保留已知风险阻断；`LaunchWorkspace` 允许 NEW直接SUBMIT，简要候选免单独风险复核。旧详细候选、开发域完整规则和最终审核权限保持。前端简要保存显式切换旧可编辑评估模式，原详细字段不清空。
+
+通过仍由 `CandidateApproved` 公开事件触发 `VisualDevelopment.approved`；从来源workspace复制开发方向/市场/规格/验收要求，保存完整快照及转入数量说明。`DevelopmentSource.vue` 在开发产品资料页展示只读来源并链接候选；重复创建跳过已有项目，删除后重建也携带工作台快照。审核结果不明时读回状态，不自动重放命令。排查链路：候选状态与版本→事件/事务→开发候选映射→来源快照；不要直接让模块引用另一模块内部类。
+
+本地包已更新为 `.local/releases/backend/erp142-candidate-development-20261212/backend.jar`，无迁移，数据及上一运行包保留。20后端、37前端相关定向检查通过；完整门禁/多尺寸验收和异步导出日志复核留到正式交接。详见[状态报告](../08-project-management/STATUS_REPORT.md)，未提交/未发布。
+
+## ERP-141 删除命令与本地运行更新（2026-12-12，同轮追加）
+
+范围扩展经PJM确认：`VisualDevelopment.command`支持所有生命周期的项目逻辑删除，项目行锁覆盖已删除行以便原DELETE请求重试；指纹/操作者/修订检查及追加审计保留。解除候选关联，不删除产品、快照或文件；删除后项目接口不可访问。前端详情提供确认删除，新建首屏去掉目标，详情仍可维护。
+
+本地运行包为 `.local/releases/backend/erp141-development-delete-20261212/backend.jar`；115项迁移资源与上一包一致，mysql数据与配置保留，8080健康UP、Vite5173使用当前源码。11项后端/18项前端定向检查通过；完整门禁留到正式交接。分支/所有权沿用下节，全部未提交；详见[状态报告](../08-project-management/STATUS_REPORT.md)。
+
+## ERP-141 新品开发 UI 入口（2026-12-12，本地未提交）
+
+PJM 已授予 Codex 独占写槽，分支 `fix/ERP-141-development-ui`，基线 `d0c4ca3d873996d517ad1fe985acbe1476085356`。工作台沿用 ERP-117 的视觉开发数据模型与 API，本轮仅调整 `DevelopmentWorkbenchView.vue`、开发编辑/上传组件和 `visualDevelopment.css`：筛选宽度、卡片与列表、当前阶段、设计图文双列、键盘页签和40px表单控件。旧五阶段规范不替代当前 DESIGN / SAMPLE / HANDOVER 模型。
+
+本地5173 Vite读取当前源码，无后端/迁移/生产配置改动；详细验证和待统一验收项见[状态报告](../08-project-management/STATUS_REPORT.md)。全部未提交，正式发布仍待用户指令；不要据工作区干净历史记录自行接管写槽。
+
 ## ERP-139 / ERP-140 已发布：最终回执（2026-12-12，PJM）
 
 本节覆盖下方“未提交／待发布”的历史阶段描述。

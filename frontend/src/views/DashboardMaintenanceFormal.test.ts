@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const { createShipment, transferToToday, transferToPending, archive } = vi.hoisted(() => ({ createShipment: vi.fn(), transferToToday: vi.fn(), transferToPending: vi.fn(), archive: vi.fn() }))
 vi.mock('@/config/runtime', () => ({ runtimeConfig: { authMode: 'password' } }))
 vi.mock('@/api/dashboard', () => ({ dashboardApi: {
-  page: vi.fn(async () => ({ items: [], totalPages: 0, totalElements: 0 })), history: vi.fn(async () => []), dispatch: vi.fn(), createShipment, transferToToday, transferToPending, archive,
+  page: vi.fn(async () => ({ items: [], totalPages: 0, totalElements: 0 })), history: vi.fn(async () => []), dispatch: vi.fn(), updateShipment: vi.fn(), createShipment, transferToToday, transferToPending, archive,
 } }))
 vi.mock('@/api/domain', () => ({ domainApi: { products: vi.fn(async () => ({ items: [
   { id: 'p1', productCode: 'P-1', productName: '测试产品', status: 'ACTIVE', variants: [{ id: 'v1', skuCode: 'SKU-1', variantName: '测试 SKU', status: 'ACTIVE', imageUrl: 'https://example.com/product.png' }] },
@@ -38,6 +38,21 @@ describe('today shipment dates', () => {
     expect(createShipment).toHaveBeenCalledTimes(3)
     expect(createShipment.mock.calls[2]).toEqual(failed)
     expect(wrapper.find('.shipping-editor').exists()).toBe(false);wrapper.unmount()
+  })
+  it('filters FBA records and preserves the batch when editing a shipment line', async () => {
+    const batch={id:'batch',version:0,updatedAt:'',details:{name:'合成国外批次',customerId:'c1',market:'美国站',merchant:'',warehouse:'',transport:'',destination:'',reference:''}}
+    const row={id:'fba-line',shipmentType:'FBA',fba:{batch,labelCode:'SYN-OLD',unitsPerBox:22},productId:'p1',variantId:'v1',customerProduct:{id:'cp1',customerId:'c1',customerName:'合成自营',productId:'p1',variantId:'v1',customerProductCode:'',requirements:''},productName:'合成产品',productCode:'SYN-SKU',plannedShipDate:'2026-12-14',latestShipAt:'2026-12-16T15:59:00Z',quantity:220,boxCount:10,quantityUnit:'SET',status:'PENDING',version:2} as PendingShipment
+    vi.mocked(dashboardApi.page).mockResolvedValueOnce({items:[row],page:0,size:20,totalElements:1,totalPages:1})
+    vi.mocked(dashboardApi.updateShipment).mockResolvedValueOnce(row)
+    const wrapper=mount(DashboardMaintenanceView,{props:{kind:'pending-shipments'},global:{stubs:{RouterLink:true,ShipmentProductImage:true}}});await flushPromises()
+    expect(wrapper.text()).not.toContain('合成国外批次');expect(wrapper.text()).toContain('SYN-OLD')
+    await wrapper.findAll('button').find(b=>b.text()==='编辑')!.trigger('click')
+    await wrapper.get('input[placeholder="如 FNSKU，选填"]').setValue('SYN-NEW')
+    await wrapper.get('.operation-form').trigger('submit');await flushPromises()
+    expect(dashboardApi.updateShipment).toHaveBeenCalledWith('pending-shipments','fba-line',expect.objectContaining({shipmentType:'FBA',customerProductId:'cp1',fba:{batchId:'batch',labelCode:'SYN-NEW',unitsPerBox:22,details:batch.details},latestShipTime:'2026-12-16T23:59'}),2,undefined)
+    await wrapper.get('.dashboard-filters select').setValue('FBA');await wrapper.get('.dashboard-filters').trigger('submit');await flushPromises()
+    expect(dashboardApi.page).toHaveBeenLastCalledWith('pending-shipments',expect.objectContaining({shipmentType:'FBA'}))
+    wrapper.unmount()
   })
   it('confirms overdue dispatch in the fixed action column and reuses the key after failure', async () => {
     const item = { id: 'overdue', productId: 'p1', variantId: 'v1', customerProduct: { id: 'v1', customerId: 'c1', customerName: '合成客户', productId: 'p1', variantId: 'v1', customerProductCode: 'CP-1', requirements: '' }, productCode: 'SKU-1', productName: '测试 SKU', shipDate: '2020-01-01', latestShipAt: '2020-01-01T15:59:00Z', quantity: 5, boxCount: 2, status: 'ACTIVE', version: 3 } as TodayShipment
@@ -162,7 +177,7 @@ describe('today shipment dates', () => {
     expect(wrapper.find('.data-state--error').exists()).toBe(false)
     await wrapper.setProps({ kind: 'pending-shipments' })
     await flushPromises()
-    expect(dashboardApi.page).toHaveBeenLastCalledWith('pending-shipments', { keyword: '', status: '', from: '', to: '', page: 0, size: 20 })
+    expect(dashboardApi.page).toHaveBeenLastCalledWith('pending-shipments', { keyword: '', shipmentType: '', status: '', from: '', to: '', page: 0, size: 20 })
     expect((wrapper.get('.dashboard-filters input').element as HTMLInputElement).value).toBe('')
     expect(wrapper.find('.success-toast--error').exists()).toBe(false)
     wrapper.unmount()
@@ -189,7 +204,7 @@ describe('today shipment dates', () => {
     const wrapper = mount(DashboardMaintenanceView, { props: { kind: 'today-shipments' },
       global: { stubs: { RouterLink: true, ShipmentProductImage: true } } })
     await flushPromises()
-    expect(wrapper.get('.material-toolbar button').text()).toBe('新增今日发货')
+    expect(wrapper.get('.material-toolbar button').text()).toBe('新增国内发货')
     const buttons = wrapper.findAll('td.table-actions button')
     expect(buttons.map(button => button.text())).toEqual(['发货', '编辑', '转为待发货', '删除'])
     await buttons[3]!.trigger('click')
@@ -227,7 +242,7 @@ describe('today shipment dates', () => {
     const wrapper = mount(DashboardMaintenanceView, { props: { kind: 'pending-shipments' },
       global: { stubs: { RouterLink: true, ShipmentProductImage: true } } })
     await flushPromises()
-    expect(wrapper.get('.material-toolbar button').text()).toBe('新增待发货')
+    expect(wrapper.get('.material-toolbar button').text()).toBe('新增国内发货')
     await wrapper.findAll('button').find(button => button.text() === '转到今日发货')!.trigger('click')
     expect(transferToToday).not.toHaveBeenCalled()
     expect(wrapper.get('[aria-labelledby="transfer-today-title"]').text()).toContain('产品名：测试产品')
@@ -248,10 +263,10 @@ describe('today shipment dates', () => {
     const wrapper = mount(DashboardMaintenanceView, { props: { kind: 'pending-shipments' },
       global: { stubs: { RouterLink: true, ShipmentProductImage: true } } })
     await flushPromises()
-    expect(wrapper.get('input[placeholder="搜索客户、客户产品编码、SKU或备注"]')).toBeTruthy()
-    expect(wrapper.findAll('th').map(cell => cell.text()).slice(0, 4)).toEqual(['计划发货日期', '产品图片', '产品', '最晚发货日期'])
+    expect(wrapper.get('input[placeholder="搜索客户、商品、标签或备注"]')).toBeTruthy()
+    expect(wrapper.findAll('th').map(cell => cell.text()).slice(0, 5)).toEqual(['类型 / 发货信息', '计划发货日期', '产品图片', '产品', '最晚发货日期'])
     const rows = wrapper.findAll('tbody tr')
-    expect(rows[0]!.find('td').attributes('rowspan')).toBe('2')
+    expect(rows[0]!.find('td[rowspan]').attributes('rowspan')).toBe('2')
     expect(rows[1]!.findAll('td').some(cell => cell.text() === '2026-10-17')).toBe(false)
     expect(wrapper.text()).toContain('优先发货')
     expect(wrapper.text()).toContain('2026-10-20')

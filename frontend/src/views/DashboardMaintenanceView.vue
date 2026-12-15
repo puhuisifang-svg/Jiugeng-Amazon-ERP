@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import FbaShipmentBatchEditor from '@/components/FbaShipmentBatchEditor.vue'
 import UnsavedChangesDialog from '@/components/UnsavedChangesDialog.vue'
 import { beijingDateTime, beijingDate, beijingDateTimeInput } from '@/utils/dateTime'
 
@@ -35,6 +36,8 @@ import { runtimeConfig } from '@/config/runtime'
 const props = defineProps<{ kind: DashboardKind }>()
 const route = useRoute(), router=useRouter()
 const orderArrangeOpen=ref(false)
+const foreignEditorOpen = ref(false)
+async function foreignSaved() { foreignEditorOpen.value = false; success.value = '国外发货已添加。'; await load() }
 watch(()=>[props.kind,route?.query.orderId,route?.query.arrange],()=>{orderArrangeOpen.value=props.kind==='pending-shipments'&&!!route?.query.orderId&&route?.query.arrange==='1'},{immediate:true})
 async function closeOrderArrange(){orderArrangeOpen.value=false;if(route?.query.arrange){const query={...route.query};delete query.arrange;await router.replace({query})}}
 async function orderArrangementSaved(){await closeOrderArrange();await load();success.value='已按客户订单新增待发货，发货进度将同步到订单。'}
@@ -43,7 +46,7 @@ const items = ref<DashboardItem[]>([]); const products = ref<ProductDetailDto[]>
 const documentProducts = ref<ProductDetailDto[]>([])
 const loading = ref(true); const saving = ref(false); const error = ref(''); const success = ref('')
 const page = ref(0); const totalPages = ref(0); const total = ref(0); const editing = ref<DashboardItem | null>(null)
-const filters = reactive({ keyword: '', status: props.kind === 'today-shipments' ? 'ACTIVE' : '', from: '', to: '' })
+const filters = reactive({ keyword: '', shipmentType: '', status: props.kind === 'today-shipments' ? 'ACTIVE' : '', from: '', to: '' })
 const shipment = reactive<ShipmentInput>({ date: '', productId: '', quantity: 1, boxCount: 1, remark: '', latestShipTime: '' })
 const shipmentLines = ref<{product:CustomerProduct;quantity:number;boxCount:number;key:string;done:boolean;attempted:boolean;input?:ShipmentInput;error?:string}[]>([])
 const batchStarted=computed(()=>shipmentLines.value.some(line=>line.attempted))
@@ -123,9 +126,9 @@ function historyChanges(event: DashboardHistoryEvent) {
     return value && typeof value === 'object' ? value as Record<string, unknown> : {}
   }
   if (!event.beforeValue || !event.afterValue) return []
-  const flatten = (value: unknown): Record<string, unknown> => { const row = snapshot(value); const customer = snapshot(row.customerProduct); return { ...row, customerName: customer.customerName, customerProductCode: customer.customerProductCode, customerRequirements: customer.requirements } }
+  const flatten = (value: unknown): Record<string, unknown> => { const row = snapshot(value); const customer = snapshot(row.customerProduct); const fba = snapshot(row.fba); const logistics = snapshot(fba.details ?? snapshot(fba.batch).details); return { ...row, merchant: logistics.merchant, warehouse: logistics.warehouse, destination: logistics.destination, transport: logistics.transport, reference: logistics.reference, customerName: customer.customerName, customerProductCode: customer.customerProductCode, customerRequirements: customer.requirements, labelCode: snapshot(row.fba).labelCode, unitsPerBox: snapshot(row.fba).unitsPerBox } }
   const before = flatten(event.beforeValue); const after = flatten(event.afterValue)
-  const fields: Record<string, string> = { customerName: '客户', customerProductCode: '客户产品编码', customerRequirements: '客户特殊需求', productName: '产品名', productCode: 'SKU 编号', variantId: 'SKU 绑定', quantity: '发货数量', boxCount: '箱数', remark: '备注', plannedShipDate: '计划发货日期', latestShipAt: '最晚发货日期', status: '状态' }
+  const fields: Record<string, string> = { merchant: '店铺', warehouse: '目的仓', destination: '收货地址 / 货代', transport: '运输方式', reference: '货件 / 参考编号', labelCode: '标签编码', unitsPerBox: '每箱装量', customerName: '客户', customerProductCode: '客户产品编码', customerRequirements: '客户特殊需求', productName: '产品名', productCode: 'SKU 编号', variantId: 'SKU 绑定', quantity: '发货数量', boxCount: '箱数', remark: '备注', plannedShipDate: '计划发货日期', latestShipAt: '最晚发货日期', status: '状态' }
   const display = (key: string, value: unknown) => value == null || value === '' ? '未填写' : key === 'latestShipAt' ? localDate(String(value)) : key === 'status' ? statusLabel(String(value)) : String(value)
   return Object.entries(fields).filter(([key]) => key in before && key in after && before[key] !== after[key])
     .map(([key, label]) => `${label}：${display(key, before[key])} → ${display(key, after[key])}`)
@@ -143,7 +146,7 @@ function reset() {
   shipmentLines.value=[];saveProgress.value=''
   formOpen.value = false; latestShipDate.value = ''
   editing.value = null; imageId.value = ''; imageFile.value = undefined; previewUrl.value = ''; correctionReason.value = ''
-  Object.assign(shipment, { date: '', productId: '', variantId: '', customerProductId: '', quantity: 1, boxCount: 1, remark: '', latestShipTime: '' })
+  Object.assign(shipment, { shipmentType: 'DOMESTIC', fba: null, date: '', productId: '', variantId: '', customerProductId: '', quantity: 1, boxCount: 1, remark: '', latestShipTime: '' })
   Object.assign(pendingProduct, { productName: '', expectedQuantity: 1, remark: '', expectedCompletionDate: '' })
 }
 function edit(item: DashboardItem) {
@@ -151,7 +154,7 @@ function edit(item: DashboardItem) {
   if ('latestShipAt' in item) latestShipDate.value = beijingDate(item.latestShipAt)
   editing.value = item; imageId.value = item.imageId ?? ''; imageFile.value = undefined; previewUrl.value = ''; error.value = ''; success.value = ''
   if ('expectedQuantity' in item) Object.assign(pendingProduct, { productName: item.productName, expectedQuantity: item.expectedQuantity, remark: item.remark ?? '', expectedCompletionDate: item.expectedCompletionDate })
-  else Object.assign(shipment, { date: 'shipDate' in item ? item.shipDate : item.plannedShipDate, productId: item.productId, variantId: item.variantId ?? '', customerProductId: item.customerProduct?.id ?? '', quantity: item.quantity, boxCount: item.boxCount, remark: item.remark ?? '', latestShipTime: beijingDateTimeInput(item.latestShipAt).slice(0, 16) })
+  else Object.assign(shipment, { shipmentType: item.shipmentType ?? 'DOMESTIC', fba: item.fba ? { batchId: item.fba.batch.id, labelCode: item.fba.labelCode, unitsPerBox: item.fba.unitsPerBox, details: { ...(item.fba.details ?? item.fba.batch.details) } } : null, date: 'shipDate' in item ? item.shipDate : item.plannedShipDate, productId: item.productId, variantId: item.variantId ?? '', customerProductId: item.customerProduct?.id ?? '', quantity: item.quantity, boxCount: item.boxCount, remark: item.remark ?? '', latestShipTime: beijingDateTimeInput(item.latestShipAt).slice(0, 16) })
   initialForm.value = formSnapshot()
 }
 async function load() {
@@ -196,7 +199,7 @@ async function save() {
       if (editing.value ? !shipment.variantId || !shipment.customerProductId : !shipmentLines.value.length) { error.value = '请选择客户商品；历史记录需补选后保存。'; return }
       const today = beijingDate()
       const shipDate = editing.value && 'shipDate' in editing.value ? editing.value.shipDate : today
-      const input = { ...shipment, ...(props.kind === 'today-shipments' ? { date: shipDate, latestShipTime: `${shipDate}T23:59` } : { latestShipTime: `${latestShipDate.value}T23:59` }), imageId: uploadedId, remark: shipment.remark?.trim() || undefined }
+      const input = { ...shipment, fba: shipment.fba ? { ...shipment.fba, unitsPerBox: shipment.fba.unitsPerBox || null } : null, ...(props.kind === 'today-shipments' ? { date: shipDate, latestShipTime: `${shipDate}T23:59` } : { latestShipTime: `${latestShipDate.value}T23:59` }), imageId: uploadedId, remark: shipment.remark?.trim() || undefined }
       if (editing.value) await dashboardApi.updateShipment(props.kind as Exclude<DashboardKind, 'pending-products'>, editing.value.id, input, editing.value.version, correctionReason.value.trim() || undefined)
       else {
         if(shipmentLines.value.some(line=>!Number.isFinite(line.quantity)||line.quantity<=0||!Number.isInteger(line.boxCount)||line.boxCount<1)){error.value='请填写每个商品的有效发货数量和箱数。';return}
@@ -271,14 +274,14 @@ async function showHistory(item: DashboardItem) {
 function statusLabel(value: string) { return ({ ACTIVE: '有效', SHIPPED: '已发货', PENDING: '待处理', TRANSFERRED_TO_TODAY: '已转入', COMPLETED: '已完成', ARCHIVED: '已归档' } as Record<string, string>)[value] ?? value }
 watch(() => [props.kind, route?.query.orderId], () => {
   page.value = 0
-  Object.assign(filters, { keyword: '', status: props.kind === 'today-shipments' ? 'ACTIVE' : '', from: '', to: '' })
+  Object.assign(filters, { keyword: '', shipmentType: '', status: props.kind === 'today-shipments' ? 'ACTIVE' : '', from: '', to: '' })
   items.value = []; total.value = 0; totalPages.value = 0
   error.value = ''; success.value = ''; validationToast.value = ''
   pendingTransferTarget.value = undefined; transferReason.value = ''; historyTitle.value = ''; history.value = []
   deleteTarget.value = undefined
   todayTransferTarget.value = undefined
   dispatchTarget.value = undefined
-  reset(); void load()
+  foreignEditorOpen.value = false; reset(); void load()
 })
 onMounted(async () => {
   if (!formal) { loading.value = false; return }
@@ -310,6 +313,12 @@ onMounted(async () => {
         @close="closeOrderArrange"
         @saved="orderArrangementSaved"
       />
+      <FbaShipmentBatchEditor
+        v-if="foreignEditorOpen && kind !== 'pending-products'"
+        :scope="kind"
+        @close="foreignEditorOpen = false"
+        @saved="foreignSaved"
+      />
       <div class="page-actions">
         <RouterLink
           v-if="route?.query.orderId"
@@ -332,7 +341,14 @@ onMounted(async () => {
           type="button"
           @click="openNew"
         >
-          {{ kind === 'pending-shipments' ? '新增待发货' : '新增今日发货' }}
+          {{ route?.query.orderId ? '按订单新增待发货' : '新增国内发货' }}
+        </button><button
+          v-if="!route?.query.orderId"
+          type="button"
+          class="secondary-button"
+          @click="foreignEditorOpen = true"
+        >
+          新增国外发货
         </button>
       </div>
       <div
@@ -390,7 +406,7 @@ onMounted(async () => {
                 :initial="editing && 'customerProduct' in editing ? editing.customerProduct : undefined"
                 :product-name="editing?.productName ?? ''"
                 :editing="!!editing"
-                :disabled="saving || batchStarted || Boolean(editing && 'orderAllocation' in editing && editing.orderAllocation)"
+                :disabled="shipment.shipmentType === 'FBA' || saving || batchStarted || Boolean(editing && 'orderAllocation' in editing && editing.orderAllocation)"
                 @add="addShipmentProducts"
                 @select="selectCustomerProduct"
               />
@@ -457,6 +473,48 @@ onMounted(async () => {
                 <small>共 {{ shipmentLines.length }} 项 · 日期和备注统一应用于本次商品</small>
               </div>
               <small v-if="editing && !shipment.variantId">历史记录未绑定客户商品，请明确选择；原标签不会自动归属到新客户商品。</small>
+              <section
+                v-if="shipment.fba"
+                class="shipping-plan"
+              >
+                <h3>国外发货信息</h3>
+                <div class="shipping-plan-fields">
+                  <label>标签编码<input
+                    v-model="shipment.fba.labelCode"
+                    maxlength="128"
+                    placeholder="如 FNSKU，选填"
+                  ></label>
+                  <label>每箱装量<input
+                    v-model.number="shipment.fba.unitsPerBox"
+                    type="number"
+                    min="0.001"
+                    step="0.001"
+                    placeholder="选填"
+                  ></label>
+                  <template v-if="shipment.fba.details">
+                    <label>店铺<input
+                      v-model="shipment.fba.details.merchant"
+                      maxlength="128"
+                    ></label>
+                    <label>目的仓<input
+                      v-model="shipment.fba.details.warehouse"
+                      maxlength="128"
+                    ></label>
+                    <label>运输方式<input
+                      v-model="shipment.fba.details.transport"
+                      maxlength="64"
+                    ></label>
+                    <label>货件 / 参考编号<input
+                      v-model="shipment.fba.details.reference"
+                      maxlength="200"
+                    ></label>
+                    <label>收货地址 / 货代<input
+                      v-model="shipment.fba.details.destination"
+                      maxlength="500"
+                    ></label>
+                  </template>
+                </div>
+              </section>
               <section class="shipping-plan">
                 <h3>发货安排</h3><div class="shipping-plan-fields">
                   <label
@@ -558,10 +616,14 @@ onMounted(async () => {
         class="panel dashboard-filters"
         @submit.prevent="page = 0; load()"
       >
+        <label v-if="!isProduct">发货类型<select
+          v-model="filters.shipmentType"
+          v-single-select
+        ><option value="">全部</option><option value="DOMESTIC">国内发货</option><option value="FBA">国外</option></select></label>
         <label>关键字<input
           v-model="filters.keyword"
           maxlength="128"
-          :placeholder="isProduct ? '搜索产品名称' : '搜索客户、客户产品编码、SKU或备注'"
+          :placeholder="isProduct ? '搜索产品名称' : '搜索客户、商品、标签或备注'"
         ></label>
         <label>状态<select
           v-model="filters.status"
@@ -639,6 +701,8 @@ onMounted(async () => {
                       :checked="labelAll"
                       @change="toggleLabels"
                     >
+                  </th><th v-if="!isProduct">
+                    类型 / 发货信息
                   </th><th>{{ kind === 'today-shipments' ? '发货日期' : kind === 'pending-shipments' ? '计划发货日期' : '预计完成日期' }}</th><th>产品图片</th><th>产品</th><th v-if="kind === 'pending-shipments'">
                     最晚发货日期
                   </th><th>数量</th><th>箱数</th><th>备注</th><th v-if="kind !== 'pending-products'">
@@ -660,6 +724,21 @@ onMounted(async () => {
                       :disabled="!labelEligible.some(row => row.id === item.id)"
                       :aria-label="'选择外箱标 ' + item.id"
                     >
+                  </td>
+                  <td
+                    v-if="!isProduct"
+                    class="shipment-batch-cell"
+                  >
+                    <template v-if="'fba' in item && item.fba">
+                      <span class="shipment-type-badge shipment-type-badge--fba">国外</span>
+                      <small>{{ [(item.fba.details ?? item.fba.batch.details).merchant, (item.fba.details ?? item.fba.batch.details).warehouse].filter(Boolean).join(' · ') }}</small>
+                      <small>{{ [(item.fba.details ?? item.fba.batch.details).transport, (item.fba.details ?? item.fba.batch.details).destination].filter(Boolean).join(' · ') }}</small>
+                      <small v-if="(item.fba.details ?? item.fba.batch.details).reference">货件：{{ (item.fba.details ?? item.fba.batch.details).reference }}</small>
+                    </template>
+                    <span
+                      v-else
+                      class="shipment-type-badge"
+                    >国内</span>
                   </td>
                   <td
                     v-if="dateRowspan(index)"
@@ -685,12 +764,15 @@ onMounted(async () => {
                       :text="item.productName"
                       :styles="'namePresentation' in item ? item.namePresentation?.styles : undefined"
                       :highlighted="'namePresentation' in item ? item.namePresentation?.highlighted : false"
-                    /><small v-if="'customerProduct' in item && item.customerProduct">客户：{{ item.customerProduct.customerName }} · 客户编码：{{ item.customerProduct.customerProductCode || '未填' }}<br>特殊需求：{{ item.customerProduct.requirements || '无' }}</small><small v-if="'productCode' in item">{{ item.variantId ? `SKU：${item.productCode}` : '历史父体记录 · 待补选 SKU' }}</small>
+                    /><small v-if="'customerProduct' in item && item.customerProduct">{{ 'fba' in item && item.fba ? '备货主体' : '客户' }}：{{ item.customerProduct.customerName }} · 客户编码：{{ item.customerProduct.customerProductCode || '未填' }}<br>特殊需求：{{ item.customerProduct.requirements || '无' }}</small><small v-if="'productCode' in item">{{ item.variantId ? `SKU：${item.productCode}` : '历史父体记录 · 待补选 SKU' }}</small>
                     <small v-if="'orderAllocation' in item && item.orderAllocation"><RouterLink :to="`/orders/customers/${item.orderAllocation.orderId}`">订单：{{ item.orderAllocation.orderNumber }}</RouterLink></small>
                   </td><td v-if="kind === 'pending-shipments'">
                     {{ 'latestShipAt' in item ? localDate(item.latestShipAt) : '—' }}
                   </td><td>{{ ('expectedQuantity' in item ? item.expectedQuantity : item.quantity).toLocaleString() }} {{ shipmentUnit(item.quantityUnit) }}</td><td>{{ 'boxCount' in item ? item.boxCount : '—' }}</td><td class="shipment-remark">
                     {{ item.remark || '—' }}
+                    <template v-if="'fba' in item && item.fba">
+                      <small :class="{ 'shipment-missing-label': !item.fba.labelCode }">标签编码：{{ item.fba.labelCode || '待填写' }}</small><small>每箱装量：{{ item.fba.unitsPerBox == null ? '未填写' : `${item.fba.unitsPerBox} ${shipmentUnit(item.quantityUnit)}` }}</small>
+                    </template>
                   </td><td v-if="kind !== 'pending-products'">
                     <ShipmentDocuments
                       :key="`${item.id}:${'variantId' in item ? item.variantId : ''}:${'customerProduct' in item ? item.customerProduct?.id : ''}`"
@@ -1077,4 +1159,8 @@ onMounted(async () => {
 .shipping-maintenance .shipping-editor .shipping-lines .data-table{min-width:760px;width:100%}
 .shipping-editor .shipping-lines td:nth-child(2){min-width:240px;white-space:normal}
 .shipping-editor .shipping-lines input{min-width:90px}
+</style>
+
+<style scoped>
+.shipment-batch-cell{min-width:150px;max-width:230px;overflow-wrap:anywhere}.shipment-batch-cell strong,.shipment-batch-cell small{display:block;margin-top:5px}.shipment-batch-cell strong{font-size:13px}.shipment-batch-cell small,.shipment-remark small{font-size:12px;color:var(--muted)}.shipment-remark small{display:block;margin-top:5px}.shipment-type-badge{display:inline-block;background:#edf4ff;color:#2864c5;padding:3px 7px;font-size:12px;border-radius:4px;white-space:nowrap}.shipment-type-badge--fba{background:#e9f6f2;color:#16775c}.shipment-batch-actions{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap}.shipment-batch-actions button{font-size:12px;padding:4px 6px;min-height:28px;border:1px solid var(--line);background:#fff;color:#2864c5}.shipment-remark .shipment-missing-label{color:#a76513}
 </style>

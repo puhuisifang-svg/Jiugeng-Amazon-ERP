@@ -3,7 +3,7 @@ import {runtimeConfig} from '@/config/runtime'
 import {createRequestId} from '@/utils/requestId'
 export interface Style {id:string;name:string}
 export interface Requirement {id:string;name:string;value?:string;required?:boolean}
-export interface ProjectDocument {goal?:string;market?:string;category?:string;endDate?:string;sourceUrl?:string;asin?:string;coverId?:string;finalSamples?:Record<string,string>;styles:Style[];requirements:Requirement[];specifications:Requirement[]}
+export interface ProjectDocument {sourceSnapshot?:string;sourceCandidateId?:string;sourceTransferNote?:string;goal?:string;market?:string;category?:string;endDate?:string;sourceUrl?:string;asin?:string;coverId?:string;finalSamples?:Record<string,string>;styles:Style[];requirements:Requirement[];specifications:Requirement[]}
 export interface Project {id:string;title:string;ownerId:string;state:string;stage:string;revision:number;document:ProjectDocument;updatedAt:string}
 export interface DevFile {id:string;name:string;category:string;styleId?:string;mediaType:string;sizeBytes:number;previewId?:string;sortOrder:number;sha256:string}
 export interface SampleResult {styleId:string;photoIds:string[];conclusion:string;evidence:string;reason:string;final:boolean;checks?:{requirementId:string;result:string;note:string}[]}

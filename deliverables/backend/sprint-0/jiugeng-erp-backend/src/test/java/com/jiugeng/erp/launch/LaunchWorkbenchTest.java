@@ -76,6 +76,59 @@ class LaunchWorkbenchTest {
   post("/product-development",Map.of("requestId",UUID.randomUUID().toString(),"fields",Map.of("name","Synthetic manual")),admin,410);
  }
  @Test void exactCostAndUnknownValidation(){ObjectNode d=completeDoc();assertThat(LaunchRules.cost(d).get("profit")).isEqualByComparingTo("6");assertThat(LaunchRules.cost(d).get("lowPriceProfit")).isEqualByComparingTo("4.6");assertThat(LaunchRules.cost(d).get("highCostProfit")).isEqualByComparingTo("5.2");((ObjectNode)d.path("costs").get(0)).putNull("amount");assertThatThrownBy(()->LaunchRules.cost(d)).isInstanceOf(org.springframework.web.server.ResponseStatusException.class);}
+ @Test void simpleAssessmentSubmitsDirectlyAndTransfersToOneDevelopmentProject()throws Exception{
+  String admin=user("ADMIN"),writer=user("SELECTION"),reader=user("PRODUCT_MATERIAL"),id=UUID.randomUUID().toString(),url="/selection/workbench/"+id;
+  post("/selection/workbench",Map.of("requestId",id,"type","OTHER","title","Synthetic quick opportunity","owner","Researcher","reason","Interview evidence"),writer,200);
+  JsonNode w=get(url,writer).path("workspace");assertThat(w.path("document").path("assessmentMode").asText()).isEqualTo("SIMPLE");
+  action(url,w,"SUBMIT","",writer,400);
+  ObjectNode d=w.path("document").deepCopy();d.put("conclusion","Develop folding storage").put("simpleRisk","CLEAR").put("simpleRiskNote","Checked intended design and target market").put("market","CA");
+  d.putArray("specs").addObject().put("id","source-spec").put("name","Width").put("target","20").put("unit","cm");
+  d.putArray("requirements").addObject().put("id","source-req").put("proposal","Folding structure").put("standard","Fold 100 times without damage").put("priority","MUST");
+  save(url,w,d,reader,403);w=save(url,w,d,writer,200);assertThat(w.path("issues")).isEmpty();
+  assertThat(w.path("state").asText()).isEqualTo("NEW");w=action(url,w,"SUBMIT","",writer,200);
+  action(url,w,"APPROVE","Approved",writer,403);save(url,w,d,writer,400);
+  JsonNode review=w;w=action(url,w,"APPROVE","Proceed",admin,200);assertThat(w.path("state").asText()).isEqualTo("APPROVED");
+  String project=get("/development/projects/candidate/"+id,admin).path("id").asText();
+  JsonNode doc=get("/development/projects/"+project,admin).path("project").path("document");
+  assertThat(doc.path("goal").asText()).isEqualTo("Develop folding storage");assertThat(doc.path("market").asText()).isEqualTo("CA");
+  assertThat(doc.path("specifications").get(0).path("value").asText()).isEqualTo("20 cm");assertThat(doc.path("requirements").get(0).path("required").asBoolean()).isTrue();
+  assertThat(json.readTree(doc.path("sourceSnapshot").asText()).path("workspace")).isEqualTo(d);
+  post(url+"/development",Map.of(),admin,200);post(url+"/development",Map.of(),admin,200);
+  assertThat(get("/development/projects/candidate/"+id,admin).path("id").asText()).isEqualTo(project);
+  assertThat(get("/development/projects/"+project,admin).path("project").path("document")).isEqualTo(doc);
+  action(url,review,"APPROVE","lost response retry",admin,409);
+  assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM development_project WHERE candidate_id=?",Integer.class,id)).isEqualTo(1);
+  // Deleting and rebuilding uses the approved snapshot, not an empty legacy event.
+  JsonNode development=get("/development/projects/"+project,admin).path("project");
+  post("/development/projects/"+project+"/commands",Map.of("requestId",UUID.randomUUID().toString(),"revision",development.path("revision").asLong(),"action","DELETE","data",Map.of()),admin,200);
+  post(url+"/development",Map.of(),admin,200);String replacement=get("/development/projects/candidate/"+id,admin).path("id").asText();
+  assertThat(replacement).isNotEqualTo(project);assertThat(get("/development/projects/"+replacement,admin).path("project").path("document").path("sourceSnapshot")).isEqualTo(doc.path("sourceSnapshot"));
+ }
+ @Test void simpleAssessmentRetainsRiskBlocksAndSelfReviewConfirmation()throws Exception{
+  String admin=user("ADMIN"),id=UUID.randomUUID().toString(),url="/selection/workbench/"+id;
+  post("/selection/workbench",Map.of("requestId",id,"type","OTHER","title","Synthetic quick risk","owner","Researcher","reason","Evidence"),admin,200);
+  JsonNode w=get(url,admin).path("workspace");ObjectNode d=w.path("document").deepCopy();d.put("conclusion","Develop").put("simpleRiskNote","Checked scope");
+  for(String risk:List.of("PENDING","BLOCKED","invalid")){d.put("simpleRisk",risk);w=save(url,w,d,admin,200);action(url,w,"SUBMIT","",admin,400);}
+  d.put("simpleRisk","CLEAR");d.putArray("risks").addObject().put("id","risk1").put("type","PATENT").put("conclusion","DOUBT");
+  w=save(url,w,d,admin,200);action(url,w,"SUBMIT","",admin,400);
+  ((ObjectNode)d.path("risks").get(0)).put("conclusion","LICENSED").put("licenseScope","US").put("expires","2020-01-01");
+  w=save(url,w,d,admin,200);action(url,w,"SUBMIT","",admin,400);
+  d.putArray("risks");w=save(url,w,d,admin,200);w=action(url,w,"SUBMIT","",admin,200);
+  post(url+"/action",Map.of("version",w.path("version").asLong(),"action","APPROVE","reason","Checked","selfConfirmed",false),admin,400);
+  action(url,w,"APPROVE","",admin,400);w=action(url,w,"APPROVE","Confirmed self review",admin,200);
+  assertThat(w.path("history").findValuesAsText("action")).contains("SUBMIT","APPROVE");
+  assertThat(LaunchRules.evaluationIssues(d,false)).isNotEmpty();
+ }
+ @Test void longCandidateRequirementsRemainVisibleInTheSourceSnapshot()throws Exception{
+  String admin=user("ADMIN"),id=UUID.randomUUID().toString(),url="/selection/workbench/"+id;
+  post("/selection/workbench",Map.of("requestId",id,"type","OTHER","title","Synthetic long source","owner","Researcher","reason","Evidence"),admin,200);
+  JsonNode w=get(url,admin).path("workspace");ObjectNode d=w.path("document").deepCopy();d.put("conclusion","x".repeat(2100)).put("simpleRisk","CLEAR").put("simpleRiskNote","Checked");
+  d.putArray("requirements").addObject().put("id","long").put("standard","x".repeat(121));
+  w=save(url,w,d,admin,200);w=action(url,w,"SUBMIT","",admin,200);action(url,w,"APPROVE","Proceed",admin,200);
+  String project=get("/development/projects/candidate/"+id,admin).path("id").asText();JsonNode doc=get("/development/projects/"+project,admin).path("project").path("document");
+  assertThat(doc.path("requirements")).isEmpty();assertThat(doc.path("sourceTransferNote").asText()).contains("验收要求 0/1");
+  assertThat(json.readTree(doc.path("sourceSnapshot").asText()).path("workspace")).isEqualTo(d);assertThat(doc.path("goal").asText()).isEmpty();
+ }
  private ObjectNode completeDoc(){ObjectNode d=json.createObjectNode();d.put("name","Synthetic concept").put("owner","Developer").put("reason","Opportunity").put("customer","Customer").put("scenario","Scenario").put("conclusion","Proceed").put("market","US").put("salesMissingReason","Prototype: customer interview").put("price",20).put("commission",.15).put("advertising",.1).put("loss",.05).put("rateDate",LocalDate.now().toString()).put("costBasis","Synthetic").put("specVersion","1").put("riskVersion","1").put("startDate",LocalDate.now().toString()).put("endDate",LocalDate.now().plusDays(30).toString());
  d.putArray("needs").addObject().put("id","need-1").put("pain","Storage").put("evidence","Synthetic interview").put("validation","Test compactness");d.putArray("specs").addObject().put("id","spec-1").put("name","size").put("target","20cm");d.putArray("requirements").addObject().put("id","requirement-1").put("needId","need-1").put("priority","MUST").put("owner","Developer").put("proposal","Folding").put("standard","Fold test");
  ArrayNode risks=d.putArray("risks");for(String t:LaunchRules.RISK_TYPES)risks.addObject().put("id",t).put("type",t).put("market","US").put("scope","Synthetic scope").put("method","Synthetic search").put("evidence","https://example.com/test").put("reason","Test only").put("investigator","Reviewer").put("date",LocalDate.now().toString()).put("conclusion","CLEAR");

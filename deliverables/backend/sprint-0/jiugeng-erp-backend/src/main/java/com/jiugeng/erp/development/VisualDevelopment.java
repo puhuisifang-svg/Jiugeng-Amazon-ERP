@@ -59,7 +59,22 @@ public class VisualDevelopment {
     public void approved(CandidateApproved event) {
         if(projectForCandidate(event.candidateId()).isPresent())return;
         ObjectNode d=json.createObjectNode().put("title",event.title()).put("ownerId",event.actor().userId()).put("market","US").put("goal",event.selectionReason()).put("sourceUrl",event.sourceUrl()).put("asin",event.asin());
-        d.put("sourceSnapshot",Objects.requireNonNullElse(event.researchSnapshot(),""));d.put("category",Objects.requireNonNullElse(event.category(),""));String id=create(d,uuid(),event.actor(),event.candidateId());events.publishEvent(new com.jiugeng.erp.selection.DevelopmentLinked(event.candidateId(),id));
+        d.put("sourceSnapshot",Objects.requireNonNullElse(event.researchSnapshot(),""));d.put("category",Objects.requireNonNullElse(event.category(),""));
+        JsonNode source=event.researchSnapshot()==null?json.createObjectNode():decode(event.researchSnapshot()).path("workspace");
+        if(!text(source,"market").isBlank())d.put("market",text(source,"market"));
+        if(!text(source,"sourceUrl").isBlank())d.put("sourceUrl",text(source,"sourceUrl"));
+        if(!text(source,"conclusion").isBlank())d.put("goal",text(source,"conclusion").length()<=2000?text(source,"conclusion"):"");
+        String id=create(d,uuid(),event.actor(),event.candidateId());
+        ObjectNode document=project(id,false).document().deepCopy();
+        // Copy editable development inputs; retain the complete candidate snapshot separately.
+        ArrayNode specs=document.withArray("specifications"),requirements=document.withArray("requirements");
+        for(JsonNode row:source.path("specs"))if(!text(row,"name").isBlank()&&!text(row,"target").isBlank()&&text(row,"name").length()<=120&&specs.size()<100)
+            specs.addObject().put("id",uuid()).put("name",text(row,"name")).put("value",text(row,"target")+(text(row,"unit").isBlank()?"":" "+text(row,"unit")));
+        for(JsonNode row:source.path("requirements"))if(!text(row,"standard").isBlank()&&text(row,"standard").length()<=120&&requirements.size()<100)
+            requirements.addObject().put("id",uuid()).put("name",text(row,"standard")).put("required",text(row,"priority").equals("MUST"));
+        document.put("sourceTransferNote","已带入规格 "+specs.size()+"/"+source.path("specs").size()+" 项、验收要求 "+requirements.size()+"/"+source.path("requirements").size()+" 项。超长、不完整或超出 100 项的明细保留在来源评估，请按需整理；完整开发方向见下方。");
+        jdbc.sql("UPDATE development_project SET document_json=:d WHERE id=:id").param("d",document.toString()).param("id",id).update();
+        events.publishEvent(new com.jiugeng.erp.selection.DevelopmentLinked(event.candidateId(),id));
     }
     String create(ObjectNode d,String request,AuthenticatedActor actor,String candidate) {
         check(request!=null&&request.matches("[a-fA-F0-9-]{36}"),"请求标识无效");
@@ -112,21 +127,25 @@ public class VisualDevelopment {
         return issues;
     }
     Map<String,Object> command(String id,Command command,AuthenticatedActor actor,boolean reviewer) {
-        Project p=project(id,true);check(command.requestId()!=null&&command.requestId().matches("[a-fA-F0-9-]{36}"),"请求标识无效");
+        // Lock even deleted rows so a lost DELETE response can be retried safely.
+        jdbc.sql("SELECT id FROM development_project WHERE id=:id FOR UPDATE").param("id",id).query(String.class).optional()
+            .orElseThrow(()->new ResponseStatusException(HttpStatus.GONE,"项目不存在，请返回新品开发列表"));
+        check(command.requestId()!=null&&command.requestId().matches("[a-fA-F0-9-]{36}"),"请求标识无效");
         ObjectNode data=command.data()==null?json.createObjectNode():command.data();check(data.toString().length()<=500000,"内容过多，请分步保存");
         String fingerprint=hash(id+":"+command.revision()+":"+command.action()+":"+data);
         var previous=jdbc.sql("SELECT actor_id,fingerprint FROM development_command WHERE request_id=:id").param("id",command.requestId()).query().listOfRows().stream().findFirst();
-        if(previous.isPresent()){check(actor.userId().equals(previous.get().get("actor_id"))&&fingerprint.equals(previous.get().get("fingerprint")),"请求标识已用于其他操作");return detail(id);}
+        if(previous.isPresent()){check(actor.userId().equals(previous.get().get("actor_id"))&&fingerprint.equals(previous.get().get("fingerprint")),"请求标识已用于其他操作");return "DELETE".equals(command.action())?Map.of("deleted",true):detail(id);}
+        Project p=project(id,false);
         if(p.revision()!=command.revision())throw new ResponseStatusException(HttpStatus.CONFLICT,"资料已被更新，请保留当前输入并刷新核对后再保存");
         check(command.action()!=null,"操作不能为空");String action=command.action(),state=p.state(),stage=p.stage(),title=p.title(),owner=p.ownerId(),description="";ObjectNode doc=p.document().deepCopy();
         if(Set.of("CONFIRM_DESIGN","REVIEW_SAMPLE","EXEMPT_SAMPLE","COMPLETE").contains(action))if(!reviewer)throw new ResponseStatusException(HttpStatus.FORBIDDEN,"需要开发审核与验收权限");
-        if(!action.equals("RESUME"))editable(p);
+        if(!Set.of("RESUME","DELETE").contains(action))editable(p);
         switch(action) {
             case "SAVE_PROJECT" -> {title=required(data,"title",300);owner=required(data,"ownerId",64);check(employees.active(owner),"负责人不可用");doc=saveFields(p,data);description="更新项目资料";if(title.equals(p.title())&&owner.equals(p.ownerId())&&doc.equals(p.document())){remember(command.requestId(),actor,id,fingerprint);return detail(id);}}
             case "START" -> {check(state.equals("DRAFT"),"项目已开始");state="ACTIVE";description="开始开发";}
             case "PAUSE","TERMINATE" -> {description=required(data,"reason",1000);doc.put("resumeState",state);state=action.equals("PAUSE")?"PAUSED":"TERMINATED";}
             case "RESUME" -> {check(state.equals("PAUSED"),"只有暂停项目可以恢复");state=text(doc,"resumeState").equals("DRAFT")?"DRAFT":"ACTIVE";doc.remove("resumeState");description="恢复开发";}
-            case "DELETE" -> {check(state.equals("DRAFT")&&records(id,"DESIGN").isEmpty()&&records(id,"SAMPLE").isEmpty(),"仅可删除尚未进入设计或打样的草稿");var candidate=jdbc.sql("SELECT candidate_id FROM development_project WHERE id=:id").param("id",id).query(String.class).optional();candidate.ifPresent(c->events.publishEvent(new com.jiugeng.erp.selection.DevelopmentLinked(c,null)));jdbc.sql("UPDATE development_project SET candidate_id=NULL,deleted_at=CURRENT_TIMESTAMP WHERE id=:id").param("id",id).update();remember(command.requestId(),actor,id,fingerprint);history(id,"删除草稿",actor,p.title());return Map.of("deleted",true);}
+            case "DELETE" -> {var candidate=jdbc.sql("SELECT candidate_id FROM development_project WHERE id=:id").param("id",id).query(String.class).optional();candidate.ifPresent(c->events.publishEvent(new com.jiugeng.erp.selection.DevelopmentLinked(c,null)));jdbc.sql("UPDATE development_project SET candidate_id=NULL,deleted_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP,revision=revision+1 WHERE id=:id").param("id",id).update();remember(command.requestId(),actor,id,fingerprint);history(id,"删除项目",actor,p.title());return Map.of("deleted",true);}
             case "SAVE_DESIGN" -> {
                 var drafts=records(id,"DESIGN").stream().filter(e->Set.of("DRAFT","PENDING").contains(e.state())).toList();check(drafts.size()<=1,"存在多个未完成方案，请联系管理员");
                 ObjectNode design=data.deepCopy();design.remove("id");if(!design.has("styles"))design.set("styles",doc.path("styles"));if(!design.has("requirements"))design.set("requirements",doc.path("requirements"));if(!design.has("specifications"))design.set("specifications",doc.path("specifications"));

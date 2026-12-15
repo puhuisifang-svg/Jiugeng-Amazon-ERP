@@ -47,7 +47,7 @@ class CandidateWorkbench {
     Map<String,String> rebuildDevelopment(@PathVariable String id,@AuthenticationPrincipal AuthenticatedActor actor) {
         jdbc.sql("SELECT id FROM selection_candidate WHERE id=:id AND deleted_at IS NULL FOR UPDATE").param("id",id).query(String.class).optional().orElseThrow(()->new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.NOT_FOUND,"候选不存在"));
         var candidate=service.detail(id).candidate();require(candidate.status()==SelectionTypes.CandidateStatus.APPROVED,"只有已通过候选才能生成开发草稿");
-        events.publishEvent(new CandidateApproved(id,candidate.asin(),candidate.title(),candidate.category(),candidate.score(),candidate.price(),candidate.sourceUrl(),candidate.selectionReason(),candidate.owner(),actor,null));
+        events.publishEvent(new CandidateApproved(id,candidate.asin(),candidate.title(),candidate.category(),candidate.score(),candidate.price(),candidate.sourceUrl(),candidate.selectionReason(),candidate.owner(),actor,work.exists("CANDIDATE",id)?work.encode(Map.of("workspace",work.get("CANDIDATE",id).document())):null));
         return Map.of("id",jdbc.sql("SELECT development_project_id FROM selection_candidate WHERE id=:id").param("id",id).query(String.class).single());
     }
     @DeleteMapping("/{id}") @PreAuthorize("hasAuthority('selection.write')")
@@ -82,7 +82,7 @@ class CandidateWorkbench {
     }
     @PostMapping("/{id}/initialize") @PreAuthorize("hasAuthority('selection.write')")
     LaunchWorkspace.View initialize(@PathVariable String id){
-        lockCandidate(id);var c=service.detail(id).candidate();ObjectNode d=json.createObjectNode();d.put("name",c.title());d.put("owner",c.owner());d.put("reason",c.selectionReason());d.put("market","US");d.put("asin",c.asin());d.put("sourceUrl",c.sourceUrl());d.put("platform",c.asin()==null?"其他产品":"Amazon");d.put("specVersion","1");
+        lockCandidate(id);var c=service.detail(id).candidate();ObjectNode d=json.createObjectNode();d.put("name",c.title());d.put("owner",c.owner());d.put("reason",c.selectionReason());d.put("market","US");d.put("asin",c.asin());d.put("sourceUrl",c.sourceUrl());d.put("platform",c.asin()==null?"其他产品":"Amazon");d.put("specVersion","1");d.put("assessmentMode","SIMPLE");
         var r=jdbc.sql("SELECT COALESCE(research_json,'{}') FROM selection_candidate WHERE id=:id FOR UPDATE").param("id",id).query(String.class).single();JsonNode old=work.decode(r);for(String f:List.of("customer","conclusion","criteria"))if(old.has(f))d.set(f,old.get(f));
         String state=switch(c.status()){case NEW->"NEW";case REVIEWING->"EVALUATING";case APPROVED->"APPROVED";case REJECTED->"REJECTED";};
         work.create("CANDIDATE",id,state,d,c.status()==SelectionTypes.CandidateStatus.APPROVED?d:null);return work.get("CANDIDATE",id);

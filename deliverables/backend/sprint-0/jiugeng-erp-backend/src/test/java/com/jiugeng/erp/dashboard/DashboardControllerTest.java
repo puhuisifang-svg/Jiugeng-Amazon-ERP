@@ -44,7 +44,7 @@ import org.springframework.test.web.servlet.MockMvc;
 @ActiveProfiles("test")
 class DashboardControllerTest {
     @Test
-    void homeShipmentsUseCreationTimeBeforeLimitingWithStableTies() throws Exception {
+    void homeShipmentsKeepAllRowsAndStableCreationOrder() throws Exception {
         String product = createProduct("SYN-HOME-SORT", "Synthetic home shipment sort");
         String token = bearer(user("home-sort", "PRODUCT_MATERIAL"));
         LocalDate today = LocalDate.now(ZoneId.of("Asia/Shanghai"));
@@ -65,10 +65,10 @@ class DashboardControllerTest {
             }
             String home = mvc.perform(get("/api/v1/dashboard/" + kind).header("Authorization", token))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.totalCount").value(11))
-                    .andExpect(jsonPath("$.truncated").value(true)).andExpect(jsonPath("$.items.length()").value(10))
+                    .andExpect(jsonPath("$.truncated").value(false)).andExpect(jsonPath("$.items.length()").value(11))
                     .andReturn().getResponse().getContentAsString();
             JsonNode items = json.readTree(home).path("items");
-            for (int i = 0; i < 10; i++) assertThat(items.get(i).path("id").asText()).isEqualTo(ids[10 - i]);
+            for (int i = 0; i < 11; i++) assertThat(items.get(i).path("id").asText()).isEqualTo(ids[10 - i]);
 
             jdbc.update("UPDATE " + table + " SET created_at=? WHERE id=?",
                     java.sql.Timestamp.valueOf(LocalDateTime.of(2026, 1, 1, 12, 9)), ids[10]);
@@ -682,6 +682,85 @@ class DashboardControllerTest {
         assertThat(original).doesNotExist();assertThat(thumbnail).doesNotExist();
     }
 
+    @Test
+    void fbaBatchIsAtomicIdempotentPermissionCheckedAndFilterable() throws Exception {
+        String token=bearer(user("fba-writer","PRODUCT_MATERIAL")),reader=bearer(user("fba-reader","SELECTION"));
+        String p1=createProduct("SYN-FBA-1","Synthetic FBA grey"),p2=createProduct("SYN-FBA-2","Synthetic FBA pink");
+        LocalDate today=LocalDate.now(ZoneId.of("Asia/Shanghai"));
+        var a=new LinkedHashMap<>(shipment(today,p1,220,10,today.atTime(23,59)));a.put("fba",Map.of("labelCode","SYN-LABEL","unitsPerBox",22));
+        var b=new LinkedHashMap<>(shipment(today,p2,160,10,today.atTime(23,59)));b.put("fba",Map.of("unitsPerBox",-1));
+        var details=fbaDetails("Synthetic batch");var request=Map.of("details",details,"scope","pending-shipments","items",java.util.List.of(a,b));
+        String endpoint="/api/v1/dashboard-maintenance/fba-batches";
+        mvc.perform(post(endpoint).header("Authorization",reader).header("Idempotency-Key","fba-create").contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(request))).andExpect(status().isForbidden());
+        mvc.perform(post(endpoint).header("Authorization",token).header("Idempotency-Key","fba-create").contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(request))).andExpect(status().isBadRequest());
+        for(String table:java.util.List.of("dashboard_fba_batch","dashboard_pending_shipment","dashboard_command")) assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM "+table,Integer.class)).isZero();
+        b.put("fba",Map.of("unitsPerBox",16));
+        String body=mvc.perform(post(endpoint).header("Authorization",token).header("Idempotency-Key","fba-create").contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(request))).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        String id=json.readTree(body).path("id").asText();
+        mvc.perform(post(endpoint).header("Authorization",token).header("Idempotency-Key","fba-create").contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(request))).andExpect(status().isOk()).andExpect(jsonPath("$.id").value(id));
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM dashboard_pending_shipment",Integer.class)).isEqualTo(2);
+        a.put("quantity",221);
+        mvc.perform(post(endpoint).header("Authorization",token).header("Idempotency-Key","fba-create").contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(request))).andExpect(status().isConflict());
+        mvc.perform(get("/api/v1/dashboard-maintenance/pending-shipments").param("shipmentType","FBA").header("Authorization",token)).andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(2)).andExpect(jsonPath("$.items[0].fba.batch.id").value(id));
+        mvc.perform(get("/api/v1/dashboard-maintenance/pending-shipments").param("shipmentType","DOMESTIC").header("Authorization",token)).andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(0));
+        var added=Map.of("scope","pending-shipments","version",0,"items",java.util.List.of(a));
+        mvc.perform(post(endpoint+"/"+id+"/items").header("Authorization",token).header("Idempotency-Key","fba-add").contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(added))).andExpect(status().isOk()).andExpect(jsonPath("$.version").value(1));
+        mvc.perform(post(endpoint+"/"+id+"/items").header("Authorization",token).header("Idempotency-Key","fba-add").contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(added))).andExpect(status().isOk()).andExpect(jsonPath("$.version").value(1));
+        mvc.perform(post(endpoint+"/"+id+"/items").header("Authorization",token).header("Idempotency-Key","fba-stale-add").contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(added))).andExpect(status().isConflict());
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM dashboard_pending_shipment",Integer.class)).isEqualTo(3);
+    }
+
+    @Test
+    void fbaContextSurvivesEditRoundTripAndDispatchFreezesBatchMetadata() throws Exception {
+        String token=bearer(user("fba-lifecycle","PRODUCT_MATERIAL")),p=createProduct("SYN-FBA-FLOW","Synthetic FBA product");
+        LocalDate today=LocalDate.now(ZoneId.of("Asia/Shanghai"));
+        var input=new LinkedHashMap<>(shipment(today,p,220,10,today.atTime(23,59)));input.put("fba",Map.of("labelCode","SYN-FBA","unitsPerBox",22));
+        String base="/api/v1/dashboard-maintenance/",batches=base+"fba-batches";
+        String batch=json.readTree(mvc.perform(post(batches).header("Authorization",token).header("Idempotency-Key","fba-flow").contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(Map.of("details",fbaDetails("Original batch"),"scope","pending-shipments","items",java.util.List.of(input))))).andExpect(status().isOk()).andReturn().getResponse().getContentAsString()).path("id").asText();
+        String pending=jdbc.queryForObject("SELECT id FROM dashboard_pending_shipment",String.class);
+        input.put("fba",Map.of("batchId",batch,"labelCode","SYN-EDIT","unitsPerBox",22));input.put("shipmentType","DOMESTIC");
+        mvc.perform(patch(base+"pending-shipments/"+pending).header("Authorization",token).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(Map.of("version",0,"shipment",input)))).andExpect(status().isBadRequest());
+        input.put("shipmentType","FBA");
+        mvc.perform(patch(base+"pending-shipments/"+pending).header("Authorization",token).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(Map.of("version",0,"shipment",input)))).andExpect(status().isOk()).andExpect(jsonPath("$.fba.labelCode").value("SYN-EDIT"));
+        // A legacy client omitting the new fields must retain the FBA context.
+        input.remove("shipmentType");input.remove("fba");
+        mvc.perform(patch(base+"pending-shipments/"+pending).header("Authorization",token).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(Map.of("version",1,"shipment",input)))).andExpect(status().isOk()).andExpect(jsonPath("$.shipmentType").value("FBA")).andExpect(jsonPath("$.fba.labelCode").value("SYN-EDIT"));
+        var transfer=new LinkedHashMap<String,Object>(Map.of("version",2,"quantity",220,"boxCount",10,"remark","Synthetic packing","latestShipTime",today.atTime(23,59).toString()));
+        String active=mvc.perform(post(base+"pending-shipments/"+pending+"/transfer-to-today").header("Authorization",token).header("Idempotency-Key","fba-transfer").contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(transfer))).andExpect(status().isOk()).andExpect(jsonPath("$.fba.batch.id").value(batch)).andExpect(jsonPath("$.fba.unitsPerBox").value(22)).andReturn().getResponse().getContentAsString();
+        String todayId=json.readTree(active).path("id").asText();
+        String back=mvc.perform(post(base+"today-shipments/"+todayId+"/transfer-to-pending").header("Authorization",token).header("Idempotency-Key","fba-back").contentType(MediaType.APPLICATION_JSON).content("{\"version\":0,\"reason\":\"Synthetic delay\"}")).andExpect(status().isOk()).andExpect(jsonPath("$.shipmentType").value("FBA")).andExpect(jsonPath("$.fba.labelCode").value("SYN-EDIT")).andReturn().getResponse().getContentAsString();
+        transfer.put("version",json.readTree(back).path("version").asLong());
+        active=mvc.perform(post(base+"pending-shipments/"+pending+"/transfer-to-today").header("Authorization",token).header("Idempotency-Key","fba-again").contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(transfer))).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        mvc.perform(post("/api/v1/shipping/today-shipments/"+todayId+"/dispatch").header("Authorization",token).header("Idempotency-Key","fba-dispatch").contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(Map.of("version",json.readTree(active).path("version").asLong())))).andExpect(status().isOk()).andExpect(jsonPath("$.fba.batch.details.name").value("Original batch"));
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(batches+"/"+batch).header("Authorization",token).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(Map.of("version",0,"details",fbaDetails("Renamed batch"))))).andExpect(status().isOk());
+        assertThat(jdbc.queryForObject("SELECT fba_snapshot FROM dashboard_shipment_dispatch",String.class)).contains("Original batch").doesNotContain("Renamed batch");
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(batches+"/"+batch).header("Authorization",token).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(Map.of("version",0,"details",fbaDetails("Stale update"))))).andExpect(status().isConflict());
+    }
+    @Test
+    void foreignShipmentOmitsBatchFieldsAndLogisticsEditsStayOnOneLine() throws Exception {
+        String token=bearer(user("fba-flat","PRODUCT_MATERIAL")),p1=createProduct("SYN-FLAT-1","Synthetic flat one"),p2=createProduct("SYN-FLAT-2","Synthetic flat two");
+        LocalDate day=LocalDate.now(ZoneId.of("Asia/Shanghai"));
+        String customer=jdbc.queryForObject("SELECT default_customer_id FROM customer_preferences WHERE id=1",String.class);
+        var a=new LinkedHashMap<>(shipment(day,p1,22,1,day.atTime(23,59)));var b=shipment(day,p2,16,1,day.atTime(23,59));
+        String base="/api/v1/dashboard-maintenance/";
+        String response=mvc.perform(post(base+"fba-batches").header("Authorization",token).header("Idempotency-Key","flat-create").contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(Map.of("details",Map.of("customerId",customer,"warehouse","SYN-ORIGINAL"),"scope","pending-shipments","items",java.util.List.of(a,b)))))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.details.name").value("")).andExpect(jsonPath("$.details.market").value("")).andReturn().getResponse().getContentAsString();
+        String batch=json.readTree(response).path("id").asText(),line=jdbc.queryForObject("SELECT id FROM dashboard_pending_shipment WHERE product_id=?",String.class,p1);
+        a.put("fba",Map.of("batchId",batch,"labelCode","SYN-LABEL","details",Map.of("customerId","wrong-subject","warehouse","SYN-NEW")));
+        mvc.perform(patch(base+"pending-shipments/"+line).header("Authorization",token).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(Map.of("version",0,"shipment",a)))).andExpect(status().isBadRequest());
+        a.put("fba",Map.of("batchId",batch,"labelCode","SYN-LABEL","details",Map.of("customerId",customer,"warehouse","SYN-NEW")));
+        mvc.perform(patch(base+"pending-shipments/"+line).header("Authorization",token).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(Map.of("version",0,"shipment",a)))).andExpect(status().isOk()).andExpect(jsonPath("$.fba.details.warehouse").value("SYN-NEW"));
+        assertThat(jdbc.queryForObject("SELECT details FROM dashboard_fba_batch WHERE id=?",String.class,batch)).contains("SYN-ORIGINAL").doesNotContain("SYN-NEW");
+        assertThat(jdbc.queryForObject("SELECT fba_line FROM dashboard_pending_shipment WHERE product_id=?",String.class,p2)).doesNotContain("SYN-NEW");
+        a.put("fba",Map.of("batchId",batch,"labelCode","SYN-REVISED"));
+        mvc.perform(patch(base+"pending-shipments/"+line).header("Authorization",token).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(Map.of("version",1,"shipment",a)))).andExpect(status().isOk()).andExpect(jsonPath("$.fba.details.warehouse").value("SYN-NEW"));
+        String active=mvc.perform(post(base+"pending-shipments/"+line+"/transfer-to-today").header("Authorization",token).header("Idempotency-Key","flat-transfer").contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(Map.of("version",2,"quantity",22,"boxCount",1,"latestShipTime",day.atTime(23,59).toString()))))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.fba.details.warehouse").value("SYN-NEW")).andReturn().getResponse().getContentAsString();
+        mvc.perform(post("/api/v1/shipping/today-shipments/"+json.readTree(active).path("id").asText()+"/dispatch").header("Authorization",token).header("Idempotency-Key","flat-dispatch").contentType(MediaType.APPLICATION_JSON).content("{\"version\":0}"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.fba.details.warehouse").value("SYN-NEW"));
+    }
+    private Map<String,Object> fbaDetails(String name){return Map.of("name",name,"customerId",jdbc.queryForObject("SELECT default_customer_id FROM customer_preferences WHERE id=1",String.class),"market","Synthetic US","merchant","Synthetic store","warehouse","SYN-WH");}
+
     private byte[] png() throws Exception {BufferedImage image=new BufferedImage(32,24,BufferedImage.TYPE_INT_RGB);ByteArrayOutputStream out=new ByteArrayOutputStream();ImageIO.write(image,"png",out);return out.toByteArray();}
     private Map<String,Object> shipment(LocalDate date,String productId,int quantity,int boxes,LocalDateTime latest){return Map.of(
             "date",date.toString(),"productId",productId,"quantity",quantity,"boxCount",boxes,"remark","安排",
@@ -705,6 +784,6 @@ class DashboardControllerTest {
             .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();return json.readTree(response).get("token").asText();}
     private String bearer(String token){return "Bearer "+token;}
     private void clean(){for(String table:new String[]{"development_file","development_record","development_command","development_project","launch_revision","launch_workspace","product_development","dashboard_shipment_dispatch","dashboard_shipment_document","dashboard_command","dashboard_today_shipment","dashboard_pending_shipment",
-            "dashboard_pending_product","dashboard_image_asset","product_auxiliary_material","variant_attribute","customer_product","product_variant_supplier","product_variant","product",
+            "dashboard_fba_batch","dashboard_pending_product","dashboard_image_asset","product_auxiliary_material","variant_attribute","customer_product","product_variant_supplier","product_variant","product",
             "iam_password_reset_challenge","audit_event","iam_session","iam_user"}){jdbc.update("DELETE FROM "+table);}}
 }

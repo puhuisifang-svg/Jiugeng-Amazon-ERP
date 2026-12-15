@@ -16,6 +16,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service @Profile("!mock")
 class DevelopmentExports {
+    private static final org.slf4j.Logger log=org.slf4j.LoggerFactory.getLogger(DevelopmentExports.class);
     final VisualDevelopment work;final DevelopmentFiles files;final org.springframework.transaction.support.TransactionTemplate transactions;
     final java.util.concurrent.ExecutorService executor=java.util.concurrent.Executors.newSingleThreadExecutor(r->{Thread t=new Thread(r,"development-export");t.setDaemon(true);return t;});final java.util.concurrent.atomic.AtomicBoolean running=new java.util.concurrent.atomic.AtomicBoolean();
     DevelopmentExports(VisualDevelopment work,DevelopmentFiles files,org.springframework.transaction.PlatformTransactionManager manager){this.work=work;this.files=files;this.transactions=new org.springframework.transaction.support.TransactionTemplate(manager);}
@@ -27,11 +28,25 @@ class DevelopmentExports {
         return work.insert(project,"EXPORT","QUEUED",work.mapper().createObjectNode().put("actor",actor.userId()));
     }
     @Scheduled(fixedDelay=5000)
-    public void poll(){if(running.compareAndSet(false,true))executor.execute(()->{try{transactions.executeWithoutResult(s->process());}finally{running.set(false);}});}
+    public void poll(){if(running.compareAndSet(false,true))executor.execute(()->{try{process();}catch(RuntimeException ex){log.error("开发交接包后台任务执行失败，将在下次轮询重试",ex);}finally{running.set(false);}});}
     void process() {
+        try{transactions.executeWithoutResult(s->generateNext());}
+        catch(ExportFailure failure){
+            // File/project validation can mark the generation transaction rollback-only.
+            // Persist failure after that rollback, without overwriting another worker's result.
+            transactions.executeWithoutResult(s->work.database().sql("UPDATE development_record SET state='FAILED',document_json=:d WHERE id=:id AND state='QUEUED'")
+                .param("id",failure.job.id()).param("d",failure.job.document().deepCopy().put("error","交接包生成失败，请检查文件是否可用后重试").toString()).update());
+        }
+    }
+    private static final class ExportFailure extends RuntimeException {
+        final VisualDevelopment.Entry job;
+        ExportFailure(VisualDevelopment.Entry job,Exception cause){super("交接包生成失败",cause);this.job=job;}
+    }
+    private void generateNext() {
         var ids=work.database().sql("SELECT project_id,id FROM development_record WHERE kind='EXPORT' AND state='QUEUED' ORDER BY created_at LIMIT 1 FOR UPDATE").query().listOfRows();
         for(var row:ids){String project=(String)row.get("project_id"),id=(String)row.get("id");var job=work.entry(project,id,"EXPORT");
             try{
+                work.project(project,false);
                 var handover=work.records(project,"HANDOVER").get(0);Path destination=files.path(id,".zip"),temporary=files.path(id,".zip.part");
                 try(var zip=new ZipOutputStream(Files.newOutputStream(temporary),StandardCharsets.UTF_8)) {
                     zip.putNextEntry(new ZipEntry("交接资料.json"));zip.write(work.mapper().writerWithDefaultPrettyPrinter().writeValueAsBytes(handover.document()));zip.closeEntry();
@@ -39,7 +54,7 @@ class DevelopmentExports {
                     for(var file:handover.document().path("files")){String fileId=text(file,"id"),name=text(file,"name");zip.putNextEntry(new ZipEntry("文件/"+fileId+"-"+name.replaceAll("[\\p{Cntrl}/\\\\]","_")));Files.copy(files.ready(project,fileId,false),zip);zip.closeEntry();}
                 }
                 Files.move(temporary,destination,StandardCopyOption.REPLACE_EXISTING);work.update(job,"READY",job.document().deepCopy().put("size",Files.size(destination)));
-            }catch(Exception ex){work.update(job,"FAILED",job.document().deepCopy().put("error","交接包生成失败，请检查文件是否可用后重试"));}
+            }catch(Exception ex){throw new ExportFailure(job,ex);}
         }
     }
     private void pdf(OutputStream output,VisualDevelopment.Entry handover) throws IOException {

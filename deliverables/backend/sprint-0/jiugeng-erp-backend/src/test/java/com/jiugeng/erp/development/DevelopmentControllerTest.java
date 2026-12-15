@@ -45,7 +45,9 @@ class DevelopmentControllerTest {
         mvc.perform(get("/api/v1/development/projects/"+id).header("Authorization",productUser)).andExpect(status().isOk()).andExpect(jsonPath("$.project.state").value("DRAFT"));
         assertThat(worklist.pending().items()).extracting(DevelopmentWorklist.Item::id).contains(id);
         mvc.perform(post("/api/v1/development/projects/"+id+"/commands").header("Authorization",selector).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(Map.of("requestId",UUID.randomUUID().toString(),"revision",1,"action","DELETE","data",Map.of())))).andExpect(status().isForbidden());
-        mvc.perform(post("/api/v1/development/projects/"+id+"/commands").header("Authorization",admin).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(Map.of("requestId",UUID.randomUUID().toString(),"revision",1,"action","DELETE","data",Map.of())))).andExpect(status().isOk());
+        mvc.perform(post("/api/v1/development/projects/"+id+"/commands").header("Authorization",admin).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(Map.of("requestId",UUID.randomUUID().toString(),"revision",1,"action","START","data",Map.of())))).andExpect(status().isOk());
+        mvc.perform(post("/api/v1/development/projects/"+id+"/commands").header("Authorization",admin).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(Map.of("requestId",UUID.randomUUID().toString(),"revision",2,"action","DELETE","data",Map.of())))).andExpect(status().isOk());
+        assertThat(jdbc.queryForObject("SELECT development_project_id FROM selection_candidate WHERE id=?",String.class,candidate)).isNull();
         assertThat(jdbc.queryForObject("SELECT status FROM selection_candidate WHERE id=?",String.class,candidate)).isEqualTo("APPROVED");
         assertThat(worklist.pending().items()).extracting(DevelopmentWorklist.Item::id).doesNotContain(id);
         String next=null;for(int i=0;i<2;i++){

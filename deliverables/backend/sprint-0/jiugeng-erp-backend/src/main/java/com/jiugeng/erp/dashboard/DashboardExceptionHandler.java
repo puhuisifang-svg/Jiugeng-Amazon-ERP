@@ -9,7 +9,7 @@ import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.http.ResponseEntity;
 
 @Profile("!mock")
-@RestControllerAdvice(assignableTypes = {DashboardController.class, ShipmentDocumentController.class, ShipmentDispatchController.class})
+@RestControllerAdvice(assignableTypes = {DashboardController.class, ShipmentBatchController.class, ShipmentDocumentController.class, ShipmentDispatchController.class})
 class DashboardExceptionHandler {
     @ExceptionHandler(DashboardException.class)
     ResponseEntity<Problem> business(DashboardException exception) {

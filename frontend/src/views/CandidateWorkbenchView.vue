@@ -6,8 +6,8 @@ import { createRequestId } from '@/utils/requestId'
 import {computed,onBeforeUnmount,ref,watch} from 'vue'
 import {useRoute,useRouter,onBeforeRouteLeave,onBeforeRouteUpdate} from 'vue-router'
 import {candidatesApi,type CandidateItem} from '@/api/candidates'
-import {launchApi,stateNames,rows} from '@/api/launch'
-import {candidateStates,candidateScore,riskProgress,safeLink,formatDate} from '@/utils/candidatePresentation'
+import {launchApi,stateNames} from '@/api/launch'
+import {candidateStates,safeLink,formatDate} from '@/utils/candidatePresentation'
 import {session} from '@/state/session'
 import {confirmAction} from '@/state/uiConfirmation'
 import {vSingleSelect} from '@/directives/singleSelect'
@@ -55,19 +55,19 @@ void load()
       <label>负责人<select v-model="owner" v-single-select><option value="">全部负责人</option><option v-for="name in owners" :key="name">{{ name }}</option></select></label>
       <button class="candidate-primary" :disabled="loading">搜索</button><button type="button" class="filter-reset-button" @click="reset">重置</button>
     </form>
-    <div class="candidate-toolbar"><button v-if="writable" class="candidate-primary" @click="openCreate">＋ 添加候选</button><span>收集机会 → 完成评估 → 审核通过 → 新品开发</span></div>
+    <div class="candidate-toolbar"><button v-if="writable" class="candidate-primary" @click="openCreate">＋ 添加候选</button><span>添加候选 → 简要评估 → 审核通过并进入新品开发</span></div>
     <nav class="candidate-state-tabs" aria-label="候选状态"><button :aria-pressed="state===''" @click="chooseState('')">全部 <b>{{ totalStates }}</b></button><button v-for="s in candidateStates" :key="s" :aria-pressed="state===s" @click="chooseState(s)">{{ stateNames[s] }} <b>{{ counts[s]??0 }}</b></button></nav>
     <p v-if="error" role="alert" class="data-state--error">{{ error }} <button @click="load">重试</button></p>
     <div class="candidate-table-wrap">
       <TableViewport>
         <table class="candidate-table">
-          <thead><tr><th class="candidate-product-fixed">候选产品</th><th>评估状态</th><th>来源 / 负责人</th><th>销售表现</th><th>参考售价</th><th>目标售价</th><th>评估得分</th><th>风险调查</th><th>更新时间</th><th class="candidate-action-fixed">操作</th></tr></thead><tbody>
+          <thead><tr><th class="candidate-product-fixed">候选产品</th><th>评估状态</th><th>来源 / 负责人</th><th>参考售价</th><th>开发方向</th><th>开发衔接</th><th>更新时间</th><th class="candidate-action-fixed">操作</th></tr></thead><tbody>
             <tr v-for="item in items" :key="item.id">
               <td class="candidate-product-fixed"><div class="candidate-product"><button v-if="image(item)" class="candidate-thumbnail" aria-label="放大产品图片" @click="preview=image(item)"><AuthenticatedCatalogImage :image-url="image(item)" alt="产品图片" /></button><span v-else class="candidate-image-empty">暂无图片</span><div><RouterLink :to="`/selection/candidates/${item.id}`">{{ item.title }}</RouterLink><small>{{ item.asin||'非亚马逊产品' }}</small><small v-if="item.document.reason" class="candidate-reason" :title="String(item.document.reason)">{{ item.document.reason }}</small></div></div></td>
               <td><span class="candidate-badge" :data-state="item.state">{{ stateNames[item.state]??'待启用' }}</span></td><td>{{ sourceLabel(item) }}<small>{{ item.document.owner||item.owner||'待分配' }}</small></td>
-              <td>{{ item.document.salesValue||'待补充' }}<small>{{ ({OBSERVED:'前台展示',MANUAL:'人工录入',ESTIMATE:'估算'} as Record<string,string>)[String(item.document.salesType)]|| (item.document.salesMissingReason?'已记录无数据原因':'') }}</small></td><td>{{ item.document.referencePrice??item.observation?.price??'—' }}</td><td>{{ item.document.price!=null&&item.document.price!==''?'$'+item.document.price:'—' }}</td><td>{{ candidateScore(item.document)??'未完成' }}<small v-if="candidateScore(item.document)!=null">满分 100</small></td><td>{{ riskProgress(item.document) }} / 5 类<small>{{ rows(item.document,'risks').some(r=>['BLOCKED','DOUBT','REMEDIATE'].includes(String(r.conclusion)))?'存在待处理风险':riskProgress(item.document)===5?'待审核复核':'待完善调查' }}</small></td><td class="candidate-time">{{ formatDate(item.updatedAt) }}</td><td class="candidate-action-fixed"><RouterLink :to="`/selection/candidates/${item.id}`">{{ nextStep(item.state) }}</RouterLink><RouterLink v-if="item.state==='APPROVED'&&item.hasDevelopment!==false&&session.canAccess(['development.read'])" :to="`/product-development/${item.id}?source=candidate`">新品开发 ↗</RouterLink><button v-if="writable" class="candidate-delete" :disabled="!!deleting" @click="remove(item)">{{ deleting===item.id?'删除中…':'删除' }}</button></td>
+              <td>{{ item.document.referencePrice??item.observation?.price??'—' }}</td><td class="candidate-direction">{{ item.document.conclusion||'待补充开发方向' }}</td><td><span :class="{'candidate-linked':item.hasDevelopment}">{{ item.hasDevelopment?'已关联开发项目':item.state==='APPROVED'?'待创建开发项目':'评估通过后转入' }}</span></td><td class="candidate-time">{{ formatDate(item.updatedAt) }}</td><td class="candidate-action-fixed"><RouterLink :to="`/selection/candidates/${item.id}`">{{ nextStep(item.state) }}</RouterLink><RouterLink v-if="item.state==='APPROVED'&&item.hasDevelopment!==false&&session.canAccess(['development.read'])" :to="`/product-development/${item.id}?source=candidate`">新品开发 ↗</RouterLink><button v-if="writable" class="candidate-delete" :disabled="!!deleting" @click="remove(item)">{{ deleting===item.id?'删除中…':'删除' }}</button></td>
             </tr>
-            <tr v-if="!items.length"><td colspan="10" class="data-state"><strong>{{ loading?'正在加载候选…':error?'候选加载失败':'暂无符合条件的候选' }}</strong><p v-if="!loading&&!error">可从产品监控、上新监控加入，或手动添加 ASIN、样品与原创产品。</p><button v-if="!loading&&writable&&!error" @click="openCreate">添加第一个候选</button></td></tr>
+            <tr v-if="!items.length"><td colspan="8" class="data-state"><strong>{{ loading?'正在加载候选…':error?'候选加载失败':'暂无符合条件的候选' }}</strong><p v-if="!loading&&!error">可从产品监控、上新监控加入，或手动添加 ASIN、样品与原创产品。</p><button v-if="!loading&&writable&&!error" @click="openCreate">添加第一个候选</button></td></tr>
           </tbody>
         </table>
       </TableViewport>

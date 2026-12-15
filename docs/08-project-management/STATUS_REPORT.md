@@ -1,3 +1,16 @@
+## ERP-141～149 发布完成（2026-12-15，PJM 最终回执）
+
+本节为当前状态，覆盖下方交接时“未提交／待上线”的历史描述。
+
+- 累计提交 `243a2e40f419fb57d9498d249a506d77f21c9c1c`，受保护 [PR #58](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/pull/58) 已合并；线上应用 SHA：`b68aeb5aab04179c7dcafbc4e0727d25bef1475b`。
+- [Production 49544331081 attempt 1](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/actions/runs/49544331081/attempts/1) 失败：12:52:47 UTC Maven Wrapper 下载 Maven 3.9.16 ZIP 失败，Maven 测试未开始，release skipped；不是应用测试、部署锁或迁移失败。源地址随后 GET200（9,395,475字节），quiet wget 日志不足以确认当时底层网络原因。
+- 不修改业务代码、不绕过门禁，完整重跑全部 jobs，避免跨 attempt 混用组件。[attempt 2](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/actions/runs/49544331081/attempts/2) success；13:51:14–13:57:21 UTC，总6分07秒。实际 Deploy through restricted SSH command 为 success（非 skipped），13:55:02–13:57:18 UTC／北京时间21:55:02–21:57:18，耗时2分16秒。
+- `release-checks-49544331081-2` 的 result.json：postdeploy `ok:true、issues:[]`，主机 revision 匹配，全部主机检查 true，含 backup_sql、backup_files、health、migrations；实际迁移清单包含 `V116__fba_shipment_batches.sql`，与目标集合匹配。这是远端部署后检查回执，不冒称另行人工 SQL 审计。
+- 独立 no-cache 查询 HTTPS `erp.jiugengerp.cn/version.json` 与 IP `101.201.105.14:8081/version.json` 均 HTTP200、revision 等于上述完整应用 SHA；回执两个公网检查亦通过。
+- 上传80块、状态查询1次、传输重试0；transfer 84.926秒、客户端 elapsed 124.326秒，activationAttempted/activationAcknowledged 均 true。短信 accepted 仅为供应商受理，未确认手机送达，不重复发送。
+- 现有配置、本地持久服务与数据未改；不额外付费采集、不批量回填历史。保留正式交接的外部OSS专用探针、Safari/Windows实机、物理打印及生产真实业务写入验收边界。
+- 本次后续仅文档归档，不为文档 main SHA 重复部署。原始发布回执已核读，脱敏本地副本位于 `.local/qa/erp141149/release-checks-49544331081-2/`。
+
 ## ERP-141～149 统一验证通过与发布交接（2026-12-15，Codex → PJM）
 
 - 用户已明确授权统一测试通过后交给PJM发布线上。本节覆盖下方各任务“完整门禁待交接”的历史状态；分支 `fix/ERP-141-development-ui`、HEAD/基线 `d0c4ca3d873996d517ad1fe985acbe1476085356`，75项累计变更全部未提交/未暂存，70项应用/测试/迁移文件，无无关修改。正式交接消息发出后Codex释放独占写槽，PJM接管提交、受保护合并、生产发布和最终回执；Codex不跟踪线上发布。

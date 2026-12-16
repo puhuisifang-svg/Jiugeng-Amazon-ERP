@@ -40,3 +40,21 @@ it('copies the carrier together with the tracking number',async()=>{
  const w=await setup();await w.findAll('button').find(b=>b.text()==='复制物流信息')!.trigger('click');await flushPromises()
  expect(writeText).toHaveBeenCalledWith('合成物流 SYN1');expect(w.text()).toContain('已复制')
 })
+
+it('forwards upload progress, keeps local bytes only in the active draft and revokes them on removal',async()=>{
+ const {catalogApi}=await import('@/api/catalog')
+ const createObjectURL=vi.fn(()=>'blob:local-waybill'),revokeObjectURL=vi.fn()
+ vi.stubGlobal('URL',Object.assign(class extends URL {},{createObjectURL,revokeObjectURL}))
+ const request=vi.spyOn(catalogApi,'uploadImage').mockResolvedValue({id:'new-image',purpose:'PURCHASE_WAYBILL',width:900,height:600,sourceFileName:'demo.jpg',mediaType:'image/jpeg',byteSize:100,sha256:'demo'})
+ try{
+  const w=await setup()
+  await w.findAll('button').find(b=>b.text()==='新增运单')!.trigger('click')
+  const file=new File(['demo'],'demo.jpg',{type:'image/jpeg'}), progress=vi.fn()
+  await w.getComponent({name:'SingleFileUpload'}).props('upload')(file,progress)
+  expect(request).toHaveBeenCalledWith('PURCHASE_WAYBILL',file,progress)
+  expect(w.getComponent({name:'PurchaseItemImage'}).props('localUrl')).toBe('blob:local-waybill')
+  await w.get('.shipment-remove').trigger('click')
+  expect(revokeObjectURL).toHaveBeenCalledWith('blob:local-waybill')
+  expect(w.findComponent({name:'PurchaseItemImage'}).exists()).toBe(false)
+ }finally{request.mockRestore();vi.unstubAllGlobals()}
+})

@@ -207,6 +207,7 @@ defineExpose({busy:saving,dirty,pending})
       >
         <PurchaseItemImage
           :image-asset-id="group.batch.imageId"
+          waybill
           alt="收货运单"
         />
       </div>

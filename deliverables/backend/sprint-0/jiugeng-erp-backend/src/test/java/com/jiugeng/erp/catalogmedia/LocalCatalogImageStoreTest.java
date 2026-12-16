@@ -9,6 +9,35 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 class LocalCatalogImageStoreTest {
+    @Test void storesOneNormalizedWaybillAndOneLosslessThumbnail(@TempDir java.nio.file.Path directory)throws Exception {
+        var store=new LocalCatalogImageStore(directory.toString());
+        var objects=org.mockito.Mockito.mock(com.jiugeng.erp.objectstorage.PrivateObjectStorage.class);
+        store.configureStorage(objects);
+        var source=new java.awt.image.BufferedImage(800,600,java.awt.image.BufferedImage.TYPE_INT_RGB);
+        var g=source.createGraphics();
+        g.setColor(java.awt.Color.WHITE);g.fillRect(0,0,400,600);g.dispose();
+        var jpg=new java.io.ByteArrayOutputStream();javax.imageio.ImageIO.write(source,"jpg",jpg);
+        var bytes=jpg.toByteArray();
+        // APP1 with a synthetic little-endian EXIF orientation of 6 (90 degrees clockwise).
+        var photo=new java.io.ByteArrayOutputStream();photo.write(bytes,0,2);
+        photo.write(java.util.HexFormat.of().parseHex("ffe1002245786966000049492a0008000000010012010300010000000600000000000000"));
+        photo.write(bytes,2,bytes.length-2);
+        var saved=store.storeWaybill(photo.toByteArray());
+        org.mockito.Mockito.verify(objects,org.mockito.Mockito.times(2)).put(org.mockito.ArgumentMatchers.eq("catalog-images"),
+            org.mockito.ArgumentMatchers.anyString(),org.mockito.ArgumentMatchers.any());
+        assertThat(saved.storedMediaType()).isEqualTo("image/jpeg");
+        assertThat(saved.thumbnailMediaType()).isEqualTo("image/png");
+        assertThat(saved.width()).isEqualTo(600);assertThat(saved.height()).isEqualTo(800);
+        var original=store.read(saved.originalKey());
+        assertThat(new String(original,java.nio.charset.StandardCharsets.ISO_8859_1)).doesNotContain("Exif");
+        var decoded=javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(original));
+        assertThat(decoded.getRGB(100,100)&255).isGreaterThan(240);
+        assertThat(decoded.getRGB(100,700)&255).isLessThan(15);
+        var small=javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(saved.thumbnailBytes()));
+        assertThat(small.getWidth()).isEqualTo(240);assertThat(small.getHeight()).isEqualTo(320);
+        assertThatThrownBy(()->store.storeWaybill(new byte[LocalCatalogImageStore.MAX_BYTES+1])).isInstanceOf(CatalogImageException.class);
+        assertThatThrownBy(()->store.storeWaybill(new byte[]{1,2})).isInstanceOf(CatalogImageException.class);
+    }
     private static final byte[] ONE_PIXEL_WEBP = Base64.getDecoder().decode(
             "UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEAAUAmJaQAA3AA/v89WAAAAA==");
 

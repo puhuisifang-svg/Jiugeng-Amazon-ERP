@@ -71,13 +71,13 @@ class LabelService {
         return after;
     }
     private record Source(String id,long version,String productName,String customerCode,String customerId,String customerName,
-                          String cp,java.math.BigDecimal quantity,int boxes,String unit,String date,String status) {}
+                          String cp,java.math.BigDecimal quantity,int boxes,String unit,String date,String status,String shipmentType) {}
     private Source source(String id,boolean lock) {
         return jdbc.sql("SELECT * FROM dashboard_today_shipment WHERE id=:id"+(lock?" FOR UPDATE":"")).param("id",id).query((r,n)->{
             var snapshot=decode(Objects.requireNonNullElse(r.getString("customer_snapshot"),"{}"),com.fasterxml.jackson.databind.JsonNode.class);
             return new Source(r.getString("id"),r.getLong("version"),r.getString("product_name_snapshot"),snapshot.path("customerProductCode").asText(),
                 snapshot.path("customerId").asText(),snapshot.path("customerName").asText(),r.getString("customer_product_id"),
-                r.getBigDecimal("quantity"),r.getInt("box_count"),r.getString("quantity_unit"),r.getDate("ship_date").toString(),r.getString("status"));
+                r.getBigDecimal("quantity"),r.getInt("box_count"),r.getString("quantity_unit"),r.getDate("ship_date").toString(),r.getString("status"),r.getString("shipment_type"));
         }).optional().orElseThrow(this::missing);
     }
     @Transactional(readOnly=true)
@@ -100,6 +100,8 @@ class LabelService {
         var sources=new HashMap<String,Source>();
         // Stable lock ordering across multi-record export requests.
         batch.items().stream().map(Entry::shipmentId).sorted().forEach(id->sources.put(id,source(id,true)));
+        if(sources.values().stream().map(Source::shipmentType).distinct().count()>1)
+            throw invalid("国内和国外发货请分开导出外箱标");
         var result=new ArrayList<Snapshot>();long pages=0;
         for(var raw:batch.items()) {
             Source s=sources.get(raw.shipmentId());

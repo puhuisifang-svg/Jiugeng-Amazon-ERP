@@ -27,6 +27,17 @@ class CollectionServiceTest {
         inventoryComplete=true;adapter.source="synthetic-contract-test";adapter.authorized=true;adapter.failure=null;adapter.during=()->{};
         store=UUID.randomUUID().toString();jdbc.update("INSERT INTO watch_store(id,store_key,store_key_normalized,store_name,source_url,created_by) VALUES(?,?,?,'Synthetic store','https://example.com/store','test')",store,store,store);
     }
+    @Test void scopedChangesIncludeActiveAndLateCompletionEvenAfterScheduleStops() {
+        jdbc.update("INSERT INTO collection_schedule(id,kind,target_id,provider,next_at) VALUES('schedule','STORE',?,'synthetic',CURRENT_TIMESTAMP)",store);
+        jdbc.update("INSERT INTO collection_job(id,schedule_id,schedule_version,target_version,status,available_at) VALUES('job','schedule',0,0,'RUNNING',CURRENT_TIMESTAMP)");
+        assertThat(service.targetChanges("PRODUCT",Set.of(store),Set.of())).isEmpty();
+        assertThat(service.targetChanges("STORE",Set.of("other"),Set.of())).isEmpty();
+        assertThat(service.targetChanges("STORE",Set.of(store),Set.of("job:RUNNING"))).singleElement().satisfies(row->assertThat(row.targetId()).isEqualTo(store));
+        jdbc.update("UPDATE collection_job SET status='SUCCEEDED' WHERE id='job'");
+        assertThat(service.targetChanges("STORE",Set.of(store),Set.of("job:RUNNING"))).singleElement().satisfies(row->assertThat(row.status()).isEqualTo("SUCCEEDED"));
+        assertThat(service.targetChanges("STORE",Set.of(store),Set.of("job:SUCCEEDED"))).isEmpty();
+    }
+
     @Test void pendingPollDoesNotSpendAnAttemptOrCreateAnotherJob() throws Exception {
         adapter.source="amazon-public-us";service.enqueue("STORE",store);
         adapter.failure=new CollectionAdapter.CollectionPending();

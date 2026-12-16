@@ -64,15 +64,34 @@ class LocalCatalogImageStore implements CatalogImageStore {
         permissions(root,Set.of(PosixFilePermission.OWNER_READ,PosixFilePermission.OWNER_WRITE,PosixFilePermission.OWNER_EXECUTE));
     }catch(IOException e){throw new IllegalStateException("Cannot initialize catalog image directory",e);}}
     public StoredImage store(byte[] source)throws IOException{return store(source,true);}
-    @Override public StoredImage store(byte[] source,boolean optimizePhotographs)throws IOException{if(source==null||source.length==0||source.length>MAX_BYTES)
+    @Override public StoredImage store(byte[] source,boolean optimizePhotographs)throws IOException{
+        return store(source, optimizePhotographs, false);
+    }
+    @Override public StoredImage storeWaybill(byte[] source)throws IOException{
+        return store(source, false, true);
+    }
+    private StoredImage store(byte[] source,boolean optimizePhotographs,boolean waybill)throws IOException{
+        if(source==null||source.length==0||source.length>MAX_BYTES)
         throw new CatalogImageException(413,"CATALOG_IMAGE_TOO_LARGE","图片必须存在且不得超过 5 MB");
         long processing=System.nanoTime();Decoded decoded=decode(source);
         // Preserve dimensions and alpha; normalized JPEG is used only for opaque photographic inputs.
-        boolean jpeg=optimizePhotographs&&!decoded.image.getColorModel().hasAlpha()&& !decoded.mediaType.equals("image/png") && (long)decoded.image.getWidth()*decoded.image.getHeight()>4096;
-        String format=jpeg?"jpg":"png";
-        byte[] original=encode(decoded.image,jpeg),thumbnail=encode(thumbnail(decoded.image),jpeg);
+        boolean jpeg=waybill ? decoded.mediaType.equals("image/jpeg")
+                : optimizePhotographs&&!decoded.image.getColorModel().hasAlpha()&&!decoded.mediaType.equals("image/png")&&(long)decoded.image.getWidth()*decoded.image.getHeight()>4096;
+        BufferedImage image=waybill && jpeg ? WaybillOrientation.apply(decoded.image,source) : decoded.image;
+        boolean jpegThumbnail=jpeg && !waybill;
+        byte[] original=encode(image,jpeg),thumbnail=encode(thumbnail(image),jpegThumbnail);
         timing("process",processing);
-        String id=UUID.randomUUID().toString(),ok=id+"-original."+format,tk=id+"-thumbnail."+format;
+        return persist(original,thumbnail,jpeg,jpegThumbnail,decoded.mediaType,source.length,sha(source),image.getWidth(),image.getHeight());
+    }
+    @Override public StoredImage copyWaybill(CatalogImageRepository.Asset source)throws IOException{
+        // Already validated at upload. Copy to independent keys without re-encoding or treating
+        // the normalized storage size (which may exceed 5 MiB) as a new user upload.
+        return persist(read(source.originalKey()),read(source.thumbnailKey()),"image/jpeg".equals(source.storedMediaType()),
+                source.thumbnailKey().endsWith(".jpg"),source.sourceMediaType(),source.size(),source.sha256(),source.width(),source.height());
+    }
+    private StoredImage persist(byte[] original,byte[] thumbnail,boolean jpeg,boolean jpegThumbnail,
+                                String sourceType,long size,String hash,int width,int height)throws IOException{
+        String id=UUID.randomUUID().toString(),ok=id+"-original."+(jpeg?"jpg":"png"),tk=id+"-thumbnail."+(jpegThumbnail?"jpg":"png");
         // A bounded shared executor avoids unbounded per-upload threads. Wait for BOTH writes even on failure.
         var first=java.util.concurrent.CompletableFuture.runAsync(()->writeUnchecked(ok,original),WRITES);
         var second=java.util.concurrent.CompletableFuture.runAsync(()->writeUnchecked(tk,thumbnail),WRITES);
@@ -83,7 +102,7 @@ class LocalCatalogImageStore implements CatalogImageStore {
             try{delete(tk);}catch(IOException cleanup){failure.addSuppressed(cleanup);}
             throw failure;
         }
-        return new StoredImage(ok,tk,jpeg?"image/jpeg":"image/png",decoded.mediaType,source.length,sha(source),decoded.image.getWidth(),decoded.image.getHeight(),thumbnail);}
+        return new StoredImage(ok,tk,jpeg?"image/jpeg":"image/png",sourceType,size,hash,width,height,thumbnail,sha(thumbnail));}
     private static final java.util.concurrent.ExecutorService WRITES=new java.util.concurrent.ThreadPoolExecutor(2,2,0,java.util.concurrent.TimeUnit.MILLISECONDS,
         new java.util.concurrent.ArrayBlockingQueue<>(16),r->{Thread t=new Thread(r,"catalog-image-storage");t.setDaemon(true);return t;},new java.util.concurrent.ThreadPoolExecutor.CallerRunsPolicy());
     private void writeUnchecked(String key,byte[] bytes){try{write(key,bytes);}catch(IOException e){throw new java.util.concurrent.CompletionException(e);}}

@@ -1,10 +1,10 @@
-import { cachedImage, type ImagePriority } from '@/utils/catalogImageCache'
+import { cachedImage, seedUploadedThumbnail, type ImagePriority } from '@/utils/catalogImageCache'
 import { queueImageUpload, uploadImageRequest, type UploadProgress } from '@/utils/imageUpload'
 import { ApiError, getSessionToken, SESSION_EXPIRED_EVENT } from './client'
 import { runtimeConfig } from '@/config/runtime'
 
 export type CatalogImagePurpose = 'PRODUCT_MAIN' | 'SKU_MAIN' | 'SUPPLIER_QR' | 'MATERIAL_IMAGE' | 'SAMPLE_STORAGE' | 'CUSTOMER_WECHAT' | 'SAMPLE_IMAGE' | 'PURCHASE_ITEM' | 'PURCHASE_WAYBILL'
-export interface CatalogImageReceipt { id: string; purpose: CatalogImagePurpose; sourceFileName: string; mediaType: string; byteSize: number; width: number; height: number; sha256: string; thumbnailBase64?: string }
+export interface CatalogImageReceipt { id: string; purpose: CatalogImagePurpose; sourceFileName: string; mediaType: string; byteSize: number; width: number; height: number; sha256: string; thumbnailBase64?: string; thumbnailMediaType?: string }
 export interface SkuDocument { id: string; kind: 'MANUAL' | 'LABEL'; fileName: string; byteSize: number; uploadedAt: string }
 function documentPath(productId: string, variantId: string) { return `/v1/products/${encodeURIComponent(productId)}/skus/${encodeURIComponent(variantId)}/documents` }
 
@@ -66,7 +66,9 @@ export const catalogApi = {
     if (receipt.thumbnailBase64 && (getSessionToken() ?? '') === session) {
       try {
         const bytes = Uint8Array.from(atob(receipt.thumbnailBase64), c => c.charCodeAt(0))
-        await cachedImage(session, `${receipt.id}/thumbnail`, async () => new Blob([bytes], { type: receipt.mediaType }))
+        const thumbnail = new Blob([bytes], { type: receipt.thumbnailMediaType ?? receipt.mediaType })
+        if (purpose === 'PURCHASE_WAYBILL') seedUploadedThumbnail(session, receipt.id, thumbnail)
+        else await cachedImage(session, `${receipt.id}/thumbnail`, async () => thumbnail)
       } catch { /* A preview failure must not turn a successfully persisted upload into a failure. */ }
     }
     return receipt

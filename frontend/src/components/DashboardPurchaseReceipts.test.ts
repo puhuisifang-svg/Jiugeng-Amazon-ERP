@@ -46,15 +46,16 @@ it('puts tracking after remarks and opens the shared tracking dialog on click',a
  await w.get('.purchase-tracking-link').trigger('click');expect(w.text()).toContain('物流详情 SYN123');w.unmount()
 })
 
-it.each([false,true])('opens original waybill images from the homepage, including legacy image-only rows (%s)',async legacy=>{
+it.each([[false,false],[true,false],[false,true]])('opens original waybill images from the homepage (legacy %s, tracking %s)',async (legacy,tracking)=>{
  h.page.mockResolvedValue({items:[{id:'o1',orderNo:'SYN',supplierName:'合成供应商',status:'SUBMITTED',lines:[],...(legacy?{waybillImageId:'synthetic-waybill'}:{})}],total:1})
- h.shipmentSummaries.mockResolvedValue(legacy?{}:{o1:[{id:'ship-image',carrier:'合成物流',trackingNumber:'',imageId:'synthetic-waybill',completed:false}]})
+ h.shipmentSummaries.mockResolvedValue(legacy?{}:{o1:[{id:'ship-image',carrier:'合成物流',trackingNumber:tracking?'SYN-1':'',imageId:'synthetic-waybill',completed:false}]})
  const w=mount(DashboardPurchaseReceipts,{props:{visible:true},global:{stubs:{
   AuthenticatedCatalogImage:{name:'AuthenticatedCatalogImage',props:['imageId','variant'],template:'<span>合成鉴权图片</span>'},
   ImagePreviewDialog:{name:'ImagePreviewDialog',props:['title'],template:'<div role="dialog"><slot/><button @click="$emit(\'close\')">关闭</button></div>'},
  }}})
  await flushPromises()
  expect(w.findComponent({name:'AuthenticatedCatalogImage'}).exists()).toBe(false)
+ if(tracking)expect(w.text()).toContain('SYN-1')
  await w.get('button[aria-label="查看运单图片"]').trigger('click')
  expect(w.findComponent({name:'ImagePreviewDialog'}).props('title')).toBe('运单图片预览')
  expect(w.findComponent({name:'AuthenticatedCatalogImage'}).props()).toMatchObject({imageId:'synthetic-waybill',variant:'original'})

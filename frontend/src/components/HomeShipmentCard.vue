@@ -4,6 +4,7 @@ import { domainApi, type ProductDetailDto } from '@/api/domain'
 import type { PendingShipment, TodayShipment } from '@/api/dashboard'
 import { beijingDate } from '@/utils/dateTime'
 import { shipmentUnit } from '@/ui/shipmentUnits'
+import ShipmentRemark from './ShipmentRemark.vue'
 import ProductName from './ProductName.vue'
 import ShipmentProductImage from './ShipmentProductImage.vue'
 import ShipmentDocuments from './ShipmentDocuments.vue'
@@ -93,7 +94,10 @@ watch(() => props.item.productId, async (id, _old, cleanup) => {
       <div><span>标签编码</span><strong>{{ item.fba?.labelCode || '待填写' }}</strong></div>
     </div>
     <p class="shipment-card-remark">
-      <span>备注：{{ item.remark?.trim() ? item.remark : '—' }}</span><span v-if="item.customerProduct?.requirements">特殊需求：{{ item.customerProduct.requirements }}</span>
+      <span>备注：<ShipmentRemark
+        :text="item.remark"
+        :format="item.remarkFormat"
+      /></span><span v-if="item.customerProduct?.requirements">特殊需求：{{ item.customerProduct.requirements }}</span>
     </p>
     <dl
       v-if="foreign && shippingInfo.length"
@@ -161,13 +165,21 @@ watch(() => props.item.productId, async (id, _old, cleanup) => {
 .shipment-card-name{grid-area:name;min-width:0;overflow-wrap:anywhere;font-size:13px;font-weight:600;line-height:18px}
 .shipment-card-customer{display:flex;flex-wrap:wrap;gap:2px 12px;margin-top:3px;font-size:11px;font-weight:400;color:#64748b;line-height:16px}
 .shipment-card-counts{grid-area:counts;display:grid;grid-template-columns:repeat(2,minmax(0,max-content));gap:14px;align-self:center;min-width:0}
+.home-shipment-card:not(.home-shipment-card--fba) .shipment-card-counts {
+  grid-template-columns: 80px 78px;
+  gap: 0;
+  align-self: start;
+}
+.home-shipment-card:not(.home-shipment-card--fba) .shipment-card-metric--quantity { padding-right: 8px; }
+.shipment-card-box-total { max-width: 100%; }
+.shipment-card-box-total strong { min-width: 0; }
 .shipment-card-metric{min-width:0;display:flex;flex-direction:column;gap:2px}.shipment-card-metric+.shipment-card-metric{padding-left:12px;border-left:1px solid #e5ebf2}
 .shipment-card-metric-label{color:#7a879b;font-size:11px;font-weight:400;line-height:15px}
 .shipment-card-metric-value{display:flex;align-items:baseline;gap:4px;flex-wrap:wrap;line-height:25px;min-width:0}
 .shipment-card-metric-value strong{font-size:22px;font-weight:750;color:#182b49;font-variant-numeric:tabular-nums;letter-spacing:-.3px;overflow-wrap:anywhere}
 .shipment-card-metric--quantity strong{color:#245fb1}.shipment-card-metric-value>span{font-size:11px;color:#64748b}
 .shipment-card-box-total{display:inline-flex;align-items:baseline;gap:4px}.shipment-card-pack-size{max-width:100%;margin-left:2px;font-size:11px;color:#64748b;line-height:16px;overflow-wrap:anywhere}
-.shipment-card-remark{grid-area:remark;min-width:0;margin:0;color:#356087;font-size:12px;line-height:18px;overflow-wrap:anywhere}.shipment-card-remark span{white-space:pre-wrap}.shipment-card-remark span+span:before{content:' · '}
+.shipment-card-remark{grid-area:remark;min-width:0;margin:0;color:#356087;font-size:12px;line-height:18px;overflow-wrap:anywhere}.shipment-card-remark span{white-space:pre-wrap}.shipment-card-remark>span+span:before{content:' · '}
 .home-shipment-card:not(.home-shipment-card--fba) .shipment-card-remark{align-self:center}
 .shipment-card-deadline{grid-area:date;display:flex;gap:4px 10px;flex-wrap:wrap;align-items:center;font-size:11px;line-height:16px;color:var(--muted)}
 .home-shipment-card:not(.home-shipment-card--fba) .shipment-card-deadline{min-height:var(--ui-control-height,32px)}

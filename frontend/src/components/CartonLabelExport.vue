@@ -20,6 +20,8 @@ const pending = ref<LabelBatch>()
 const firstFilled = (...values: (string | undefined)[]) => values.find(v => v?.trim())?.trim() ?? ''
 const templateDestinations = new Map<number, string>()
 const previewUrl = ref(''), saved = ref<LabelExport>(), initial = ref(''), requestKey = ref(createRequestId())
+const dirty = computed(() => !saved.value && !!initial.value && JSON.stringify(entries.value) !== initial.value)
+defineExpose({ dirty, pending, busy })
 function entryPages(index: number) {
   const draft = drafts.value[index], entry = entries.value[index]
   if (!draft || !entry) return 0

@@ -2,7 +2,7 @@
 import '@/styles/businessWorkbench.css'
 import AccessDialog from './AccessDialog.vue'
 import { vPhone } from '@/directives/phone'
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { ordersApi, type CustomerOrder, type ArrangementItem } from '@/api/orders'
 import { session } from '@/state/session'
 import { createRequestId } from '@/utils/requestId'
@@ -15,6 +15,10 @@ const emit=defineEmits<{close:[];saved:[]}>()
 const arranging=ref<CustomerOrder>(),arrangeItems=ref<Array<ArrangementItem & {selected:boolean;name:string;available:number;unit:string}>>([])
 const recipient=ref(''),phone=ref(''),address=ref(''),formError=ref(''),saving=ref(false),loading=ref(true),submitted=ref(false)
 const requestKey=createRequestId()
+const initial = ref('')
+function draft() { return JSON.stringify([arrangeItems.value, recipient.value, phone.value, address.value]) }
+const dirty = computed(() => !!initial.value && initial.value !== draft())
+defineExpose({ dirty, busy: saving })
 let payload:Parameters<typeof ordersApi.arrange>[1]|undefined
 async function load(){loading.value=true;formError.value='';try{
  if(!session.canAccess(['orders.read','customers.write','dashboard.shipments.manage']))throw Error('没有安排订单发货的权限。')
@@ -22,6 +26,7 @@ async function load(){loading.value=true;formError.value='';try{
  if(fresh.status!=='CONFIRMED')throw Error('当前订单状态不可安排发货。')
  arranging.value=fresh;recipient.value=fresh.details.recipient;phone.value=fresh.details.phone;address.value=fresh.details.address
  arrangeItems.value=fresh.lines.map(l=>{const available=Math.max(0,Number(l.details.quantity)-Number(l.allocatedQuantity)-Number(l.shippedQuantity));return {lineId:l.id,selected:available>0,name:l.details.name,unit:l.details.unit,available,quantity:available,boxCount:1,plannedDate:l.details.deliveryDate||fresh.details.deliveryDate,latestDate:l.details.deliveryDate||fresh.details.deliveryDate,remark:l.details.remark}})
+ initial.value = draft()
 }catch(e){formError.value=e instanceof Error?e.message:'订单加载失败，请重试'}finally{loading.value=false}}
 async function close(){if(saving.value)return;if(arranging.value&&!await confirmAction('关闭后未保存的发货安排将丢失，是否关闭？', { unsaved: true, discardLabel: '放弃并关闭' }))return;emit('close')}
 async function submitArrange(){

@@ -22,11 +22,11 @@ import { RouterLink, useRoute } from 'vue-router'
 import { monitoringApi, type FieldName, type MonitorDetail, type MonitorFields, type MonitorResult, type MonitorSnapshot, type MonitorTarget, type SnapshotInput } from '@/api/monitoring'
 import { session } from '@/state/session'
 
-const collection = useCollectionStatus('PRODUCT', () => { if (!busy.value && !selected.value.length) void load() })
 const route = useRoute()
 const rows = ref<MonitorTarget[]>([]), total = ref(0), active = ref(0)
 const loading = ref(false), busy = ref(false), error = ref(''), notice = ref('')
 const filters = reactive({ q: '', searchBy: 'ASIN', status: 'ALL', owner: '', tag: '', followed: false, page: 0, size: 20 })
+let appliedFilters = { ...filters }
 const selected = ref<string[]>([]), batchAction = ref('PAUSE'), batchTags = ref('')
 const detail = ref<MonitorDetail>(), history = ref<MonitorSnapshot[]>([]), historyPage = ref(0), historyTotal = ref(0)
 const modal = ref<HTMLDialogElement>(), modalKind = ref<'create' | 'columns' | 'snapshot'>('create')
@@ -42,6 +42,12 @@ let createRequest: { signature: string; id: string } | undefined
 let snapshotRequest: { signature: string; id: string } | undefined
 let loadSerial = 0
 const isDetail = computed(() => typeof route.params.id === 'string')
+const refreshPending = ref(false)
+const collection = useCollectionStatus('PRODUCT', () => { refreshPending.value = true }, undefined,
+  () => isDetail.value ? [String(route.params.id)] : rows.value.map(row => row.id))
+watch([refreshPending, busy, loading, () => selected.value.length], () => {
+  if (refreshPending.value && !busy.value && !loading.value && !selected.value.length) void load()
+})
 const selectedRows = computed(() => rows.value.filter(row => selected.value.includes(row.id)))
 const allSelected = computed(() => rows.value.length > 0 && selected.value.length === rows.value.length)
 const statusLabels: Record<string, string> = { PENDING: '待首次观测', BASELINE: '已建立基线', SOURCE_BASELINE: '来源切换，重建基线', CHANGED: '发现变化', UNCHANGED: '无变化', PARTIAL: '部分观测', FAILED: '更新失败', OUT_OF_ORDER: '旧观测未采纳' }
@@ -51,6 +57,7 @@ const fail = (e: unknown) => { error.value = e instanceof Error ? e.message : '�
 function requestKey(signature: string, previous?: { signature: string; id: string }) { return previous?.signature === signature ? previous : { signature, id: createRequestId() } }
 
 async function load() {
+  refreshPending.value = false
   const serial = ++loadSerial
   loading.value = true; error.value = ''; selected.value = []
   try {
@@ -63,7 +70,7 @@ async function load() {
       if (serial !== loadSerial) return
       history.value = page.items; historyTotal.value = page.total
     } else {
-      const value = await monitoringApi.list({ ...filters })
+      const value = await monitoringApi.list({ ...appliedFilters, page: filters.page, size: filters.size })
       if (serial !== loadSerial) return
       rows.value = value.items; total.value = value.total; active.value = value.activeCount
     }
@@ -76,8 +83,8 @@ async function addSelectedCandidates(){
   for(const row of selectedRows.value){try{const added=await launchApi(false).create({type:'AMAZON',asinOrUrl:row.asin,title:row.fields.title||row.asin,owner:row.ownerName||session.user.value?.displayName||'选品负责人',reason:'来自产品监控，待评估客户需求与开发机会',requestId:createRequestId()});outcome.push(`${row.asin} 已关联候选 ${added.id.slice(0,8)}`)}catch(e){outcome.push(`${row.asin}：${e instanceof Error?e.message:'加入失败'}`)}}
   notice.value=outcome.join('；');busy.value=false
 }
-async function search() { filters.page = 0; await load() }
-async function reset() { Object.assign(filters, { q: '', searchBy: 'ASIN', status: 'ALL', owner: '', tag: '', followed: false, page: 0 }); await load() }
+async function search() { filters.page = 0; appliedFilters = { ...filters }; await load() }
+async function reset() { Object.assign(filters, { q: '', searchBy: 'ASIN', status: 'ALL', owner: '', tag: '', followed: false, page: 0 }); await search() }
 async function turnPage(delta: number) { filters.page += delta; await load() }
 function toggleAll() { selected.value = allSelected.value ? [] : rows.value.map(r => r.id) }
 async function show(kind: typeof modalKind.value) {
@@ -158,9 +165,17 @@ async function saveSnapshot() {
   } catch (e) { fail(e) } finally { busy.value = false }
 }
 async function historyTurn(delta: number) {
-  if (!detail.value) return
+  if (!detail.value || loading.value) return
+  const serial = ++loadSerial, requestedPage = historyPage.value + delta
   loading.value = true
-  try { const page = await monitoringApi.history(detail.value.target.id, historyPage.value + delta); history.value = page.items; historyTotal.value = page.total; historyPage.value += delta } catch (e) { fail(e) } finally { loading.value = false }
+  try {
+    const page = await monitoringApi.history(detail.value.target.id, requestedPage)
+    if (serial !== loadSerial) return
+    history.value = page.items
+    historyTotal.value = page.total
+    historyPage.value = requestedPage
+  } catch (e) { if (serial === loadSerial) fail(e) }
+  finally { if (serial === loadSerial) loading.value = false }
 }
 watch(() => route.params.id, () => {detail.value=undefined;history.value=[];historyPage.value=0;historyTotal.value=0;void load()})
 watch(() => JSON.stringify(filters), () => { selected.value = [] })

@@ -22,7 +22,7 @@ export interface TodayShipment {
   variantId?: string | null
   customerProduct?: ShippingCustomerProduct | null
   id: string; shipDate: string; productId: string; productCode: string; productName: string; imageId?: string
-  quantity: number; quantityUnit: string; boxCount: number; remark?: string; latestShipAt: string
+  quantity: number; quantityUnit: string; boxCount: number; remark?: string; remarkFormat?: string | null; latestShipAt: string
   status: 'ACTIVE' | 'ARCHIVED' | 'SHIPPED'; sourcePendingShipmentId?: string; version: number; createdAt: string; updatedAt: string
 }
 export interface PendingShipment {
@@ -33,7 +33,7 @@ export interface PendingShipment {
   variantId?: string | null
   customerProduct?: ShippingCustomerProduct | null
   id: string; plannedShipDate: string; productId: string; productCode: string; productName: string; imageId?: string
-  quantity: number; quantityUnit: string; boxCount: number; remark?: string; latestShipAt: string
+  quantity: number; quantityUnit: string; boxCount: number; remark?: string; remarkFormat?: string | null; latestShipAt: string
   status: 'PENDING' | 'TRANSFERRED_TO_TODAY' | 'ARCHIVED'; version: number; createdAt: string; updatedAt: string
 }
 export interface PendingProduct {
@@ -66,10 +66,11 @@ export interface ShipmentStatistics {
   details: Page<ShipmentDispatch>
 }
 export interface HomeSlice<T> { items: T[]; totalCount: number; truncated: boolean; businessDate: string; generatedAt: string }
-export interface Page<T> { items: T[]; page: number; size: number; totalElements: number; totalPages: number }
+export interface ShipmentWorkload { domestic: number; fba: number; domesticOverdue: number; fbaOverdue: number }
+export interface Page<T> { workload?: ShipmentWorkload; items: T[]; page: number; size: number; totalElements: number; totalPages: number }
 export interface ImageReceipt { id: string; purpose: 'SHIPMENT' | 'PENDING_PRODUCT'; sourceFileName: string; mediaType: string; byteSize: number; width: number; height: number; sha256: string }
 export interface DashboardHistoryEvent { id: string; action: string; actorLoginName: string; actorDisplayName: string; beforeValue?: unknown; afterValue?: unknown; detail?: string; occurredAt: string }
-export interface ShipmentInput { shipmentType?: ShipmentType; fba?: FbaLine | null; customerProductId?: string; date: string; productId: string; variantId?: string; imageId?: string | undefined; quantity: number; boxCount: number; remark?: string | undefined; latestShipTime: string }
+export interface ShipmentInput { shipmentType?: ShipmentType; fba?: FbaLine | null; customerProductId?: string; date: string; productId: string; variantId?: string; imageId?: string | undefined; quantity: number; boxCount: number; remark?: string | undefined; remarkFormat?: string | undefined; latestShipTime: string }
 export interface PendingProductInput { productName: string; imageId?: string | undefined; expectedQuantity: number; remark?: string | undefined; expectedCompletionDate: string }
 
 export async function loadDashboardSummary(): Promise<DashboardSummary> {
@@ -127,7 +128,7 @@ export const dashboardApi = {
   archive: (kind: WorklistKind, id: string, version: number, reason: string) => apiRequest<DashboardItem>(`/v1/dashboard-maintenance/${kind}/${id}/archive`, { method: 'POST', headers: { 'Idempotency-Key': key() }, body: JSON.stringify({ version, reason }) }),
   completePendingProduct: (id: string, version: number) => apiRequest<PendingProduct>(`/v1/dashboard-maintenance/pending-products/${id}/complete`, { method: 'POST', headers: { 'Idempotency-Key': key() }, body: JSON.stringify({ version }) }),
   transferToToday: (id: string, input: { quantity: number; boxCount: number; remark?: string | undefined; latestShipTime: string; imageId?: string | undefined; version: number }, requestKey: string = key()) => apiRequest<TodayShipment>(`/v1/dashboard-maintenance/pending-shipments/${id}/transfer-to-today`, { method: 'POST', headers: { 'Idempotency-Key': requestKey }, body: JSON.stringify(input) }),
-  transferToPending: (id: string, version: number, reason: string) => apiRequest<PendingShipment>(`/v1/dashboard-maintenance/today-shipments/${id}/transfer-to-pending`, { method: 'POST', headers: { 'Idempotency-Key': key() }, body: JSON.stringify({ version, reason }) }),
+  transferToPending: (id: string, version: number, reason: string, requestKey: string = key()) => apiRequest<PendingShipment>(`/v1/dashboard-maintenance/today-shipments/${id}/transfer-to-pending`, { method: 'POST', headers: { 'Idempotency-Key': requestKey }, body: JSON.stringify({ version, reason }) }),
   uploadImage: async (purpose: ImageReceipt['purpose'], file: File) => { const body = new FormData(); body.set('purpose', purpose); body.set('file', file); return (await raw('/v1/dashboard-images', { method: 'POST', body })).json() as Promise<ImageReceipt> },
   imageBlob: async (id: string, variant: 'thumbnail' | 'original' = 'thumbnail') => (await raw(`/v1/dashboard-images/${id}/${variant}`, { method: 'GET' })).blob(),
 }

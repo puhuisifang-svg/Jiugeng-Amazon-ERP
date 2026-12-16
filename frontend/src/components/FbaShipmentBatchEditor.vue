@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
+import { shipmentRejected } from '@/ui/shipmentRetry'
 import { ApiError } from '@/api/client'
 import { dashboardApi, type BatchDetails, type ShipmentInput } from '@/api/dashboard'
 import { customersApi, type Customer, type CustomerProduct } from '@/api/customers'
 import { beijingDate } from '@/utils/dateTime'
 import { createRequestId } from '@/utils/requestId'
 import { shipmentUnit } from '@/ui/shipmentUnits'
+import ShipmentRemarkEditor from './ShipmentRemarkEditor.vue'
 import AccessDialog from './AccessDialog.vue'
 import CustomerSearchSelect from './CustomerSearchSelect.vue'
 import CustomerOrderProductPicker from './CustomerOrderProductPicker.vue'
@@ -19,16 +21,17 @@ const details = reactive<BatchDetails>({ name: '', customerId: '', merchant: '',
 const initial = ref(JSON.stringify(details))
 const customer = ref<{ id: string; name: string }>()
 const date = ref(beijingDate()), latest = ref(beijingDate()), choosing = ref(false), busy = ref(false), error = ref('')
-const rows = ref<{ product: CustomerProduct; quantity: number; boxes: number; label: string; perBox: number | ''; remark: string }[]>([])
+const rows = ref<{ product: CustomerProduct; quantity: number; boxes: number; label: string; perBox: number | ''; remark: string; remarkFormat: string }[]>([])
 const frozen = ref<{ details: BatchDetails; items: ShipmentInput[]; key: string }>()
 const dirty = computed(() => JSON.stringify(details) !== initial.value || rows.value.length > 0 || date.value !== beijingDate() || latest.value !== beijingDate())
+defineExpose({ dirty, busy })
 const title = '新增国外发货'
 function chooseCustomer(value: Customer) {
   if (details.customerId === value.id) return
   customer.value = value; details.customerId = value.id; rows.value = []
 }
 function add(products: CustomerProduct[]) {
-  for (const product of products) if (!rows.value.some(row => row.product.id === product.id)) rows.value.push({ product, quantity: 1, boxes: 1, label: '', perBox: '', remark: '' })
+  for (const product of products) if (!rows.value.some(row => row.product.id === product.id)) rows.value.push({ product, quantity: 1, boxes: 1, label: '', perBox: '', remark: '', remarkFormat: '' })
   choosing.value = false
 }
 async function save() {
@@ -39,14 +42,14 @@ async function save() {
   try {
       frozen.value ??= {
         details: { ...details }, key: createRequestId(),
-        items: rows.value.map(row => ({ shipmentType: 'FBA', customerProductId: row.product.id, productId: row.product.productId, variantId: row.product.variantId, date: date.value, latestShipTime: `${props.scope === 'today-shipments' ? date.value : latest.value}T23:59`, quantity: row.quantity, boxCount: row.boxes, remark: row.remark, fba: { batchId: '', labelCode: row.label.trim(), unitsPerBox: row.perBox === '' ? null : row.perBox } })),
+        items: rows.value.map(row => ({ shipmentType: 'FBA', customerProductId: row.product.id, productId: row.product.productId, variantId: row.product.variantId, date: date.value, latestShipTime: `${props.scope === 'today-shipments' ? date.value : latest.value}T23:59`, quantity: row.quantity, boxCount: row.boxes, remark: row.remark, remarkFormat: row.remarkFormat || undefined, fba: { batchId: '', labelCode: row.label.trim(), unitsPerBox: row.perBox === '' ? null : row.perBox } })),
       }
       await dashboardApi.createFbaBatch(frozen.value.details, props.scope, frozen.value.items, frozen.value.key)
     emit('saved')
   } catch (e) {
-    const definite = e instanceof ApiError && e.status >= 400 && e.status < 500
+    const definite = shipmentRejected(e)
     if (definite) frozen.value = undefined
-    error.value = e instanceof ApiError ? e.message : '保存结果暂未确认，请重试确认本次保存。'
+    error.value = definite && e instanceof ApiError ? e.message : '保存结果暂未确认，请重试确认本次保存。'
   } finally { busy.value = false }
 }
 onMounted(async () => {
@@ -183,11 +186,12 @@ onMounted(async () => {
                 placeholder="如 FNSKU，选填"
               ></label>
             </div>
-            <label>包装 / 发货备注<input
+            <ShipmentRemarkEditor
               v-model="row.remark"
-              maxlength="500"
-              placeholder="如：不加棉，每箱 22 个；尾箱另注明"
-            ></label>
+              v-model:format="row.remarkFormat"
+              label="包装 / 发货备注"
+              :disabled="busy || !!frozen"
+            />
           </article>
         </div>
       </fieldset>

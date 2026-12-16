@@ -17,6 +17,34 @@ import com.jiugeng.erp.iam.AuthenticatedActor;
 
 @SpringBootTest @ActiveProfiles("test")
 class ImageDeliveryTest {
+    @Autowired CatalogImageService images;
+    @Test void waybillReusesProtectedPngThumbnailAndCopiesWithoutTranscoding()throws Exception{
+        var encoded=new ByteArrayOutputStream();
+        javax.imageio.ImageIO.write(javax.imageio.ImageIO.read(new ByteArrayInputStream(image(5))),"jpg",encoded);
+        var receipt=images.upload(CatalogImageGateway.Purpose.PURCHASE_WAYBILL,"synthetic.jpg",encoded.toByteArray(),actor);
+        String id=receipt.id();var asset=assets.find(id).orElseThrow();
+        assertThat(receipt.mediaType()).isEqualTo("image/jpeg");
+        assertThat(receipt.thumbnailMediaType()).isEqualTo("image/png");
+        variants.generate(id);
+        assertThat(variants.find(id).key()).isEqualTo(asset.thumbnailKey());
+        assertThatThrownBy(()->controller.content(id,"original",null,auth("products.read"),actor)).isInstanceOf(CatalogImageException.class);
+        var auth=auth("purchases.read");
+        var original=controller.content(id,"original","*",auth,actor);
+        assertThat(original.getHeaders().getContentType().toString()).isEqualTo("image/jpeg");
+        assertThat(original.getHeaders().getCacheControl()).isEqualTo("no-store");
+        var small=controller.content(id,"thumbnail",null,auth,actor);
+        assertThat(small.getHeaders().getContentType().toString()).isEqualTo("image/png");
+        assertThat(small.getBody()).isEqualTo(Base64.getDecoder().decode(receipt.thumbnailBase64()));
+        images.attach(id,asset.purpose(),"PURCHASE_WAYBILL","synthetic-order",actor);
+        String copyId=images.copyOrderWaybill(id,"synthetic-order","synthetic-shipment",actor);
+        var copy=assets.find(copyId).orElseThrow();
+        assertThat(copy.thumbnailKey()).isNotEqualTo(asset.thumbnailKey());
+        assertThat(copy.originalKey()).isNotEqualTo(asset.originalKey());
+        assertThat(store.read(copy.originalKey())).isEqualTo(original.getBody());
+        assertThat(variants.find(copyId).key()).isEqualTo(copy.thumbnailKey());
+        jdbc.sql("DELETE FROM catalog_image_variant WHERE asset_id=:id").param("id",id).update();
+        assertThat(controller.content(id,"thumbnail",null,auth,actor).getHeaders().getContentType().toString()).isEqualTo("image/png");
+    }
     @Autowired CatalogImageStore store;@Autowired CatalogImageRepository assets;@Autowired CatalogImageVariants variants;
     @Autowired CatalogImageController controller;@Autowired ExternalImageService external;@Autowired JdbcClient jdbc;
     @Autowired List<ExternalImageSource> sources;

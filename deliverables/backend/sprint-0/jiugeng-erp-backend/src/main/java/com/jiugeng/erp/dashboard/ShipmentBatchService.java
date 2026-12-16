@@ -53,7 +53,7 @@ class ShipmentBatchService {
     private void createItems(String id,String scope,List<DashboardController.ShipmentRequest> items,String key,AuthenticatedActor actor){
         for(int i=0;i<items.size();i++){
             var raw=items.get(i).input();var line=raw.fba();
-            var input=new ShipmentInput(raw.date(),raw.productId(),raw.imageId(),raw.quantity(),raw.boxCount(),raw.remark(),raw.latestShipAt(),raw.variantId(),raw.customerProductId(),null,ShipmentType.FBA,new FbaLine(id,line==null?null:line.labelCode(),line==null?null:line.unitsPerBox()));
+            var input=new ShipmentInput(raw.date(),raw.productId(),raw.imageId(),raw.quantity(),raw.boxCount(),raw.remark(),raw.latestShipAt(),raw.variantId(),raw.customerProductId(),null,ShipmentType.FBA,new FbaLine(id,line==null?null:line.labelCode(),line==null?null:line.unitsPerBox()),raw.remarkFormat());
             String itemKey=hash(List.of(id,scope,key,i));
             if(scope.equals("today-shipments"))shipments.createToday(input,itemKey,actor);else shipments.createPendingShipment(input,itemKey,actor);
         }

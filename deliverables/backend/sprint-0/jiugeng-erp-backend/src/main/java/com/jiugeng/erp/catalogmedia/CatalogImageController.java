@@ -39,7 +39,7 @@ class CatalogImageController {
         var asset=service.authorize(id,thumbnail,actor,has(authentication,"products.read"),has(authentication,"materials.read"),has(authentication,"suppliers.read"),has(authentication,"samples.read"),has(authentication,"customers.read"),has(authentication,"purchases.read"));
         var small=thumbnail?variants.find(id):null;
         String key=small!=null?small.key():thumbnail?asset.thumbnailKey():asset.originalKey();
-        String type=small!=null?small.mediaType():asset.storedMediaType();
+        String type=small!=null?small.mediaType():thumbnail&&key.endsWith(".png")?"image/png":asset.storedMediaType();
         boolean cacheable="ACTIVE".equals(asset.status())&&switch(asset.purpose()){case SUPPLIER_QR,CUSTOMER_WECHAT,PURCHASE_WAYBILL,SAMPLE_STORAGE->false;default->true;};
         return ImageHttpResponse.send(key,type,cacheable,condition,start,()->store.read(key));
     }

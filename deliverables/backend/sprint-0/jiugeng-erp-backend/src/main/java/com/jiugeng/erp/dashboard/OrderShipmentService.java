@@ -20,9 +20,9 @@ class OrderShipmentService {
             if(a.pendingId()!=null)continue;
             String pending=UUID.randomUUID().toString();var d=a.details();var cp=a.product();
             var input=new DashboardTypes.ShipmentInput(d.plannedDate(),cp.productId(),null,d.quantity(),d.boxCount(),d.remark(),d.latestDate().plusDays(1).atStartOfDay(DashboardService.BUSINESS_ZONE).toInstant().minusSeconds(1),cp.variantId(),cp.id(),cp);
-            repository.insertPendingShipment(pending,input,a.skuCode(),a.name(),actor.userId());
-            jdbc.sql("UPDATE dashboard_pending_shipment SET quantity_unit=:unit,order_allocation_id=:allocation WHERE id=:id")
-                .param("unit",a.unit()).param("allocation",a.id()).param("id",pending).update();
+            repository.insertPendingShipment(pending,input,a.skuCode(),a.name(),actor.userId(),a.unit());
+            jdbc.sql("UPDATE dashboard_pending_shipment SET order_allocation_id=:allocation WHERE id=:id")
+                .param("allocation",a.id()).param("id",pending).update();
             orders.link(a.id(),pending,null,"PENDING",actor);
         }
         return orders.allocations(id);

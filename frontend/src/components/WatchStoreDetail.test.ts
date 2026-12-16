@@ -17,6 +17,15 @@ async function open(writable: boolean) {
 }
 afterEach(()=>vi.useRealTimers())
 describe('store product monitoring', () => {
+  it('opens on first mount and only requests the selected store history',async()=>{
+    HTMLDialogElement.prototype.showModal=vi.fn()
+    vi.mocked(apiRequest).mockClear()
+    const w=mount(WatchStoreDetail,{props:{store,writable:false,initialTab:'novelty'},global:{stubs:{RouterLink:RouterLinkStub}}})
+    await flushPromises()
+    expect(HTMLDialogElement.prototype.showModal).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(apiRequest).mock.calls.map(c=>c[0])).toEqual(['/v1/watch/stores/test-store','/v1/watch/stores/test-store/events'])
+    w.unmount()
+  })
   it('adds candidates through a separate action and reports duplicates',async()=>{
     const w=await open(true)
     vi.mocked(apiRequest).mockResolvedValueOnce({id:'candidate',reused:true})

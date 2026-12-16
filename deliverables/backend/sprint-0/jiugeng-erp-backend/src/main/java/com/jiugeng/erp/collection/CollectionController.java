@@ -15,7 +15,16 @@ class CollectionController {
     CollectionController(CollectionService service,JdbcClient jdbc,TransactionTemplate tx){this.service=service;this.jdbc=jdbc;this.tx=tx;}
     record Configuration(String kind,String targetId,String provider,boolean enabled,Long version){}
     @GetMapping("/status") @PreAuthorize("isAuthenticated()") Map<String,Object> status(){return Map.of("sources",service.sources(),"state",service.sources().stream().anyMatch(CollectionService.Source::approved)?"CONFIGURED":"WAITING_SOURCE","mode","US · America/Los_Angeles · 每日调度");}
-    @GetMapping("/targets") @PreAuthorize("(#kind == 'PRODUCT' and hasAuthority('monitoring.read')) or ((#kind == 'STORE' or #kind == 'WATCH_NOVELTY') and hasAuthority('watch.read')) or (#kind == 'CANDIDATE' and hasAuthority('selection.read'))") Object targets(@RequestParam String kind){return service.targetStatus(kind);}
+    @GetMapping("/targets") @PreAuthorize("(#kind == 'PRODUCT' and hasAuthority('monitoring.read')) or ((#kind == 'STORE' or #kind == 'WATCH_NOVELTY') and hasAuthority('watch.read')) or (#kind == 'CANDIDATE' and hasAuthority('selection.read'))")
+    Object targets(@RequestParam String kind,@RequestParam(required=false) String ids,@RequestParam(required=false) String known){
+        if(ids==null && known==null) return service.targetStatus(kind);
+        if(ids==null || ids.isBlank())return List.of();
+        var targets=Arrays.asList(ids.split(",",-1));
+        var previous=known==null||known.isBlank()?Set.<String>of():new HashSet<>(Arrays.asList(known.split(",")));
+        if(targets.size()>60 || previous.size()>60 || targets.stream().anyMatch(s->s.isBlank()||s.length()>36))
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST,"单批最多查询 60 个有效目标");
+        return service.targetChanges(kind,new LinkedHashSet<>(targets),previous);
+    }
     @GetMapping("/schedules") @PreAuthorize("hasAuthority('system.users.manage')") Object schedules(){return service.schedules();}
     @GetMapping("/jobs") @PreAuthorize("hasAuthority('system.users.manage')") Object jobs(){return service.jobs();}
     @PutMapping("/schedules") @PreAuthorize("hasAuthority('system.users.manage')") Object configure(@RequestBody Configuration c){return service.configure(c.kind(),c.targetId(),c.provider(),c.enabled(),c.version());}

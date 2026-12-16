@@ -33,10 +33,16 @@ final class DashboardTypes {
         }
     }
 
-    record Page<T>(List<T> items, int page, int size, long totalElements, int totalPages) {
+    enum ShipmentPeriod { TODAY, OVERDUE }
+    record Workload(long domestic, long fba, long domesticOverdue, long fbaOverdue) {}
+    record Page<T>(List<T> items, int page, int size, long totalElements, int totalPages,
+                   @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) Workload workload) {
+        Page<T> withWorkload(Workload counts) {
+            return new Page<>(items,page,size,totalElements,totalPages,counts);
+        }
         static <T> Page<T> of(List<T> items, int page, int size, long total) {
             int pages = total == 0 ? 0 : (int) Math.ceil((double) total / size);
-            return new Page<>(List.copyOf(items), page, size, total, pages);
+            return new Page<>(List.copyOf(items), page, size, total, pages,null);
         }
     }
 
@@ -44,13 +50,13 @@ final class DashboardTypes {
                          String imageId, java.math.BigDecimal quantity, String quantityUnit, int boxCount, String remark,
                          Instant latestShipAt, TodayStatus status, String sourcePendingShipmentId, long version,
                          String createdBy, String updatedBy, String archivedBy, Instant archivedAt,
-                         String archiveReason, Instant createdAt, Instant updatedAt, String variantId, ShippingProduct customerProduct, com.jiugeng.erp.product.ProductLookup.NamePresentation namePresentation, DashboardTypes.OrderReference orderAllocation, ShipmentType shipmentType, FbaShipment fba) {}
+                         String archiveReason, Instant createdAt, Instant updatedAt, String variantId, ShippingProduct customerProduct, com.jiugeng.erp.product.ProductLookup.NamePresentation namePresentation, DashboardTypes.OrderReference orderAllocation, ShipmentType shipmentType, FbaShipment fba, String remarkFormat) {}
 
     record PendingShipment(String id, LocalDate plannedShipDate, String productId, String productCode,
                            String productName, String imageId, java.math.BigDecimal quantity, String quantityUnit, int boxCount,
                            String remark, Instant latestShipAt, PendingShipmentStatus status, long version,
                            String createdBy, String updatedBy, String archivedBy, Instant archivedAt,
-                           String archiveReason, Instant createdAt, Instant updatedAt, String variantId, ShippingProduct customerProduct, com.jiugeng.erp.product.ProductLookup.NamePresentation namePresentation, DashboardTypes.OrderReference orderAllocation, ShipmentType shipmentType, FbaShipment fba) {}
+                           String archiveReason, Instant createdAt, Instant updatedAt, String variantId, ShippingProduct customerProduct, com.jiugeng.erp.product.ProductLookup.NamePresentation namePresentation, DashboardTypes.OrderReference orderAllocation, ShipmentType shipmentType, FbaShipment fba, String remarkFormat) {}
 
     record PendingProduct(String id, String productName, String imageId, int expectedQuantity, String quantityUnit,
                           String remark, LocalDate expectedCompletionDate, PendingProductStatus status, long version,
@@ -73,8 +79,9 @@ final class DashboardTypes {
                         long byteSize, int width, int height, String sha256) {}
 
     record ShipmentInput(LocalDate date, String productId, String imageId, java.math.BigDecimal quantity, int boxCount,
-                         String remark, Instant latestShipAt, String variantId, String customerProductId, ShippingProduct customerProduct, ShipmentType shipmentType,FbaLine fba) {
-        ShipmentInput(LocalDate date,String productId,String imageId,java.math.BigDecimal quantity,int boxCount,String remark,Instant latestShipAt,String variantId,String customerProductId,ShippingProduct customerProduct){this(date,productId,imageId,quantity,boxCount,remark,latestShipAt,variantId,customerProductId,customerProduct,ShipmentType.DOMESTIC,null);}
+                         String remark, Instant latestShipAt, String variantId, String customerProductId, ShippingProduct customerProduct, ShipmentType shipmentType,FbaLine fba,
+                         @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) String remarkFormat) {
+        ShipmentInput(LocalDate date,String productId,String imageId,java.math.BigDecimal quantity,int boxCount,String remark,Instant latestShipAt,String variantId,String customerProductId,ShippingProduct customerProduct){this(date,productId,imageId,quantity,boxCount,remark,latestShipAt,variantId,customerProductId,customerProduct,ShipmentType.DOMESTIC,null,null);}
     }
     record PendingProductInput(String productName, String imageId, int expectedQuantity, String remark,
                                LocalDate expectedCompletionDate) {}

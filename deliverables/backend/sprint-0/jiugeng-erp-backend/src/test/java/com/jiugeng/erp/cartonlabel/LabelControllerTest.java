@@ -204,6 +204,16 @@ class LabelControllerTest {
         var export=generate(batch(f,t),admin);
         mvc.perform(get(ROOT+"/exports/"+export.id()+"/pdf").header("Authorization",reader)).andExpect(status().isForbidden());
     }
+    @Test void rejectsMixedDomesticAndFbaLabelsBeforeGeneratingAnyFiles() throws Exception {
+        String token=login("ADMIN");var a=fixture();var b=fixture();
+        var first=batch(a,template(a,token)).items().getFirst();
+        var second=batch(b,template(b,token)).items().getFirst();
+        jdbc.update("UPDATE dashboard_today_shipment SET shipment_type='FBA' WHERE id=?",b.shipment());
+        mvc.perform(post(ROOT+"/exports").header("Authorization",token).contentType(MediaType.APPLICATION_JSON)
+            .content(json.writeValueAsString(new Batch(List.of(first,second),"mixed-lanes")))).andExpect(status().isBadRequest());
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM carton_label_export",Long.class)).isZero();
+    }
+
     @Test void mixedCustomersUseTheirOwnTemplatesAndRejectPartialOrChangedRequests() throws Exception {
         String token=login("ADMIN");var a=fixture();var b=fixture();var ta=template(a,token);var tb=template(b,token);
         var first=batch(a,ta).items().getFirst();var second=batch(b,tb).items().getFirst();

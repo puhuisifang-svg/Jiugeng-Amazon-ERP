@@ -593,10 +593,15 @@ watch(pageCount, value => { if (page.value > value) page.value = value })
                           @click="tracking={orderId:order.id,shipment:waybill}"
                         >
                           {{ waybill.trackingNumber }}
-                        </button><span
-                          v-else
-                          class="purchase-tracking-number"
-                        >图片运单</span>
+                        </button>
+                        <PurchaseItemImage
+                          v-if="waybill.imageId"
+                          waybill
+                          :image-asset-id="waybill.imageId"
+                          alt="运单"
+                          label="图片运单"
+                        />
+                        <span v-if="!waybill.trackingNumber&&!waybill.imageId">未提供运单资料</span>
                       </div>
                       <span
                         v-if="(orderShipments[order.id]?.length||0)>2"

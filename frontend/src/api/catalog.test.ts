@@ -1,6 +1,19 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 describe('catalog image API', () => {
+  it('caches only the PNG thumbnail from a JPEG waybill receipt and requires authorization for saved originals', async () => {
+    const {catalogApi} = await import('./catalog')
+    const {peekCachedImage} = await import('@/utils/catalogImageCache')
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ id: 'waybill', mediaType: 'image/jpeg', thumbnailMediaType: 'image/png', thumbnailBase64: btoa('preview') }) })
+      .mockResolvedValueOnce({ ok: false, status: 403, json: async () => ({code: 'DENIED'}) })
+    vi.stubGlobal('fetch', fetchMock)
+    await catalogApi.uploadImage('PURCHASE_WAYBILL', new File(['photo'], 'test.jpg', { type: 'image/jpeg' }))
+    expect((await catalogApi.imageBlob('waybill')).type).toBe('image/png')
+    expect(peekCachedImage('', 'waybill/original')).toBeUndefined()
+    await expect(catalogApi.imageBlob('waybill','original')).rejects.toMatchObject({status:403})
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
   afterEach(() => { vi.unstubAllGlobals(); window.localStorage.clear() })
   it('downloads protected original images with a usable name and actual format', async () => {
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, blob: async () => new Blob(['png'], { type: 'image/png' }) })

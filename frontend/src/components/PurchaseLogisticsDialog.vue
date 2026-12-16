@@ -2,7 +2,8 @@
 import {copyPurchaseLogistics} from '@/ui/copyPurchaseLogistics'
 import SingleFileUpload from './SingleFileUpload.vue'
 import PurchaseItemImage from './PurchaseItemImage.vue'
-import { catalogApi } from '@/api/catalog'
+import { useWaybillUpload } from '@/ui/useWaybillUpload'
+import type { UploadProgress } from '@/utils/imageUpload'
 import { computed, ref, onMounted, onBeforeUnmount } from 'vue'
 import {ApiError} from '@/api/client'
 import { purchaseApi, type PurchaseOrder } from '@/api/purchases'
@@ -11,8 +12,9 @@ const props = defineProps<{ order: PurchaseOrder; writable: boolean }>()
 const emit = defineEmits<{ close: []; saved: [order: PurchaseOrder] }>()
 const dialog = ref<InstanceType<typeof AccessDialog>>()
 const carrier = ref(props.order.carrier ?? ''), tracking = ref(props.order.trackingNumber ?? ''), busy = ref(false), error = ref('')
-const waybill=ref(props.order.waybillImageId??null),uploading=ref(false)
-async function upload(file:File){uploading.value=true;error.value='';try{waybill.value=(await catalogApi.uploadImage('PURCHASE_WAYBILL',file)).id}catch(e){error.value=e instanceof Error?e.message:'上传失败';throw e}finally{uploading.value=false}}
+const waybill=ref(props.order.waybillImageId??null)
+const {upload:sendImage,uploading,localUrl}=useWaybillUpload(()=>waybill.value,id=>{waybill.value=id})
+async function upload(file:File,progress?:UploadProgress){error.value='';try{await sendImage(file,progress)}catch(e){error.value=e instanceof Error?e.message:'上传失败';throw e}}
 const version=ref(props.order.version),conflict=ref<PurchaseOrder>(),copied=ref(false)
 async function copy(){try{await copyPurchaseLogistics(carrier.value,tracking.value);copied.value=true}catch{error.value='复制失败，请手动选择运单文字'}}
 function unload(e:BeforeUnloadEvent){if(dirty.value||busy.value||uploading.value){e.preventDefault();e.returnValue=''}}
@@ -64,6 +66,7 @@ async function save() {
     >
       单据已变化。最新物流：{{ conflict.carrier }} / {{ conflict.trackingNumber||'无运单号' }}<PurchaseItemImage
         v-if="conflict.waybillImageId"
+        waybill
         :image-asset-id="conflict.waybillImageId"
         alt="最新运单"
       /><button @click="latest">
@@ -98,6 +101,8 @@ async function save() {
         </p>
         <PurchaseItemImage
           v-if="waybill"
+          waybill
+          :local-url="localUrl"
           :image-asset-id="waybill"
           alt="物流单"
         />
@@ -112,6 +117,7 @@ async function save() {
         </button>
         <SingleFileUpload
           v-if="writable"
+          :key="waybill ?? 0"
           title="物流单图片"
           accept=".png,.jpg,.jpeg,.webp"
           :max-mb="5"

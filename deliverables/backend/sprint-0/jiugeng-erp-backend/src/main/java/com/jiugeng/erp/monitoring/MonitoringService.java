@@ -33,6 +33,14 @@ class MonitoringService {
     private void lock() { jdbc.sql("SELECT id FROM monitor_guard WHERE id=1 FOR UPDATE").query(Integer.class).single(); }
     private long active() { return jdbc.sql("SELECT COUNT(*) FROM monitor_target WHERE enabled=TRUE AND removed=FALSE").query(Long.class).single(); }
 
+    private static final String TARGET_COLUMNS = """
+        SELECT t.*,CASE WHEN t.latest_changes_json IS NULL THEN
+            (SELECT changes_json FROM monitor_snapshot WHERE target_id=t.id AND decision='CHANGED'
+             ORDER BY observed_at DESC,id DESC LIMIT 1) END AS historical_changes
+        FROM monitor_target t WHERE t.removed=FALSE
+        """;
+
+    @Transactional(readOnly=true)
     Page<Target> list(String q, String searchBy, String status, String owner, String tag, boolean followed,
                       int page, int size, String user) {
         pagination(page, size);
@@ -42,15 +50,37 @@ class MonitoringService {
         Set<String> favorites = new HashSet<>(preferences(user).followed());
         Set<String> asins = new HashSet<>(Arrays.asList(q.trim().toUpperCase(Locale.ROOT).split("[\\s,，]+")));
         require(q.isBlank() || !searchBy.equals("ASIN") || asins.size() <= 100, "最多搜索 100 个 ASIN");
-        List<Target> all = jdbc.sql("SELECT monitor_target.*, (SELECT changes_json FROM monitor_snapshot WHERE target_id=monitor_target.id AND decision='CHANGED' ORDER BY observed_at DESC,id DESC LIMIT 1) AS historical_changes FROM monitor_target WHERE removed=FALSE ORDER BY created_at DESC,id").query((r,n) -> target(r, favorites)).list();
-        List<Target> filtered = all.stream().filter(t -> status.equals("ALL") || t.enabled() == status.equals("ACTIVE"))
-                .filter(t -> !followed || t.followed())
-                .filter(t -> owner.isBlank() || Objects.equals(t.ownerId(), owner) || Objects.equals(t.ownerName(), owner))
-                .filter(t -> tag.isBlank() || t.tags().contains(tag))
-                .filter(t -> q.isBlank() || (searchBy.equals("ASIN") ? asins.contains(t.asin())
-                        : t.fields().path("title").asText("").toLowerCase(Locale.ROOT).contains(q.trim().toLowerCase(Locale.ROOT))))
-                .toList();
-        return new Page<>(filtered.stream().skip((long) page * size).limit(size).toList(), filtered.size(), active(), LIMIT);
+        if((followed && favorites.isEmpty()) || (searchBy.equals("ASIN") && !q.isBlank() && asins.isEmpty())) return new Page<>(List.of(),0,active(),LIMIT);
+        String where = " FROM monitor_target WHERE removed=FALSE";
+        Map<String,Object> params=new HashMap<>();
+        if(!status.equals("ALL")) {where+=" AND enabled=:enabled";params.put("enabled",status.equals("ACTIVE"));}
+        if(followed) {where+=" AND id IN (:favorites)";params.put("favorites",favorites);}
+        if(searchBy.equals("ASIN") && !q.isBlank()) {where+=" AND asin IN (:asins)";params.put("asins",asins);}
+        String order=" ORDER BY created_at DESC,id";
+        long offset=(long)page*size,total;
+        List<String> ids;
+        boolean title=searchBy.equals("TITLE") && !q.isBlank();
+        if(!title && tag.isBlank() && owner.isBlank()){
+            total=jdbc.sql("SELECT COUNT(*)"+where).params(params).query(Long.class).single();
+            ids=jdbc.sql("SELECT id"+where+order+" LIMIT :size OFFSET :offset").params(params)
+                .param("size",size).param("offset",offset).query(String.class).list();
+        }else{
+            // Keep exact tag/owner and Unicode title matching across both database engines.
+            // Only read fields needed for the filter. Hydrate history and full targets for this page only.
+            String projection="SELECT id"+(owner.isBlank()?"":",owner_id,owner_name")+(tag.isBlank()?"":",tags_json")+(title?",baseline_json":"");
+            String needle=q.trim().toLowerCase(Locale.ROOT);
+            var matches=jdbc.sql(projection+where+order).params(params).query((r,n)->{
+                if(!owner.isBlank() && !owner.equals(r.getString("owner_id")) && !owner.equals(r.getString("owner_name")))return null;
+                if(!tag.isBlank() && !strings(r.getString("tags_json")).contains(tag))return null;
+                if(title && !tree(r.getString("baseline_json")).path("title").asText("").toLowerCase(Locale.ROOT).contains(needle))return null;
+                return r.getString("id");
+            }).list().stream().filter(Objects::nonNull).toList();
+            total=matches.size();
+            ids=matches.stream().skip(offset).limit(size).toList();
+        }
+        List<Target> rows=ids.isEmpty()?List.of():jdbc.sql(TARGET_COLUMNS+" AND t.id IN (:ids) ORDER BY t.created_at DESC,t.id")
+            .param("ids",ids).query((r,n)->target(r,favorites)).list();
+        return new Page<>(rows,total,active(),LIMIT);
     }
 
     @Transactional
@@ -131,7 +161,9 @@ class MonitoringService {
         return get(id,Set.of());
     }
 
-    Detail detail(String id, String user) { return new Detail(get(id, new HashSet<>(preferences(user).followed())), history(id,0,20).items()); }
+    Detail detail(String id, String user, boolean includeSnapshots) {
+        return new Detail(get(id, new HashSet<>(preferences(user).followed())),includeSnapshots?history(id,0,20).items():List.of());
+    }
     Page<Snapshot> history(String id, int page, int size) {
         pagination(page,size); get(id,Set.of());
         List<Snapshot> rows = jdbc.sql("SELECT * FROM monitor_snapshot WHERE target_id=:id ORDER BY recorded_at DESC,id DESC LIMIT :size OFFSET :offset")

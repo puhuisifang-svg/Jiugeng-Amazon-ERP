@@ -1,3 +1,39 @@
+## ERP-150～154 正式交接（2026-12-16）
+
+用户已授权将本轮五项改动交给 PJM 发布。验证和未覆盖项见[状态报告](../08-project-management/STATUS_REPORT.md)首节。交接时共 81 个未提交路径，基线 `4df3755e1169e25301cae887312d195a048216cc`。生产相对基线新增 [V117](../../deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/resources/db/migration/V117__shipment_remark_format.sql) 与 [V118](../../deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/resources/db/migration/V118__monitoring_read_indexes.sql)。PJM 接管后独立复核、提交、合并并核验部署。下方本地记录保留各阶段证据。
+
+## ERP-154 上新监控与产品监控性能排查（2026-12-16，本地未提交）
+
+[上新监控](../../frontend/src/views/WatchStoresView.vue)首屏分别取店铺和北京时间当天汇总。计数异常先核对 [WatchWorkbench](../../deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/java/com/jiugeng/erp/watch/WatchWorkbench.java) 的上海时区边界及 [WatchRepository](../../deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/java/com/jiugeng/erp/watch/WatchRepository.java) 的首次发现时间、人工覆盖和移除条件。[店铺详情](../../frontend/src/components/WatchStoreDetail.vue) 打开后才加载单店记录。单店历史仍在客户端分页，排查超大店铺时需区分列表耗时与详情下载和解析耗时。
+
+[共用采集状态](../../frontend/src/composables/useCollectionStatus.ts) 使用当前页、勾选店铺及在途目标，按 50 个 ID 分批读。无目标时不请求状态列表。[采集服务](../../deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/java/com/jiugeng/erp/collection/CollectionService.java) 对指定范围返回活动任务和与客户端已知任务 ID、状态不同的结果。空增量保留旧值。首轮建立基准，后续成功或部分完成才触发业务刷新。旧调用无 ids、known 时仍走完整查询。仅按创建时间过滤会漏掉原任务完成。
+
+[产品列表](../../frontend/src/views/ProductMonitoringView.vue) 区分已提交条件和输入草稿。[MonitoringService](../../deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/java/com/jiugeng/erp/monitoring/MonitoringService.java) 对常用筛选先查数量和当页 ID，再取完整行。标题、标签、监控人仍按候选字段在 Java 精确过滤。详情可关闭默认历史，前端单独取所需页。数据库索引见 [V118](../../deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/resources/db/migration/V118__monitoring_read_indexes.sql)。
+
+## ERP-153 采购运单图片（2026-12-16，本地未提交）
+
+[管理运单](../../frontend/src/components/PurchaseShipmentsDialog.vue)和旧物流弹窗经 [useWaybillUpload](../../frontend/src/ui/useWaybillUpload.ts) 上报进度。仅当前草稿保留本地对象 URL，替换、移除、卸载和会话变更时释放。已保存图片从采购列表、详情中的管理运单、收货及首页通过 PurchaseItemImage 的 waybill 参数打开 [WaybillViewer](../../frontend/src/components/WaybillViewer.vue)。检查加载失败时先看鉴权的 original 请求，预览不放大缓存缩略图。其他用途保持原渐进预览。
+
+后端 [CatalogImageService](../../deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/java/com/jiugeng/erp/catalogmedia/CatalogImageService.java) 对 PURCHASE_WAYBILL 走 storeWaybill，JPEG 方向归一后按原分辨率重新编码，PNG 和 WebP 按原 PNG 规则存储。回执 mediaType 与 thumbnailMediaType 可能不同。新运单资产和变体引用同一个 320px 上限的 PNG 缩略文件，清理按键去重，历史独立变体与回填逻辑保留。将历史资料带入运单先核对归属，再用独立键复制规范化文件，避免再次压缩或将规范化后的存储大小误作新上传大小。
+
+## ERP-152 发货管理提效与列表样式（2026-12-16，本地未提交）
+
+[发货管理页](../../frontend/src/views/DashboardMaintenanceView.vue) 负责分区、选择、导航保护和刷新。单行与[批量确认](../../frontend/src/components/ShipmentBatchDialog.vue) 共用 executeShipment，使用记录 ID 和版本区分请求，网络结果未知时复用原键及转单内容。每行独立提交，关闭批量结果后重新读取清单。[快速编辑](../../frontend/src/components/ShipmentQuickEdit.vue) 沿用现有更新接口及更正原因，省略国外物流字段，由 DashboardService.retainContext 沿用原快照。转单返回值用于查看目标记录，[详情及历史](../../frontend/src/components/ShipmentRecordDialog.vue) 以返回的记录类型读取审计事件，前端在返回的事件中检索。
+
+订单号查询通过 OrderFulfillment.matchingAllocationIds 获取关联分配 ID，DashboardRepository.filters 与其他关键字条件并列，来源订单、状态、日期和类型仍叠加约束。排查头身错位要从首页通过管理入口进入，检查表格计算样式为 table。采购弹窗有全局 shipment-list 和 shipment-remark 样式，发货管理使用独立类名。见[浏览器回归](../../frontend/e2e/shipment-management.smoke.ts)。
+
+## ERP-151 国内和国外发货管理（2026-12-16，本地未提交）
+
+[管理页](../../frontend/src/views/DashboardMaintenanceView.vue) 的两个入口共用分区逻辑。当前浏览器会话按入口记住上次选择的类型。草稿、已提交筛选与页码在当前页面按类型独立保存。订单来源固定国内，今日发货按订单新增跳转待发货的订单安排。时间范围按北京时间计算，今日和往日均查询 ACTIVE，分别传 period=TODAY、OVERDUE。省略 period 保留旧调用行为。DashboardRepository.workload 按来源订单范围统计，不受页码、关键词和日期筛选影响。
+
+新建或更换客户商品时由 CustomerProductLookup.shippingUnit 取计价单位，原绑定编辑和转单保留数量单位，订单安排继续取订单单位。历史不回填。LabelService.snapshots 锁定源记录后拒绝跨类型导出。批量/转单失败先查 [重试判定](../../frontend/src/ui/shipmentRetry.ts)，明确拒绝可更正，超时、限流、失联及服务器错误沿用原键和原内容。排查时结合发货版本和命令记录，刷新后先核对结果，避免重复录入。
+
+## ERP-150 发货备注与管理页（2026-12-15，本地未提交）
+
+首页数量列定位看 `HomeShipmentCard.vue` 国内样式。两张管理表由 `DashboardMaintenanceView.vue` 和 [局部样式](../../frontend/src/styles/shipmentMaintenance.css) 控制，订单来源、上传、转单和发货仍走原接口。格式录入看 [ShipmentRemarkEditor.vue](../../frontend/src/components/ShipmentRemarkEditor.vue)，显示看 [ShipmentRemark.vue](../../frontend/src/components/ShipmentRemark.vue)，二者共用 [shipmentRemark.ts](../../frontend/src/ui/shipmentRemark.ts)。
+
+`remark` 保持原文，`remarkFormat` 为可选样式串，与 UTF-16 下标对应。0 常规、1 加粗、2 标红、3 加粗标红，禁止将备注解释为 HTML。DashboardService 校验后同步裁去首尾空白对应样式，DashboardRepository.shipmentContext 写入 [V117](../../deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/resources/db/migration/V117__shipment_remark_format.sql) 新增的两列。旧请求省略格式且原文相同则保留，显式空串清除。排查时核对普通编辑、国外批量、转单前后原文、样式长度与快照。统计和图片导出保持纯文本。备份、运行包与验证范围见[状态报告](../08-project-management/STATUS_REPORT.md)。
+
 ## ERP-141～149 发布完成（2026-12-15，PJM 最终回执）
 
 本节为当前状态，覆盖下方交接时“未提交／待上线”的历史描述。

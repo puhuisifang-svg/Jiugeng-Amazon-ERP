@@ -19,6 +19,8 @@ public interface OrderFulfillment {
         String pendingId,String todayId,String recipient,String phone,String address,String reference,String logistics,long version) {}
     List<Allocation> reserve(String orderId,Request request,String key,AuthenticatedActor actor);
     List<Allocation> allocations(String orderId);
+    /** Shipment search only exposes the linked allocation IDs. */
+    List<String> matchingAllocationIds(String keyword);
     Allocation get(String id);
     String customerOrderReference(String allocationId);
     void link(String id,String pendingId,String todayId,String state,AuthenticatedActor actor);

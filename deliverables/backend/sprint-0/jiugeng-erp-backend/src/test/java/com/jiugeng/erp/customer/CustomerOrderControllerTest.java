@@ -54,7 +54,7 @@ class CustomerOrderControllerTest {
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM customer_order_invoice WHERE order_id=?",Integer.class,id)).isEqualTo(1);
     }
     @Test void fractionalAllocationRoundTripAndDispatchNeverDoubleCount() throws Exception {
-        String token=login("ADMIN"),cp=fixture();var order=body(send(token,BASE,input(cp)).andExpect(status().isOk()));String id=order.path("id").asText();
+        String token=login("ADMIN"),cp=fixture();var data=input(cp);data.put("externalNumber","SYN-EXT_900");var order=body(send(token,BASE,data).andExpect(status().isOk()));String id=order.path("id").asText();
         jdbc.update("UPDATE customer_product SET customer_product_code='CHANGED-CODE' WHERE id=?",cp);
         String line=order.path("lines").get(0).path("id").asText();var request=arrange(line,"0.500");
         var allocation=body(arrange(token,id,request,"same-key").andExpect(status().isOk())).get(0);
@@ -62,6 +62,15 @@ class CustomerOrderControllerTest {
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM customer_order_allocation WHERE order_id=?",Integer.class,id)).isEqualTo(1);
         arrange(token,id,arrange(line,"1.001"),"too-many").andExpect(status().isConflict());
         String pending=allocation.path("pendingId").asText();String pendingPath="/api/v1/dashboard-maintenance/pending-shipments/"+pending;
+        String list="/api/v1/dashboard-maintenance/pending-shipments";
+        for (String keyword : java.util.List.of(order.path("orderNumber").asText(), "syn-ext_9")) {
+            var matches=body(mvc.perform(get(list).param("keyword",keyword).param("orderId",id)
+                .param("shipmentType","DOMESTIC").header("Authorization",token)).andExpect(status().isOk()));
+            assertThat(matches.path("totalElements").asInt()).isEqualTo(1);
+            assertThat(matches.path("items").get(0).path("id").asText()).isEqualTo(pending);
+        }
+        assertThat(body(mvc.perform(get(list).param("keyword","%").header("Authorization",token))
+            .andExpect(status().isOk())).path("totalElements").asInt()).isZero();
         var transfer=Map.of("quantity",0.5,"boxCount",1,"latestShipTime",date()+"T23:59:00","version",0);
         var today=body(send(token,pendingPath+"/transfer-to-today",transfer).andExpect(status().isOk()));String todayId=today.path("id").asText();
         assertThat(today.path("customerProduct").path("customerProductCode").asText()).isEqualTo("SYN-CUSTOMER-CODE");

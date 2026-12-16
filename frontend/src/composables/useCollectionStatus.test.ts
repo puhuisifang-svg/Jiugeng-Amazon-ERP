@@ -1,4 +1,4 @@
-import { defineComponent } from 'vue'
+import { defineComponent, ref } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { apiRequest } from '@/api/client'
@@ -8,8 +8,8 @@ vi.mock('@/api/client', () => ({ apiRequest: vi.fn() }))
 let next: CollectionState[], status: ReturnType<typeof useCollectionStatus>
 const completed = vi.fn(), updated = vi.fn()
 function row(targetId='s1', state='SUCCEEDED', createdAt='old'): CollectionState { return { targetId, status:state, createdAt, reason:null } }
-async function setup(kind: 'PRODUCT' | 'STORE' = 'STORE') {
- const wrapper=mount(defineComponent({setup(){status=useCollectionStatus(kind,updated,completed);return()=>null}}))
+async function setup(kind: 'PRODUCT' | 'STORE' | 'WATCH_NOVELTY' = 'STORE', scope = () => ['s1','s2']) {
+ const wrapper=mount(defineComponent({setup(){status=useCollectionStatus(kind,updated,completed,scope);return()=>null}}))
  await flushPromises();return wrapper
 }
 beforeEach(()=>{vi.useFakeTimers();vi.clearAllMocks();next=[row()];vi.mocked(apiRequest).mockImplementation(async(path)=>path==='/v1/collection/status'?{sources:[{provider:'amazon-public-us',approved:true,kinds:['PRODUCT','STORE','WATCH_NOVELTY']}]}:path.includes('/targets')?next:undefined)})
@@ -57,5 +57,99 @@ describe('manual collection feedback',()=>{
   const w=await setup();await status.collect('s1');await vi.advanceTimersByTimeAsync(125000)
   expect(status.label('s1')).toBe('尚未确认启动');expect(status.pending('s1')).toBe(false);expect(completed).not.toHaveBeenCalled()
   next=[row('s1','SUCCEEDED','new')];await status.refresh();expect(completed).toHaveBeenCalledTimes(1);w.unmount()
+ })
+})
+
+describe('scoped collection polling', () => {
+ it('starts with a baseline, keeps omitted rows and batches only the visible ids', async () => {
+  const ids = ref(Array.from({length:101}, (_,i) => 'id'+i))
+  const queries: URLSearchParams[] = []
+  let job = 'a'
+  vi.mocked(apiRequest).mockImplementation(async path => {
+   const search = new URL(path, 'https://example.test').searchParams
+   queries.push(search)
+   const known = search.get('known')?.split(',') ?? []
+   return search.get('ids')!.split(',').flatMap(id =>
+    known.includes(job+id+':SUCCEEDED') ? [] : [{...row(id), jobId:job+id}])
+  })
+  const w = await setup('WATCH_NOVELTY', () => ids.value)
+  try {
+   await flushPromises()
+   expect(queries.map(q => q.get('ids')?.split(',').length)).toEqual([50,50,1])
+   expect(updated).not.toHaveBeenCalled()
+   await status.refresh()
+   expect(queries[3]?.get('known')).toContain('aid0:SUCCEEDED')
+   expect(status.label('id0')).toBe('已更新')
+   expect(updated).not.toHaveBeenCalled()
+   job = 'b'
+   await status.refresh()
+   expect(updated).toHaveBeenCalledTimes(1)
+   ids.value = []
+   await flushPromises()
+   expect(status.state('id0')).toBeUndefined()
+   expect(queries).toHaveLength(9)
+  } finally { w.unmount() }
+ })
+ it('pauses in the background and follows a manual job across pages, even with identical timestamps', async () => {
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+  const ids = ref(['s1'])
+  next = [{...row(),jobId:'a'}]
+  const w = await setup('STORE', () => ids.value)
+  try {
+   await flushPromises()
+   await status.collect('s1')
+   ids.value = ['s2']
+   await flushPromises()
+   const calls = vi.mocked(apiRequest).mock.calls
+   expect(calls.at(-1)?.[0]).toContain('ids=s2%2Cs1')
+   const previous = calls.length
+   hidden.mockReturnValue(true)
+   document.dispatchEvent(new Event('visibilitychange'))
+   await vi.advanceTimersByTimeAsync(65000)
+   expect(calls.length).toBe(previous)
+   next = [{...row(),jobId:'b'}]
+   hidden.mockReturnValue(false)
+   document.dispatchEvent(new Event('visibilitychange'))
+   await flushPromises()
+   expect(completed).toHaveBeenCalledExactlyOnceWith('s1',next[0])
+   expect(updated).toHaveBeenCalledTimes(1)
+  } finally { w.unmount(); hidden.mockRestore() }
+ })
+ it('does not let slow source discovery or an obsolete response block the current page', async () => {
+  const ids = ref(['s1'])
+  let resolveSource!: (data: {sources: []}) => void
+  let resolveOld!: (data: CollectionState[]) => void
+  const source = new Promise<{sources: []}>(resolve => { resolveSource = resolve })
+  vi.mocked(apiRequest).mockImplementation(async path => path.includes('/status') ? source : next)
+  const w = await setup('PRODUCT', () => ids.value)
+  try {
+   expect(status.label('s1')).toBe('已更新')
+   vi.mocked(apiRequest).mockImplementationOnce(() => new Promise<CollectionState[]>(resolve => { resolveOld = resolve }))
+   const old = status.refresh()
+   ids.value = ['s2']
+   next = [row('s2')]
+   await flushPromises()
+   resolveOld([row('s1','SUCCEEDED','new')])
+   await old
+   expect(status.state('s1')).toBeUndefined()
+   expect(status.label('s2')).toBe('已更新')
+   expect(updated).not.toHaveBeenCalled()
+  } finally { resolveSource({sources:[]}); w.unmount() }
+ })
+ it('does not lose a fast completion returned before the enqueue response', async () => {
+  next = [{...row(),jobId:'old'}]
+  const w = await setup()
+  let finish!: () => void
+  vi.mocked(apiRequest).mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve }))
+  const submitting = status.collect('s1')
+  next = [{...row(),jobId:'new'}]
+  await status.refresh()
+  expect(completed).not.toHaveBeenCalled()
+  finish()
+  await submitting
+  await status.refresh()
+  expect(completed).toHaveBeenCalledExactlyOnceWith('s1',next[0])
+  expect(updated).toHaveBeenCalledTimes(1)
+  w.unmount()
  })
 })

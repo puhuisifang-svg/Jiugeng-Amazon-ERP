@@ -1,20 +1,19 @@
 <script setup lang="ts">
-import { beijingDateTime, beijingDate } from '@/utils/dateTime'
+import { beijingDateTime } from '@/utils/dateTime'
 
 
 import { vSingleSelect } from '@/directives/singleSelect'
 import MonitoringPencil from '@/components/MonitoringPencil.vue'
 import { useAnchoredPopover } from '@/composables/useAnchoredPopover'
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import { apiRequest } from '@/api/client'
 import { domainApi, type WatchRunMode } from '@/api/domain'
-import type { WatchStoreDto, WatchEventDto } from '@/api/resources'
+import type { WatchStoreDto } from '@/api/resources'
 import { confirmAction } from '@/state/uiConfirmation'
 import { session } from '@/state/session'
 import { runtimeConfig } from '@/config/runtime'
 import { useCollectionStatus } from '@/composables/useCollectionStatus'
-import { isNovel } from '@/composables/watchNovelty'
 import WatchStoreDetail from '@/components/WatchStoreDetail.vue'
 import ListPagination from '@/components/ListPagination.vue'
 import TableViewport from '@/components/TableViewport.vue'
@@ -24,19 +23,36 @@ import UnsavedChangesDialog from '@/components/UnsavedChangesDialog.vue'
 import '@/styles/monitoringWorkbench.css'
 const formal = runtimeConfig.authMode === 'password'
 const writable = computed(() => session.canAccess(['watch.write']))
-const items = ref<WatchStoreDto[]>([]), events = ref<WatchEventDto[]>([]), selectedStore = ref<WatchStoreDto>()
+const items = shallowRef<WatchStoreDto[]>([]), selectedStore = ref<WatchStoreDto>()
 const loading = ref(false), busyId = ref(''), error = ref(''), success = ref(''), selected = ref<string[]>([])
 const assignableStores = computed(() => { const name=session.user.value?.displayName; return name ? items.value.filter(s=>selected.value.includes(s.id) && s.owner!==name) : [] })
 const page = ref(1), pageSize = ref(20), query = ref(''), status = ref(''), owner = ref('')
 const owners = computed(() => [...new Set([session.user.value?.displayName, ...items.value.map(s=>s.owner)].filter(Boolean))] as string[])
-const filtered = computed(() => items.value.filter(s=>(!status.value||s.status===status.value)&&(!owner.value||s.owner===owner.value)&&[s.storeName,s.storeKey,s.owner,s.remark].join(' ').toLowerCase().includes(query.value.toLowerCase())))
+const appliedQuery = ref('')
+let searchTimer: ReturnType<typeof setTimeout> | undefined
+function applyQuery() {
+ clearTimeout(searchTimer)
+ appliedQuery.value = query.value.trim().toLowerCase()
+ page.value = 1
+}
+watch(query, value => {
+ clearTimeout(searchTimer)
+ if (!value.trim()) applyQuery()
+ else searchTimer = setTimeout(applyQuery, 180)
+})
+const searchIndex = computed(() => new Map(items.value.map(s => [s.id, {
+ text: [s.storeName, s.storeKey, s.owner, s.remark].join(' ').toLowerCase(),
+ created: Date.parse(s.createdAt ?? ''),
+}])))
+const filtered = computed(() => items.value.filter(s => (!status.value || s.status === status.value)
+ && (!owner.value || s.owner === owner.value) && (!appliedQuery.value || searchIndex.value.get(s.id)!.text.includes(appliedQuery.value))))
 type StoreSort = 'today' | 'createdAt'
 const sortKey = ref<StoreSort>('createdAt'), sortDirection = ref<'ascending' | 'descending'>('descending')
 const sorted = computed(() => {
  if (!sortKey.value) return filtered.value
  return [...filtered.value].sort((a,b) => {
-  const left=sortKey.value==='today'?newCount(a.id):Date.parse(a.createdAt??'')
-  const right=sortKey.value==='today'?newCount(b.id):Date.parse(b.createdAt??'')
+  const left=sortKey.value==='today'?newCount(a.id):searchIndex.value.get(a.id)!.created
+  const right=sortKey.value==='today'?newCount(b.id):searchIndex.value.get(b.id)!.created
   if(!Number.isFinite(left)||!Number.isFinite(right))return Number.isFinite(left)?-1:Number.isFinite(right)?1:a.id.localeCompare(b.id)
   return (left-right)*(sortDirection.value==='ascending'?1:-1)||a.id.localeCompare(b.id)
  })
@@ -44,31 +60,42 @@ const sorted = computed(() => {
 function sortBy(key:StoreSort){sortDirection.value=sortKey.value===key&&sortDirection.value==='descending'?'ascending':'descending';sortKey.value=key;page.value=1;selected.value=[]}
 function sortIcon(key:StoreSort){return sortKey.value===key?(sortDirection.value==='ascending'?'↑':'↓'):'↕'}
 const visible = computed(() => sorted.value.slice((page.value-1)*pageSize.value,page.value*pageSize.value))
-const collection = useCollectionStatus('STORE', () => { if (!selectedStore.value) void load() }, (id, result) => {
+const collection = useCollectionStatus('STORE', () => { void load() }, (id, result) => {
  const name=items.value.find(item=>item.id===id)?.storeName??'店铺'
  if(result.status==='SUCCEEDED')success.value=`${name}：更新完成`
  else error.value=`${name}：${result.status==='PARTIAL'?'部分更新':result.status==='CANCELLED'?'更新已取消':'更新失败'}${result.reason?'，'+result.reason:''}`
-})
+}, () => [...visible.value.map(s => s.id), ...selected.value])
 const addDialog = ref<HTMLDialogElement>(), addOpen = ref(false), urls = ref(''), storeName = ref(''), addOwner = ref(''), saving = ref(false), addError = ref(''), unsaved = ref(false)
 const addNotice=ref('')
-const todayProducts=ref<WatchEventDto[]>()
 const initialTab=ref('online')
-const noveltyCollection=useCollectionStatus('WATCH_NOVELTY',()=>{void load()})
-void noveltyCollection
+interface TodayCounts { storeId: string; listed: number; novel: number }
+const counts = shallowRef(new Map<string, TodayCounts>())
+const countsError = ref(''), countsReady = ref(!formal)
+let listSerial = 0, countsSerial = 0, summaryTimer: ReturnType<typeof setInterval> | undefined
+async function loadCounts() {
+ if (!formal || document.hidden) return
+ const serial = ++countsSerial
+ try {
+  const rows = await apiRequest<TodayCounts[]>('/v1/watch/today')
+  if (serial !== countsSerial) return
+  const previous = counts.value
+  if (rows.length !== previous.size || rows.some(r => previous.get(r.storeId)?.listed !== r.listed || previous.get(r.storeId)?.novel !== r.novel)) {
+   counts.value = new Map(rows.map(r => [r.storeId, r]))
+  }
+  countsReady.value = true
+  countsError.value = ''
+ } catch {
+  if (serial === countsSerial) countsError.value = '今日上架和新品统计暂时无法更新，稍后将自动重试。'
+ }
+}
 const remarkDialog=ref<HTMLDialogElement>(), remarkStore=ref<WatchStoreDto>(), remarkDraft=ref(''), remarkError=ref(''), remarkBusy=ref(false), remarkUnsaved=ref(false)
 const snapshots = ref<Record<string,string>>({})
-watch([query,status,owner,pageSize],()=>{page.value=1;selected.value=[]})
+watch([appliedQuery,status,owner,pageSize],()=>{page.value=1;selected.value=[]})
 function time(value?: string) { return value ? beijingDateTime(value) : '—' }
-const today = () => beijingDate()
-const todayEvents = computed(() => {
- const groups = new Map<string,WatchEventDto[]>(), date=today()
- for(const event of events.value){if(event.storeId&&beijingDate(event.detectedAt)===date){const group=groups.get(event.storeId)??[];group.push(event);groups.set(event.storeId,group)}}
- return groups
-})
-function newProducts(id: string) { return todayEvents.value.get(id)??[] }
-function newCount(id:string){return newProducts(id).length}
-function showDetail(item:WatchStoreDto,todayOnly=false,novelty=false){initialTab.value=novelty?'novelty':todayOnly?'new':'online';todayProducts.value=todayOnly?newProducts(item.id):undefined;selectedStore.value=item}
-function novelCount(id:string){return newProducts(id).filter(isNovel).length}
+function newCount(id: string) { return counts.value.get(id)?.listed ?? 0 }
+function novelCount(id: string) { return counts.value.get(id)?.novel ?? 0 }
+function showDetail(item:WatchStoreDto,todayOnly=false,novelty=false){initialTab.value=novelty?'novelty':todayOnly?'new':'online';selectedStore.value=item}
+function closeDetail() { selectedStore.value = undefined; void loadCounts() }
 let remarkAnchor:HTMLElement|undefined
 const {position:remarkPosition,reposition:positionRemark}=useAnchoredPopover(remarkDialog,()=>remarkAnchor)
 async function showRemark(item:WatchStoreDto,event:Event){remarkAnchor=event.currentTarget as HTMLElement;remarkStore.value=item;remarkDraft.value=item.remark??'';remarkError.value='';await nextTick();remarkDialog.value?.showModal();positionRemark();remarkDialog.value?.querySelector('textarea')?.focus()}
@@ -77,9 +104,15 @@ function closeRemark(){if(remarkBusy.value)return;if(remarkDraft.value!==(remark
 async function saveRemark(){if(!remarkStore.value)return;remarkBusy.value=true;remarkError.value='';try{await apiRequest(`/v1/watch/stores/${remarkStore.value.id}/remark`,{method:'PATCH',body:JSON.stringify({version:remarkStore.value.version,remark:remarkDraft.value})});discardRemark();success.value='备注已保存';await load()}catch(e){remarkError.value=e instanceof Error?e.message:'备注保存失败'}finally{remarkBusy.value=false}}
 async function removeStore(item:WatchStoreDto){if(!await confirmAction(`移除店铺“${item.storeName}”？将停止监控并从列表移出，历史记录保留，重新添加同一地址可恢复。`))return;busyId.value=item.id;error.value='';try{await apiRequest(`/v1/watch/stores/${item.id}?version=${item.version}`,{method:'DELETE'});selected.value=selected.value.filter(id=>id!==item.id);success.value='店铺已移除';await load();page.value=Math.min(page.value,Math.max(1,Math.ceil(filtered.value.length/pageSize.value)))}catch(e){error.value=e instanceof Error?e.message:'移除失败'}finally{busyId.value=''}}
 async function load() {
- loading.value=true
- try { const [stores,records]=await Promise.all([domainApi.watchStores(),formal?apiRequest<WatchEventDto[]>('/v1/watch/events'):Promise.resolve([])]);items.value=stores.items;events.value=records }
- catch(e){error.value=e instanceof Error?e.message:'店铺监控数据加载失败。'}finally{loading.value=false}
+ const serial = ++listSerial
+ loading.value = true
+ void loadCounts()
+ try {
+  const stores = await domainApi.watchStores()
+  if (serial === listSerial) items.value = stores.items
+ } catch(e) {
+  if (serial === listSerial) error.value = e instanceof Error ? e.message : '店铺监控数据加载失败。'
+ } finally { if (serial === listSerial) loading.value = false }
 }
 async function toggle(item: WatchStoreDto) {
  busyId.value=item.id;error.value=''
@@ -121,7 +154,7 @@ async function createStore(){
  else{discardAdd();success.value=`已保存 ${count} 个店铺，采集进度请查看列表状态。${duplicates.length?`已跳过 ${duplicates.length} 个已添加的店铺。`:''}`}
  if(warnings.length)error.value=warnings.join('；')
  // List/event/status reads must not hold the saved form open.
- if(count){void load();void collection.refresh()}
+ if(count) void load()
 }
 async function refreshSelected(){
  if(!writable.value||!selected.value.length||busyId.value)return
@@ -142,14 +175,25 @@ async function assignOwner(){
  try{for(const item of targets)await apiRequest(`/v1/watch/stores/${item.id}`,{method:'PUT',body:JSON.stringify({name:item.storeName,owner:session.user.value?.displayName??'',remark:item.remark??'',enabled:item.status==='ACTIVE',version:item.version})});success.value='已设置为我负责';selected.value=[];await load()}catch(e){error.value=e instanceof Error?e.message:'设置失败'}finally{busyId.value=''}
 }
 async function run(item:WatchStoreDto,mode:WatchRunMode){busyId.value=item.id;try{const result=await domainApi.runWatchStore(item.id,mode,(snapshots.value[item.id]??'').split(/[\s,]+/).filter(Boolean));success.value=result.baselineChanged?'完整快照已提升为基线，本次没有新增事件。':'快照被安全拒绝，继续保留基线。';items.value=items.value.map(s=>s.id===item.id?result.item:s)}catch{error.value='快照运行失败'}finally{busyId.value=''}}
-onMounted(load)
+onMounted(() => {
+ void load()
+ if (!formal) return
+ summaryTimer = setInterval(loadCounts, 30000)
+ document.addEventListener('visibilitychange', loadCounts)
+})
+onBeforeUnmount(() => {
+ listSerial++; countsSerial++
+ clearTimeout(searchTimer)
+ clearInterval(summaryTimer)
+ document.removeEventListener('visibilitychange', loadCounts)
+})
 </script>
 <template>
   <section class="page-stack monitor-workbench">
     <SyntheticNotice v-if="!formal" />
     <form
       class="panel mw-filters"
-      @submit.prevent="page=1"
+      @submit.prevent="applyQuery"
     >
       <label>站点<select
         v-single-select
@@ -180,11 +224,11 @@ onMounted(load)
     </form>
     <SuccessToast :message="success" />
     <p
-      v-if="error||collection.error.value"
+      v-if="error||collection.error.value||countsError"
       class="mw-error"
       role="alert"
     >
-      {{ error||collection.error.value }}
+      {{ error||collection.error.value||countsError }}
     </p>
     <div class="panel mw-table-panel">
       <div class="mw-toolbar">
@@ -286,18 +330,18 @@ onMounted(load)
               <td>美国</td><td>
                 <button
                   class="mw-link mw-count-link"
-                  :aria-label="`${item.storeName} 今日上架 ${newCount(item.id)}`"
+                  :aria-label="`${item.storeName} 今日上架 ${countsReady ? newCount(item.id) : '待更新'}`"
                   @click="showDetail(item,true)"
                 >
-                  {{ newCount(item.id) }}
+                  {{ countsReady ? newCount(item.id) : '—' }}
                 </button>
               </td><td>
                 <button
                   class="mw-link mw-count-link"
-                  :aria-label="`${item.storeName} 今日新品 ${novelCount(item.id)}`"
+                  :aria-label="`${item.storeName} 今日新品 ${countsReady ? novelCount(item.id) : '待更新'}`"
                   @click="showDetail(item,true,true)"
                 >
-                  {{ novelCount(item.id) }}
+                  {{ countsReady ? novelCount(item.id) : '—' }}
                 </button>
               </td>
               <td>
@@ -353,12 +397,12 @@ onMounted(load)
       :disabled="loading"
     />
     <WatchStoreDetail
-      v-if="formal"
+      v-if="formal && selectedStore"
+      :key="selectedStore.id"
       :store="selectedStore"
-      :new-products="todayProducts"
       :initial-tab="initialTab"
       :writable="writable"
-      @close="selectedStore=undefined"
+      @close="closeDetail"
       @changed="load"
     />
     <details

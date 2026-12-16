@@ -4,7 +4,7 @@ import { catalogApi } from '@/api/catalog'
 import { runtimeConfig } from '@/config/runtime'
 import { ApiError, getSessionToken } from '@/api/client'
 import { evictCachedImage, peekCachedImage, promoteCachedImage, IMAGE_SESSION_CHANGED, type ImagePriority } from '@/utils/catalogImageCache'
-const props = withDefaults(defineProps<{ imageId?: string | null | undefined; imageUrl?: string | null | undefined; draftPermission?: string | undefined; variant?: 'thumbnail' | 'original'; alt: string }>(), { variant: 'thumbnail', imageId: undefined, imageUrl: undefined, draftPermission: undefined })
+const props = withDefaults(defineProps<{ imageId?: string | null | undefined; imageUrl?: string | null | undefined; draftPermission?: string | undefined; variant?: 'thumbnail' | 'original'; alt: string; fullOnly?: boolean }>(), { variant: 'thumbnail', imageId: undefined, imageUrl: undefined, draftPermission: undefined })
 const host = ref<HTMLElement>(), source = ref(''), failed = ref(false), previewFailed = ref(false), revision = ref(0)
 const visible = ref(props.variant === 'original' || typeof IntersectionObserver === 'undefined')
 const priority = ref<ImagePriority>(props.variant === 'original' ? 'preview' : 'prefetch')
@@ -25,7 +25,7 @@ watch(() => [imageKey.value, props.variant, visible.value, revision.value] as co
   if (!props.imageId && runtimeConfig.authMode === 'mock' && /^https?:\/\//i.test(props.imageUrl ?? '')) { source.value = props.imageUrl!; return }
   const current = new AbortController(); controller = current
   onCleanup(() => current.abort())
-  if (variant === 'original') {
+  if (variant === 'original' && !props.fullOnly) {
     const small = peekCachedImage(getSessionToken() ?? '', `${id}/thumbnail`)
     if (small) source.value = URL.createObjectURL(small)
   }
@@ -35,7 +35,7 @@ watch(() => [imageKey.value, props.variant, visible.value, revision.value] as co
       : await catalogApi.externalImageBlob(props.imageUrl!, variant, current.signal, level, props.draftPermission)
     if (!current.signal.aborted) { revoke(); source.value = URL.createObjectURL(blob) }
   } catch (error) {
-    if (!current.signal.aborted && error instanceof ApiError && error.status === 503 && syncRetries < 6) {
+    if (!props.fullOnly && !current.signal.aborted && error instanceof ApiError && error.status === 503 && syncRetries < 6) {
       const timer = window.setTimeout(() => { if (!current.signal.aborted) revision.value++ }, 2000 * ++syncRetries)
       current.signal.addEventListener('abort', () => clearTimeout(timer), { once: true })
     } else if (!current.signal.aborted) { if (source.value) previewFailed.value = true; else failed.value = true }
@@ -80,7 +80,7 @@ onBeforeUnmount(() => {
       @click.stop="retry"
       @keydown.enter.stop.prevent="retry"
       @keydown.space.stop.prevent="retry"
-    >加载失败 · 重试</span>
+    >{{ fullOnly ? '高清图加载失败，点击重试' : '加载失败 · 重试' }}</span>
     <template v-else>图</template>
   </span>
   <img
@@ -100,6 +100,6 @@ onBeforeUnmount(() => {
     ref="host"
     class="catalog-image catalog-image--loading"
     role="status"
-    aria-label="图片加载中"
-  >…</span>
+    :aria-label="fullOnly ? '正在加载高清图' : '图片加载中'"
+  >{{ fullOnly ? '正在加载高清图…' : '…' }}</span>
 </template>

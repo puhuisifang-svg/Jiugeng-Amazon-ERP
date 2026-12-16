@@ -19,15 +19,20 @@ class WatchWorkbench {
     record EventEdit(Long version,boolean ignored,String reason){}
     record Product(String asin,String firstDetectedAt,boolean online,String source){}
     record Detail(WatchTypes.StoreView store,List<WatchTypes.RunView> runs,List<Product> products,List<Map<String,Object>> automaticProducts){}
+    @GetMapping("/today") @PreAuthorize("hasAuthority('watch.read')") @Transactional(readOnly=true)
+    List<WatchRepository.TodayCounts> today(){
+        var zone=java.time.ZoneId.of("Asia/Shanghai");
+        var day=java.time.LocalDate.now(zone);
+        return repository.today(day.atStartOfDay(zone).toInstant(),day.plusDays(1).atStartOfDay(zone).toInstant());
+    }
     @GetMapping("/stores/{id}") @PreAuthorize("hasAuthority('watch.read')")
     Detail detail(@PathVariable String id){
         var store=repository.store(id).orElseThrow(()->error(404,"店铺不存在"));
-        var runIds=jdbc.sql("SELECT id FROM watch_run WHERE store_id=:id ORDER BY completed_at DESC,id DESC LIMIT 100").param("id",id).query(String.class).list();
         var active=repository.baseline(id);
         var products=jdbc.sql("SELECT a.asin,MIN(r.completed_at) AS first_at FROM watch_snapshot_asin a JOIN watch_run r ON r.id=a.run_id WHERE r.store_id=:id AND r.decision='PROMOTED' GROUP BY a.asin ORDER BY first_at DESC,a.asin")
             .param("id",id).query((r,n)->new Product(r.getString("asin"),r.getTimestamp("first_at").toInstant().toString(),active.contains(r.getString("asin")),"MANUAL")).list();
         var automatic=jdbc.sql("SELECT provider,asin,title,image_url AS imageUrl,price,price_type AS priceType,rating,(SELECT MIN(history.first_at) FROM watch_presence history WHERE history.store_id=p.store_id AND history.asin=p.asin) AS firstAt,last_at AS lastAt,missing_count AS missingCount,missing_at AS missingAt FROM watch_presence p WHERE store_id=:id AND NOT EXISTS (SELECT 1 FROM watch_presence newer WHERE newer.store_id=p.store_id AND newer.asin=p.asin AND (newer.last_at>p.last_at OR (newer.last_at=p.last_at AND newer.provider>p.provider))) ORDER BY first_at DESC,asin").param("id",id).query().listOfRows();
-        return new Detail(store,runIds.stream().map(repository::run).toList(),products,automatic);
+        return new Detail(store,repository.recentRuns(id),products,automatic);
     }
     record CandidateRequest(String asin){}
     @PostMapping("/stores/{id}/candidates") @PreAuthorize("hasAuthority('watch.read') and hasAuthority('selection.write')")
@@ -40,7 +45,7 @@ class WatchWorkbench {
     @GetMapping("/stores/{id}/events") @PreAuthorize("hasAuthority('watch.read')")
     List<WatchTypes.EventView> events(@PathVariable String id){
         repository.store(id).orElseThrow(()->error(404,"店铺不存在"));
-        return repository.events().stream().filter(e->e.storeId().equals(id)).toList();
+        return repository.storeEvents(id);
     }
     @PutMapping("/stores/{id}") @PreAuthorize("hasAuthority('watch.write')")
     WatchTypes.StoreView edit(@PathVariable String id,@RequestBody StoreEdit in,@AuthenticationPrincipal AuthenticatedActor actor){

@@ -53,6 +53,14 @@ function trim() {
   let bytes = [...entries.values()].reduce((n,e) => n + (e.blob?.size ?? 0),0)
   for (const [key,e] of entries) if (e.blob && (e.expires <= Date.now() || bytes > MAX_BYTES || entries.size > MAX_ENTRIES)) { bytes -= e.blob.size; entries.delete(key) }
 }
+// An upload receipt already contains the bytes. It must not wait for a free download slot.
+export function seedUploadedThumbnail(session: string, id: string, blob: Blob) {
+  if (session !== scope) { clearImageCache(); scope = session }
+  const key = `${id}/thumbnail`
+  if (entries.has(key)) return
+  entries.set(key, { controller: new AbortController(), users: 0, blob, expires: Date.now() + TTL, promise: Promise.resolve(blob) })
+  trim()
+}
 export function cachedImage(session: string, key: string, loader: (signal: AbortSignal) => Promise<Blob>, signal?: AbortSignal, priority: ImagePriority = 'visible'): Promise<Blob> {
   if (signal?.aborted) return Promise.reject(new DOMException('Aborted','AbortError'))
   if (session !== scope) { clearImageCache(); scope = session }

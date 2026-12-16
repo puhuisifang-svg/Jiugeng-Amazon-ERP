@@ -145,14 +145,38 @@ class DashboardRepository {
                 .query(Long.class).single();
     }
 
-    Page<TodayShipment> todayPage(String keyword, TodayStatus status, LocalDate from, LocalDate to, int page, int size,String orderId,ShipmentType shipmentType) {
+    // Badges count open work across all pages, independent of temporary search filters.
+    private Workload workload(LocalDate today,String orderId) {
+        boolean pending=today==null;
+        String scheduled=pending ? "1=1" : "ship_date=:today";
+        String past=pending ? "1=0" : "ship_date<:today";
+        String table=pending ? "dashboard_pending_shipment" : "dashboard_today_shipment";
+        Query query=new Query(new StringBuilder("""
+            SELECT COUNT(CASE WHEN shipment_type='DOMESTIC' AND %1$s THEN 1 END),
+                   COUNT(CASE WHEN shipment_type='FBA' AND %1$s THEN 1 END),
+                   COUNT(CASE WHEN shipment_type='DOMESTIC' AND %2$s THEN 1 END),
+                   COUNT(CASE WHEN shipment_type='FBA' AND %2$s THEN 1 END)
+            FROM %3$s WHERE status=:status
+            """.formatted(scheduled,past,table)),new HashMap<>());
+        query.params.put("status",pending?"PENDING":"ACTIVE");
+        if (!pending) query.params.put("today",today);
+        filterOrder(query,orderId);
+        return jdbc.sql(query.sql.toString()).params(query.params)
+            .query((rs,n)->new Workload(rs.getLong(1),rs.getLong(2),rs.getLong(3),rs.getLong(4))).single();
+    }
+
+    Page<TodayShipment> todayPage(String keyword, TodayStatus status, LocalDate from, LocalDate to, int page, int size,String orderId,ShipmentType shipmentType, ShipmentPeriod period, LocalDate today) {
         Query query = filters(todaySelect(), "ship_date", keyword, status == null ? null : status.name(), from, to);
         filterOrder(query,orderId);
         if(shipmentType!=null){query.sql.append(" AND shipment_type=:shipmentType");query.params.put("shipmentType",shipmentType.name());}
+        if(period!=null){
+            query.sql.append(period==ShipmentPeriod.TODAY ? " AND ship_date=:today" : " AND ship_date<:today");
+            query.params.put("today",today);
+        }
         long total = count(query, "dashboard_today_shipment");
         query.sql.append(" ORDER BY ship_date DESC,latest_ship_at,product_code_snapshot,id LIMIT :limit OFFSET :offset");
         query.params.put("limit", size); query.params.put("offset", page * size);
-        return Page.of(jdbc.sql(query.sql.toString()).params(query.params).query(this::mapToday).list(), page, size, total);
+        return Page.of(jdbc.sql(query.sql.toString()).params(query.params).query(this::mapToday).list(), page, size, total).withWorkload(workload(today,orderId));
     }
 
     Page<PendingShipment> pendingShipmentPage(String keyword, PendingShipmentStatus status, LocalDate from, LocalDate to,
@@ -165,7 +189,7 @@ class DashboardRepository {
         long total = count(query, "dashboard_pending_shipment");
         query.sql.append(" ORDER BY created_at DESC,id LIMIT :limit OFFSET :offset");
         query.params.put("limit", size); query.params.put("offset", page * size);
-        return Page.of(jdbc.sql(query.sql.toString()).params(query.params).query(this::mapPendingShipment).list(), page, size, total);
+        return Page.of(jdbc.sql(query.sql.toString()).params(query.params).query(this::mapPendingShipment).list(), page, size, total).withWorkload(workload(null,orderId));
     }
 
     Page<PendingProduct> pendingProductPage(String keyword, PendingProductStatus status, LocalDate from, LocalDate to,
@@ -212,28 +236,28 @@ class DashboardRepository {
     }
 
     void insertToday(String id, ShipmentInput input, String productCode, String productName, String sourcePendingId,
-                     String actorId) {
+                     String actorId, String unit) {
         jdbc.sql("""
                 INSERT INTO dashboard_today_shipment (id,ship_date,product_id,product_code_snapshot,
                     product_name_snapshot,image_asset_id,quantity,quantity_unit,box_count,remark,latest_ship_at,
                     status,source_pending_shipment_id,created_by,updated_by,variant_id,customer_product_id,customer_snapshot)
-                VALUES (:id,:date,:productId,:code,:name,:image,:quantity,'SET',:boxes,:remark,:latest,'ACTIVE',
+                VALUES (:id,:date,:productId,:code,:name,:image,:quantity,:unit,:boxes,:remark,:latest,'ACTIVE',
                     :source,:actor,:actor,:variant,:customerProduct,:customerSnapshot)
                 """).param("id",id).param("date",input.date()).param("productId",input.productId())
                 .param("code",productCode).param("name",productName).param("image",input.imageId()).param("variant",input.variantId()).param("customerProduct",input.customerProductId()).param("customerSnapshot",customerJson(input.customerProduct()))
-                .param("quantity",input.quantity()).param("boxes",input.boxCount()).param("remark",input.remark())
+                .param("quantity",input.quantity()).param("unit",unit).param("boxes",input.boxCount()).param("remark",input.remark())
                 .param("latest",input.latestShipAt()).param("source",sourcePendingId).param("actor",actorId).update();
     }
 
-    int updateToday(String id, ShipmentInput input, String code, String name, long version, String actorId) {
+    int updateToday(String id, ShipmentInput input, String code, String name, long version, String actorId, String unit) {
         return jdbc.sql("""
                 UPDATE dashboard_today_shipment SET ship_date=:date,product_id=:productId,
-                    product_code_snapshot=:code,product_name_snapshot=:name,image_asset_id=:image,quantity=:quantity,variant_id=:variant,customer_product_id=:customerProduct,customer_snapshot=:customerSnapshot,
+                    product_code_snapshot=:code,product_name_snapshot=:name,image_asset_id=:image,quantity=:quantity,quantity_unit=:unit,variant_id=:variant,customer_product_id=:customerProduct,customer_snapshot=:customerSnapshot,
                     box_count=:boxes,remark=:remark,latest_ship_at=:latest,updated_by=:actor,
                     updated_at=CURRENT_TIMESTAMP,version=version+1
                 WHERE id=:id AND version=:version AND status='ACTIVE'
                 """).param("date",input.date()).param("productId",input.productId()).param("code",code).param("name",name)
-                .param("image",input.imageId()).param("quantity",input.quantity()).param("boxes",input.boxCount()).param("variant",input.variantId()).param("customerProduct",input.customerProductId()).param("customerSnapshot",customerJson(input.customerProduct()))
+                .param("image",input.imageId()).param("quantity",input.quantity()).param("unit",unit).param("boxes",input.boxCount()).param("variant",input.variantId()).param("customerProduct",input.customerProductId()).param("customerSnapshot",customerJson(input.customerProduct()))
                 .param("remark",input.remark()).param("latest",input.latestShipAt()).param("actor",actorId)
                 .param("id",id).param("version",version).update();
     }
@@ -247,28 +271,28 @@ class DashboardRepository {
                 .param("version",version).update();
     }
 
-    void insertPendingShipment(String id, ShipmentInput input, String productCode, String productName, String actorId) {
+    void insertPendingShipment(String id, ShipmentInput input, String productCode, String productName, String actorId, String unit) {
         jdbc.sql("""
                 INSERT INTO dashboard_pending_shipment (id,planned_ship_date,product_id,product_code_snapshot,
                     product_name_snapshot,image_asset_id,quantity,quantity_unit,box_count,remark,latest_ship_at,
                     status,created_by,updated_by,variant_id,customer_product_id,customer_snapshot)
-                VALUES (:id,:date,:productId,:code,:name,:image,:quantity,'SET',:boxes,:remark,:latest,'PENDING',
+                VALUES (:id,:date,:productId,:code,:name,:image,:quantity,:unit,:boxes,:remark,:latest,'PENDING',
                     :actor,:actor,:variant,:customerProduct,:customerSnapshot)
                 """).param("id",id).param("date",input.date()).param("productId",input.productId())
                 .param("code",productCode).param("name",productName).param("image",input.imageId()).param("variant",input.variantId()).param("customerProduct",input.customerProductId()).param("customerSnapshot",customerJson(input.customerProduct()))
-                .param("quantity",input.quantity()).param("boxes",input.boxCount()).param("remark",input.remark())
+                .param("quantity",input.quantity()).param("unit",unit).param("boxes",input.boxCount()).param("remark",input.remark())
                 .param("latest",input.latestShipAt()).param("actor",actorId).update();
     }
 
-    int updatePendingShipment(String id, ShipmentInput input, String code, String name, long version, String actorId) {
+    int updatePendingShipment(String id, ShipmentInput input, String code, String name, long version, String actorId, String unit) {
         return jdbc.sql("""
                 UPDATE dashboard_pending_shipment SET planned_ship_date=:date,product_id=:productId,
-                    product_code_snapshot=:code,product_name_snapshot=:name,image_asset_id=:image,quantity=:quantity,variant_id=:variant,customer_product_id=:customerProduct,customer_snapshot=:customerSnapshot,
+                    product_code_snapshot=:code,product_name_snapshot=:name,image_asset_id=:image,quantity=:quantity,quantity_unit=:unit,variant_id=:variant,customer_product_id=:customerProduct,customer_snapshot=:customerSnapshot,
                     box_count=:boxes,remark=:remark,latest_ship_at=:latest,updated_by=:actor,
                     updated_at=CURRENT_TIMESTAMP,version=version+1
                 WHERE id=:id AND version=:version AND status='PENDING'
                 """).param("date",input.date()).param("productId",input.productId()).param("code",code).param("name",name)
-                .param("image",input.imageId()).param("quantity",input.quantity()).param("boxes",input.boxCount()).param("variant",input.variantId()).param("customerProduct",input.customerProductId()).param("customerSnapshot",customerJson(input.customerProduct()))
+                .param("image",input.imageId()).param("quantity",input.quantity()).param("unit",unit).param("boxes",input.boxCount()).param("variant",input.variantId()).param("customerProduct",input.customerProductId()).param("customerSnapshot",customerJson(input.customerProduct()))
                 .param("remark",input.remark()).param("latest",input.latestShipAt()).param("actor",actorId)
                 .param("id",id).param("version",version).update();
     }
@@ -345,10 +369,35 @@ class DashboardRepository {
                 .param("type",command.resourceType()).param("resource",command.resourceId()).update();
     }
 
+    private String containsPattern(String value) {
+        return "%"+value.toUpperCase(java.util.Locale.ROOT).replace("!","!!").replace("%","!%").replace("_","!_")+"%";
+    }
     private Query filters(String select, String dateColumn, String keyword, String status, LocalDate from, LocalDate to) {
         StringBuilder sql = new StringBuilder(select).append(" WHERE 1=1");
         Map<String,Object> params = new HashMap<>();
-        if (keyword != null) { sql.append(" AND (UPPER(product_code_snapshot) LIKE :keyword OR UPPER(product_name_snapshot) LIKE :keyword OR UPPER(COALESCE(customer_snapshot,'')) LIKE :keyword OR UPPER(COALESCE(remark,'')) LIKE :keyword OR UPPER(COALESCE(fba_line,'')) LIKE :keyword OR fba_batch_id IN (SELECT id FROM dashboard_fba_batch WHERE UPPER(name) LIKE :keyword OR UPPER(details) LIKE :keyword))"); params.put("keyword","%"+keyword.toUpperCase(java.util.Locale.ROOT)+"%"); }
+        if (keyword != null) {
+            // A line may override its batch logistics. Only search the fallback when displayed.
+            sql.append(" ").append("""
+                AND (UPPER(product_code_snapshot) LIKE :keyword ESCAPE '!'
+                  OR UPPER(product_name_snapshot) LIKE :keyword ESCAPE '!'
+                  OR UPPER(COALESCE(remark,'')) LIKE :keyword ESCAPE '!'
+                  OR UPPER(COALESCE(customer_snapshot,'')) LIKE :jsonKeyword ESCAPE '!'
+                  OR UPPER(COALESCE(fba_line,'')) LIKE :jsonKeyword ESCAPE '!'
+                  OR (fba_batch_id IS NOT NULL AND NOT REGEXP_LIKE(COALESCE(fba_line,''),:override)
+                      AND fba_batch_id IN (SELECT id FROM dashboard_fba_batch
+                          WHERE UPPER(name) LIKE :keyword ESCAPE '!' OR UPPER(details) LIKE :jsonKeyword ESCAPE '!'))
+                """);
+            params.put("keyword",containsPattern(keyword));
+            String encoded=json(keyword);
+            params.put("jsonKeyword",containsPattern(encoded.substring(1,encoded.length()-1)));
+            params.put("override","\"details\"\\s*:\\s*[{]");
+            var matchingIds=orders.matchingAllocationIds(keyword);
+            if (!matchingIds.isEmpty()) {
+                sql.append(" OR order_allocation_id IN (:matchingIds)");
+                params.put("matchingIds",matchingIds);
+            }
+            sql.append(")");
+        }
         if (status != null) { sql.append(" AND status=:status"); params.put("status",status); }
         if (from != null) { sql.append(" AND ").append(dateColumn).append(">=:fromDate"); params.put("fromDate",from); }
         if (to != null) { sql.append(" AND ").append(dateColumn).append("<=:toDate"); params.put("toDate",to); }
@@ -384,8 +433,8 @@ class DashboardRepository {
     }
     void shipmentContext(String table,String id,ShipmentInput input){
         if(!java.util.Set.of("dashboard_today_shipment","dashboard_pending_shipment").contains(table))throw new IllegalArgumentException();
-        jdbc.sql("UPDATE "+table+" SET shipment_type=:type,fba_batch_id=:batch,fba_line=:line WHERE id=:id")
-            .param("type",input.shipmentType().name()).param("batch",input.fba()==null?null:input.fba().batchId()).param("line",json(input.fba())).param("id",id).update();
+        jdbc.sql("UPDATE "+table+" SET shipment_type=:type,fba_batch_id=:batch,fba_line=:line,remark_format=:format WHERE id=:id")
+            .param("type",input.shipmentType().name()).param("batch",input.fba()==null?null:input.fba().batchId()).param("line",json(input.fba())).param("format",input.remarkFormat()).param("id",id).update();
     }
     private TodayShipment mapToday(ResultSet rs,int n)throws SQLException { return new TodayShipment(rs.getString("id"),
             rs.getDate("ship_date").toLocalDate(),rs.getString("product_id"),rs.getString("product_code_snapshot"),
@@ -393,14 +442,14 @@ class DashboardRepository {
             rs.getString("quantity_unit"),rs.getInt("box_count"),rs.getString("remark"),instant(rs,"latest_ship_at"),
             TodayStatus.valueOf(rs.getString("status")),rs.getString("source_pending_shipment_id"),rs.getLong("version"),
             rs.getString("created_by"),rs.getString("updated_by"),rs.getString("archived_by"),nullableInstant(rs,"archived_at"),
-            rs.getString("archive_reason"),instant(rs,"created_at"),instant(rs,"updated_at"),rs.getString("variant_id"),customerSnapshot(rs.getString("customer_snapshot")),presentation(rs,"product_name_snapshot"),orderAllocation(rs.getString("order_allocation_id")),ShipmentType.valueOf(rs.getString("shipment_type")),fba(rs)); }
+            rs.getString("archive_reason"),instant(rs,"created_at"),instant(rs,"updated_at"),rs.getString("variant_id"),customerSnapshot(rs.getString("customer_snapshot")),presentation(rs,"product_name_snapshot"),orderAllocation(rs.getString("order_allocation_id")),ShipmentType.valueOf(rs.getString("shipment_type")),fba(rs),rs.getString("remark_format")); }
     private PendingShipment mapPendingShipment(ResultSet rs,int n)throws SQLException { return new PendingShipment(rs.getString("id"),
             rs.getDate("planned_ship_date").toLocalDate(),rs.getString("product_id"),rs.getString("product_code_snapshot"),
             rs.getString("product_name_snapshot"),rs.getString("image_asset_id"),rs.getBigDecimal("quantity"),
             rs.getString("quantity_unit"),rs.getInt("box_count"),rs.getString("remark"),instant(rs,"latest_ship_at"),
             PendingShipmentStatus.valueOf(rs.getString("status")),rs.getLong("version"),rs.getString("created_by"),
             rs.getString("updated_by"),rs.getString("archived_by"),nullableInstant(rs,"archived_at"),rs.getString("archive_reason"),
-            instant(rs,"created_at"),instant(rs,"updated_at"),rs.getString("variant_id"),customerSnapshot(rs.getString("customer_snapshot")),presentation(rs,"product_name_snapshot"),orderAllocation(rs.getString("order_allocation_id")),ShipmentType.valueOf(rs.getString("shipment_type")),fba(rs)); }
+            instant(rs,"created_at"),instant(rs,"updated_at"),rs.getString("variant_id"),customerSnapshot(rs.getString("customer_snapshot")),presentation(rs,"product_name_snapshot"),orderAllocation(rs.getString("order_allocation_id")),ShipmentType.valueOf(rs.getString("shipment_type")),fba(rs),rs.getString("remark_format")); }
     private PendingProduct mapPendingProduct(ResultSet rs,int n)throws SQLException { return new PendingProduct(rs.getString("id"),
             rs.getString("product_name"),rs.getString("image_asset_id"),rs.getInt("expected_quantity"),
             rs.getString("quantity_unit"),rs.getString("remark"),rs.getDate("expected_completion_date").toLocalDate(),

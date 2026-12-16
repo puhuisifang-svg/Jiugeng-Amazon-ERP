@@ -117,12 +117,13 @@ onMounted(reload);onBeforeUnmount(()=>seq++);defineExpose({reload})
                       {{ waybill.trackingNumber }}
                     </button>
                     <PurchaseItemImage
-                      v-else-if="waybill.imageId"
+                      v-if="waybill.imageId"
+                      waybill
                       :image-asset-id="waybill.imageId"
                       alt="运单"
                       label="图片运单"
                     />
-                    <small v-else>未提供运单资料</small>
+                    <small v-if="!waybill.trackingNumber&&!waybill.imageId">未提供运单资料</small>
                   </div>
                   <small v-if="!purchaseWaybills(order,shipments[order.id]).length">{{ logisticsError || '尚未登记运单' }}</small>
                 </td><td

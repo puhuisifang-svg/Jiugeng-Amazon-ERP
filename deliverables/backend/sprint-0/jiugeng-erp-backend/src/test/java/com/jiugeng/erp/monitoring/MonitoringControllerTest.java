@@ -29,6 +29,21 @@ class MonitoringControllerTest {
     @Autowired org.springframework.transaction.support.TransactionTemplate tx;
     @BeforeEach void clean(){jdbc.update("DELETE FROM monitor_snapshot");jdbc.update("DELETE FROM monitor_target");jdbc.update("DELETE FROM monitor_request");jdbc.update("DELETE FROM monitor_preference");}
 
+    @Test void pageAndSearchKeepExactFiltersAndOptionalSnapshotHistory()throws Exception {
+        String token=login("SELECTION"),id=create(token,"B0TEST0001");
+        snapshot(token,id,0,"2026-01-01T00:00:00Z","COMPLETE",fields("Blue Camera",10),"MANUAL");
+        jdbc.update("UPDATE monitor_target SET tags_json=?,owner_name=? WHERE id=?",json(List.of("New")),"Owner",id);
+        mvc.perform(get(ROOT).header("Authorization",token).param("q",",，,")).andExpect(status().isOk()).andExpect(jsonPath("$.total").value(0));
+        mvc.perform(get(ROOT).header("Authorization",token).param("q","b0test0001").param("page","1"))
+            .andExpect(jsonPath("$.total").value(1)).andExpect(jsonPath("$.items.length()").value(0));
+        mvc.perform(get(ROOT).header("Authorization",token).param("searchBy","TITLE").param("q","CAMera").param("tag","New").param("owner","Owner"))
+            .andExpect(jsonPath("$.items[0].id").value(id)).andExpect(jsonPath("$.total").value(1));
+        mvc.perform(get(ROOT).header("Authorization",token).param("tag","new")).andExpect(jsonPath("$.total").value(0));
+        mvc.perform(get(ROOT+"/"+id).header("Authorization",token)).andExpect(jsonPath("$.snapshots.length()").value(1));
+        mvc.perform(get(ROOT+"/"+id).header("Authorization",token).param("includeSnapshots","false"))
+            .andExpect(jsonPath("$.snapshots.length()").value(0)).andExpect(jsonPath("$.target.id").value(id));
+    }
+
     @Test void manualFieldsRemoveRestoreAndVersionConflicts()throws Exception {
         String token=login("SELECTION"),id=create(token,"B0TEST0001");
         mvc.perform(put(ROOT+"/"+id).contentType(MediaType.APPLICATION_JSON).content("{}" )).andExpect(status().isUnauthorized());

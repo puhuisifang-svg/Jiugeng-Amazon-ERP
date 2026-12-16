@@ -74,6 +74,22 @@ public class CollectionService {
         return next;
     }
     List<Map<String,Object>> targetStatus(String kind){return jdbc.sql("SELECT s.target_id AS targetId,s.next_at AS nextAt,s.enabled,j.status,j.reason,j.created_at AS createdAt FROM collection_schedule s LEFT JOIN collection_job j ON j.id=(SELECT j2.id FROM collection_job j2 WHERE j2.schedule_id=s.id ORDER BY j2.created_at DESC,j2.id DESC LIMIT 1) WHERE s.kind=:kind").param("kind",kind).query().listOfRows();}
+    record TargetState(String targetId,String jobId,String status,String reason,Instant createdAt) {}
+
+    // Jobs change status in place. A creation-time cursor alone loses late completions.
+    List<TargetState> targetChanges(String kind,Set<String> targets,Set<String> known) {
+        if(targets.isEmpty())return List.of();
+        return jdbc.sql("""
+            SELECT s.target_id,j.id,j.status,j.reason,j.created_at
+            FROM collection_schedule s JOIN collection_job j ON j.id=(
+                SELECT recent.id FROM collection_job recent WHERE recent.schedule_id=s.id
+                ORDER BY recent.created_at DESC,recent.id DESC LIMIT 1)
+            WHERE s.kind=:kind AND s.target_id IN (:targets)
+            """).param("kind",kind).param("targets",targets)
+            .query((r,n)->new TargetState(r.getString(1),r.getString(2),r.getString(3),r.getString(4),r.getTimestamp(5).toInstant()))
+            .list().stream().filter(row->Set.of("QUEUED","RUNNING","RETRY").contains(row.status())
+                || !known.contains(row.jobId()+":"+row.status())).toList();
+    }
     /** Called periodically; network collection happens outside transactions. Leases are fenced at result commit. */
     public void tick(){
         tx.executeWithoutResult(s->{lock();Instant now=Instant.now();

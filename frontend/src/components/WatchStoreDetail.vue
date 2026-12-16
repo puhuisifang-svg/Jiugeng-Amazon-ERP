@@ -7,7 +7,7 @@ import { createRequestId } from '@/utils/requestId'
 import { vSingleSelect } from '@/directives/singleSelect'
 import ProductImagePreview from './ProductImagePreview.vue'
 import DatePicker from '@/components/DatePicker.vue'
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import { useCollectionStatus } from '@/composables/useCollectionStatus'
 import { isNovel, noveltyStatus, noveltyLabel } from '@/composables/watchNovelty'
@@ -27,12 +27,11 @@ const candidateWritable=computed(()=>session.canAccess(['watch.read','selection.
 const emit=defineEmits<{close:[];changed:[]}>()
 interface Product {provider:string;asin:string;title:string;firstAt:string;lastAt:string;missingCount:number;missingAt:string|null;imageUrl?:string;price?:number;priceType?:string;rating?:string;event?:WatchEventDto}
 interface Detail {automaticProducts:Product[]}
-const detail=ref<Detail>(), events=ref<WatchEventDto[]>([]), dialog=ref<HTMLDialogElement>(), timing=ref<InstanceType<typeof StoreTimingForm>>()
+const detail=shallowRef<Detail>(), events=shallowRef<WatchEventDto[]>([]), dialog=ref<HTMLDialogElement>(), timing=ref<InstanceType<typeof StoreTimingForm>>()
 const error=ref(''), eventError=ref(''), busy=ref(false), loading=ref(false), tab=ref('online'), q=ref(''), page=ref(1), size=ref(20), unsaved=ref(false), notice=ref(''), settingsVisited=ref(false)
 const judgement=ref('NOVEL')
 const applied=ref({q:'',from:'',to:'',judgement:'NOVEL'})
 const isRecord=computed(()=>['new','novelty'].includes(tab.value))
-const novelty=useCollectionStatus('WATCH_NOVELTY',()=>{if(props.store)void loadEvents(props.store.id,request)})
 const filters=computed(()=>isRecord.value?applied.value:{q:q.value,from:from.value,to:to.value,judgement:judgement.value})
 function search(){if(invalidRange.value)return;applied.value={q:q.value.trim(),from:from.value,to:to.value,judgement:judgement.value};page.value=1;chosen.value=[]}
 const chosen=ref<string[]>([]), from=ref(''), to=ref(''), version=ref(0)
@@ -42,11 +41,39 @@ function date(value:string){return beijingDateTime(value)}
 const today=()=>day(new Date().toISOString())
 function todayRange(){from.value=today();to.value=today()}
 const online=computed(()=>detail.value?.automaticProducts.filter(p=>p.missingCount<2)??[])
-const todayCount=computed(()=>events.value.filter(e=>day(e.detectedAt)===today()).length)
-const novelTodayCount=computed(()=>events.value.filter(e=>day(e.detectedAt)===today()&&isNovel(e)).length)
-const sourceProducts=computed<Product[]>(()=>isRecord.value?events.value.map(e=>({...detail.value?.automaticProducts.find(p=>p.asin===e.asin),event:e,provider:'event',asin:e.asin,title:e.title??e.asin,firstAt:e.detectedAt,lastAt:detail.value?.automaticProducts.find(p=>p.asin===e.asin)?.lastAt??e.detectedAt,missingCount:0,missingAt:null})):detail.value?.automaticProducts??[])
+const eventDays = computed(() => new Map(events.value.map(e => [e, day(e.detectedAt)])))
+const todayEvents = computed(() => {
+ const date = today()
+ return events.value.filter(e => eventDays.value.get(e) === date)
+})
+const todayCount = computed(() => todayEvents.value.length)
+const novelTodayCount = computed(() => todayEvents.value.filter(isNovel).length)
+const sourceProducts = computed<Product[]>(() => {
+ const products = detail.value?.automaticProducts ?? []
+ if (!isRecord.value) return products
+ const byAsin = new Map<string, Product>()
+ for (const product of products) if (!byAsin.has(product.asin)) byAsin.set(product.asin, product)
+ return events.value.map(e => {
+  const product = byAsin.get(e.asin)
+  return { ...product, event: e, provider: 'event', asin: e.asin, title: e.title ?? e.asin,
+   firstAt: e.detectedAt, lastAt: product?.lastAt ?? e.detectedAt, missingCount: 0, missingAt: null }
+ })
+})
 const invalidRange=computed(()=>!!from.value&&!!to.value&&from.value>to.value)
-const auto=computed(()=>(!!filters.value.from&&!!filters.value.to&&filters.value.from>filters.value.to)?[]:sourceProducts.value.filter(p=>(isRecord.value||(tab.value==='missing'?p.missingCount>=2:p.missingCount<2))&&(tab.value!=='novelty'||!!p.event&&(filters.value.judgement==='ALL'||(filters.value.judgement==='NOVEL'?isNovel(p.event):noveltyStatus(p.event)===filters.value.judgement)))&&(!filters.value.q||p.asin.includes(filters.value.q.toUpperCase())||p.title.toLowerCase().includes(filters.value.q.toLowerCase()))&&(!filters.value.from||day(p.firstAt)>=filters.value.from)&&(!filters.value.to||day(p.firstAt)<=filters.value.to)))
+const auto = computed(() => {
+ const { q, from, to, judgement } = filters.value
+ if (from && to && from > to) return []
+ const asin = q.toUpperCase(), title = q.toLowerCase()
+ return sourceProducts.value.filter(p => {
+  if (!isRecord.value && (tab.value === 'missing' ? p.missingCount < 2 : p.missingCount >= 2)) return false
+  if (tab.value === 'novelty' && (!p.event || (judgement !== 'ALL' &&
+    !(judgement === 'NOVEL' ? isNovel(p.event) : noveltyStatus(p.event) === judgement)))) return false
+  if (q && !p.asin.includes(asin) && !p.title.toLowerCase().includes(title)) return false
+  if (!from && !to) return true
+  const first = p.event ? eventDays.value.get(p.event)! : day(p.firstAt)
+  return (!from || first >= from) && (!to || first <= to)
+ })
+})
 const total=computed(()=>auto.value.length)
 const dirty=computed(()=>JSON.stringify(draft.value)!==baseline.value||!!timing.value?.dirty)
 const locked=computed(()=>busy.value||!!timing.value?.busy)
@@ -55,15 +82,32 @@ function switchTab(id:string){tab.value=id;if(id==='settings')settingsVisited.va
 watch([q,tab,size,from,to],()=>{page.value=1;chosen.value=[]})
 watch(page,()=>{chosen.value=[]})
 watch(()=>props.newProducts,value=>{if(value!==undefined){events.value=value;switchTab(props.initialTab==='novelty'?'novelty':'new')}})
-let request=0
-async function loadEvents(id:string,current:number){try{const result=await apiRequest<WatchEventDto[]>(`/v1/watch/stores/${id}/events`);if(current===request&&Array.isArray(result))events.value=result}catch(e){if(current===request)eventError.value=e instanceof Error?e.message:'上架记录加载失败'}}
+let request = 0, eventSerial = 0
+const novelty = useCollectionStatus('WATCH_NOVELTY', () => {
+ if (props.store) void loadEvents(props.store.id, request)
+}, undefined, () => isRecord.value ? visible.value.flatMap(p => p.event?.id ? [p.event.id] : []) : [])
+async function loadEvents(id: string, current: number) {
+ const serial = ++eventSerial
+ try {
+  const result = await apiRequest<WatchEventDto[]>(`/v1/watch/stores/${id}/events`)
+  if (current !== request || serial !== eventSerial || !Array.isArray(result)) return
+  events.value = result
+  eventError.value = ''
+ } catch (e) {
+  if (current === request && serial === eventSerial) eventError.value = e instanceof Error ? e.message : '上架记录加载失败'
+ }
+}
+onBeforeUnmount(() => { request++ })
 watch(()=>props.store,async value=>{
+ const current = ++request
  if(!value)return
- const current=++request;detail.value=undefined;events.value=props.newProducts??[];error.value='';eventError.value='';notice.value='';settingsVisited.value=false;chosen.value=[];page.value=1;switchTab(props.initialTab??(props.newProducts===undefined?'online':'new'))
+ detail.value=undefined;events.value=props.newProducts??[];error.value='';eventError.value='';notice.value='';settingsVisited.value=false;chosen.value=[];page.value=1;switchTab(props.initialTab??(props.newProducts===undefined?'online':'new'))
  version.value=value.version??0;draft.value={name:value.storeName,owner:value.owner??'',remark:value.remark??'',enabled:value.status==='ACTIVE'};baseline.value=JSON.stringify(draft.value)
- await nextTick();dialog.value?.showModal();loading.value=true
- try{const result=await apiRequest<Detail>(`/v1/watch/stores/${value.id}`);if(current===request)detail.value=result;await loadEvents(value.id,current)}catch(e){if(current===request)error.value=e instanceof Error?e.message:'店铺详情加载失败'}finally{if(current===request)loading.value=false}
-})
+ await nextTick()
+ if (current !== request) return
+ dialog.value?.showModal();loading.value=true
+ try{const result=await apiRequest<Detail>(`/v1/watch/stores/${value.id}`);if(current!==request)return;detail.value=result;await loadEvents(value.id,current)}catch(e){if(current===request)error.value=e instanceof Error?e.message:'店铺详情加载失败'}finally{if(current===request)loading.value=false}
+}, { immediate: true })
 onBeforeRouteLeave(()=>{if(props.store&&locked.value)return false;if(props.store&&dirty.value){unsaved.value=true;return false}return true})
 function close(){if(locked.value)return;if(dirty.value)unsaved.value=true;else discard()}
 function discard(){request++;unsaved.value=false;dialog.value?.close();emit('close')}
@@ -79,7 +123,7 @@ async function retryNovelty(event:WatchEventDto){if(!props.writable||locked.valu
 async function markNovelty(event:WatchEventDto,action:string){
  if(!props.writable||locked.value||!await confirmAction(action==='RESET'?'撤销人工标记，恢复自动判定？':action==='EXCLUDED'?'将此商品排除出新品统计？上架记录会保留。':'确认此商品为新品？该人工判断会计入首次发现当天的新品统计。'))return
  busy.value=true;error.value=''
- try{const result=await apiRequest<WatchEventDto>(`/v1/watch/events/${event.id}/novelty`,{method:'PUT',body:JSON.stringify({version:event.noveltyVersion??0,action})});events.value=events.value.map(e=>e.id===result.id?result:e);notice.value='新品标记已保存';emit('changed')}catch(e){error.value=e instanceof Error?e.message:'保存失败'}finally{busy.value=false}
+ try{const result=await apiRequest<WatchEventDto>(`/v1/watch/events/${event.id}/novelty`,{method:'PUT',body:JSON.stringify({version:event.noveltyVersion??0,action})});eventSerial++;events.value=events.value.map(e=>e.id===result.id?result:e);notice.value='新品标记已保存';emit('changed')}catch(e){error.value=e instanceof Error?e.message:'保存失败'}finally{busy.value=false}
 }
 </script>
 <template>

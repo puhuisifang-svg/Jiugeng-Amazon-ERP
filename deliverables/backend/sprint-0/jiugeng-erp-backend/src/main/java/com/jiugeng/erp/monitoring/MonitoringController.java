@@ -32,7 +32,8 @@ class MonitoringController {
     @GetMapping("/preferences") Preferences preferences(@AuthenticationPrincipal AuthenticatedActor actor) { return service.preferences(actor.userId()); }
     @PutMapping("/preferences") Preferences preferences(@RequestBody ColumnInput input, @AuthenticationPrincipal AuthenticatedActor actor) { return service.columns(actor.userId(), input.columns()); }
     @PutMapping("/{id}") @PreAuthorize("hasAuthority('monitoring.write')") Target edit(@PathVariable String id,@RequestBody EditInput input){return service.edit(id,input);}
-    @GetMapping("/{id}") Detail detail(@PathVariable String id, @AuthenticationPrincipal AuthenticatedActor actor) { return service.detail(id, actor.userId()); }
+    @GetMapping("/{id}") Detail detail(@PathVariable String id,@RequestParam(defaultValue="true") boolean includeSnapshots,
+            @AuthenticationPrincipal AuthenticatedActor actor) { return service.detail(id, actor.userId(),includeSnapshots); }
     @PutMapping("/{id}/follow") Preferences follow(@PathVariable String id, @RequestBody FollowInput input, @AuthenticationPrincipal AuthenticatedActor actor) { return service.follow(id, actor.userId(), input.followed()); }
     @GetMapping("/{id}/snapshots") Page<Snapshot> snapshots(@PathVariable String id, @RequestParam(defaultValue="0") int page, @RequestParam(defaultValue="20") int size) { return service.history(id, page, size); }
     @PostMapping("/{id}/snapshots") @PreAuthorize("hasAuthority('monitoring.write')") Snapshot snapshot(@PathVariable String id, @RequestBody SnapshotInput input) { return service.snapshot(id, input); }

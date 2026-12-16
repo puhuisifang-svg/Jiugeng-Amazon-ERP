@@ -30,6 +30,13 @@ class CatalogImageVariants {
         for(String id:ids)generate(id);
         remaining.set(jdbc.sql("SELECT COUNT(*) FROM catalog_image_asset a LEFT JOIN catalog_image_variant v ON v.asset_id=a.id WHERE v.storage_key IS NULL").query(Long.class).single());
     }
+    // The upload already produced the required 320px waybill thumbnail. Its lifetime
+    // is owned by the asset, including transaction rollback and orphan cleanup.
+    void useStoredThumbnail(String id,CatalogImageStore.StoredImage stored) {
+        jdbc.sql("INSERT INTO catalog_image_variant(asset_id,storage_key,media_type,etag) VALUES(:id,:key,:type,:etag)")
+            .param("id",id).param("key",stored.thumbnailKey()).param("type",stored.thumbnailMediaType())
+            .param("etag",stored.thumbnailSha256()).update();
+    }
     void generate(String id){
         try{jdbc.sql("INSERT INTO catalog_image_variant(asset_id,next_attempt_at) VALUES(:id,:now)").param("id",id).param("now",Instant.now()).update();}
         catch(org.springframework.dao.DuplicateKeyException ignored){}
@@ -56,5 +63,8 @@ class CatalogImageVariants {
             metrics.counter("catalog.image.backfill","result","failure").increment();
         }
     }
-    void delete(String id)throws java.io.IOException{var v=find(id);if(v!=null)store.delete(v.key());}
+    void deleteSeparateThumbnail(CatalogImageRepository.Asset image)throws java.io.IOException{
+        var variant=find(image.id());
+        if(variant!=null && !variant.key().equals(image.thumbnailKey())) store.delete(variant.key());
+    }
 }

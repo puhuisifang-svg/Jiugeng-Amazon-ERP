@@ -12,6 +12,15 @@ import org.springframework.transaction.annotation.Transactional;
 class OrderFulfillmentService implements OrderFulfillment {
     private final CustomerOrderService orders; private final JdbcClient jdbc;
     OrderFulfillmentService(CustomerOrderService orders,JdbcClient jdbc) {this.orders=orders;this.jdbc=jdbc;}
+    @Override @Transactional(readOnly=true)
+    public List<String> matchingAllocationIds(String keyword) {
+        String pattern = "%" + keyword.toUpperCase(Locale.ROOT).replace("!","!!").replace("%","!%").replace("_","!_") + "%";
+        return jdbc.sql("""
+            SELECT a.id FROM customer_order_allocation a JOIN customer_order o ON o.id=a.order_id
+            WHERE o.deleted=FALSE AND (UPPER(o.order_number) LIKE :pattern ESCAPE '!'
+                OR UPPER(o.external_number) LIKE :pattern ESCAPE '!')
+            """).param("pattern",pattern).query(String.class).list();
+    }
     @Override @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public List<Allocation> reserve(String orderId,Request request,String key,AuthenticatedActor actor) {
         if(key==null||!key.matches("[A-Za-z0-9._:-]{1,128}"))throw invalid("请求标识无效");

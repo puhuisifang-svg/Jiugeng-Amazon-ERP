@@ -11,14 +11,15 @@ import PurchaseItemImage from './PurchaseItemImage.vue'
 import TableViewport from './TableViewport.vue'
 import {purchaseManagementApi as api,type PurchaseShipment,type ShipmentInput} from '@/api/purchaseManagement'
 import {purchaseApi,type PurchaseOrder} from '@/api/purchases'
-import {catalogApi} from '@/api/catalog'
+import {useWaybillUpload} from '@/ui/useWaybillUpload'
 import {readPurchasePending,writePurchasePending} from '@/ui/purchasePending'
 import {ApiError} from '@/api/client'
 import {beijingDate} from '@/utils/dateTime'
 const props=defineProps<{id:string;writable:boolean}>(),emit=defineEmits<{close:[]}>()
 interface PendingShipment extends ShipmentInput {shipmentId?:string;shipmentVersion?:number}
-const dialog=ref<InstanceType<typeof AccessDialog>>(),order=ref<PurchaseOrder>(),rows=ref<PurchaseShipment[]>([]),loading=ref(false),error=ref(''),busy=ref(false),uploading=ref(false),adding=ref(false),copied=ref(''),editingId=ref(''),initial=ref(''),quantities=reactive<Record<string,number|''>>({}),pending=ref<PendingShipment|undefined>(readPurchasePending('shipment',props.id))
+const dialog=ref<InstanceType<typeof AccessDialog>>(),order=ref<PurchaseOrder>(),rows=ref<PurchaseShipment[]>([]),loading=ref(false),error=ref(''),busy=ref(false),adding=ref(false),copied=ref(''),editingId=ref(''),initial=ref(''),quantities=reactive<Record<string,number|''>>({}),pending=ref<PendingShipment|undefined>(readPurchasePending('shipment',props.id))
 const form=reactive({carrier:'',trackingNumber:'',imageId:null as string|null,shippedOn:beijingDate(),packageCount:1,remark:''})
+const {upload,uploading,localUrl}=useWaybillUpload(()=>form.imageId,id=>{form.imageId=id})
 const snapshot=()=>JSON.stringify({form,quantities})
 const dirty=computed(()=>adding.value&&snapshot()!==initial.value),locked=computed(()=>busy.value||uploading.value||!!pending.value)
 const canAdd=computed(()=>props.writable&&!!order.value&&['SUBMITTED','PARTIALLY_RECEIVED'].includes(order.value.status))
@@ -34,7 +35,6 @@ function fillRemaining(){if(locked.value)return;order.value?.lines.forEach(line=
 async function cancelAdding(){if(locked.value)return;if(dirty.value&&!await confirmAction('本次填写的运单信息尚未保存。',{unsaved:true}))return;adding.value=false;clearDraft()}
 let alive=true
 async function load(){loading.value=true;error.value='';try{const [o,r]=await Promise.all([purchaseApi.order(props.id),api.shipments(props.id)]);if(alive){order.value=o;rows.value=r}}catch(e){error.value=e instanceof Error?e.message:'读取失败'}finally{loading.value=false}}
-async function upload(file:File){uploading.value=true;try{const r=await catalogApi.uploadImage('PURCHASE_WAYBILL',file);if(alive)form.imageId=r.id}finally{uploading.value=false}}
 async function save(){if(!order.value||busy.value||uploading.value||!props.writable)return;error.value='';if(!pending.value){
  const lines=Object.entries(quantities).filter(([,q])=>Number(q)>0).map(([orderLineId,q])=>({orderLineId,quantity:Number(q)}));
  if(!lines.length||order.value.lines.some(l=>{const q=Number(quantities[l.id]||0);return !Number.isFinite(q)||q<minimum(l.id)||q>remaining(l.id)||q<0})){error.value='请核对未分配余量，运单数量不能少于已收数量或超过可分配数量';return}
@@ -90,6 +90,7 @@ onMounted(()=>{if(pending.value){Object.assign(form,pending.value);pending.value
         <p>{{ order.carrier }} {{ order.trackingNumber || '图片运单' }} · 登记运单前的资料保留，不作为另一张待收运单。</p>
         <PurchaseItemImage
           v-if="order.waybillImageId"
+          waybill
           :image-asset-id="order.waybillImageId"
           alt="历史运单"
         />
@@ -152,6 +153,7 @@ onMounted(()=>{if(pending.value){Object.assign(form,pending.value);pending.value
           <div class="shipment-carrier">
             <PurchaseItemImage
               v-if="row.imageId"
+              waybill
               :image-asset-id="row.imageId"
               alt="批次运单"
             />
@@ -227,18 +229,21 @@ onMounted(()=>{if(pending.value){Object.assign(form,pending.value);pending.value
             step="1"
             required
           ></label>
-          <div class="purchase-full shipment-upload">
-            <PurchaseItemImage
-              v-if="form.imageId"
-              :image-asset-id="form.imageId"
-              alt="新运单"
-            />
+          <div class="purchase-full waybill-upload">
             <SingleFileUpload
+              :key="form.imageId ?? 0"
               title="运单图片（与运单号至少填写一项）"
               accept=".png,.jpg,.jpeg,.webp"
               :max-mb="5"
               :disabled="locked"
               :upload="upload"
+            />
+            <PurchaseItemImage
+              v-if="form.imageId"
+              waybill
+              :local-url="localUrl"
+              :image-asset-id="form.imageId"
+              alt="新运单"
             />
             <button
               v-if="form.imageId"
@@ -361,8 +366,8 @@ onMounted(()=>{if(pending.value){Object.assign(form,pending.value);pending.value
 .shipment-line-row{border-top:1px solid #edf0f5;overflow-wrap:anywhere}
 .shipment-remark{margin:0;padding:8px 12px;border-top:1px solid #edf0f5;font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere}
 .shipment-remark>span{margin-right:10px;color:#7b8799}
-.shipment-upload{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
-.shipment-upload>.single-file-upload{flex:1;min-width:220px}
+.waybill-upload{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.waybill-upload>.single-file-upload{flex:1;min-width:min(100%,280px)}
 #app .purchase-shipments-dialog .shipment-remove{color:#b42318;background:transparent;border:0;font-size:12px;min-height:24px;cursor:pointer}
 .shipment-quantity-table{min-width:480px}
 .purchase-shipments-dialog .shipment-form,.purchase-shipments-dialog .purchase-fields,.purchase-shipments-dialog .purchase-fields>*{min-width:0;max-width:100%}

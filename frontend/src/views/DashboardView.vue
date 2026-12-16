@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ShipmentRemark from "@/components/ShipmentRemark.vue"
 import AccessDialog from '@/components/AccessDialog.vue'
 import { ApiError } from '@/api/client'
 import { createRequestId } from '@/utils/requestId'
@@ -610,7 +611,10 @@ onBeforeUnmount(() => { window.removeEventListener('focus', onFocus); closeExpor
           :key="item.id"
           class="shipment-transfer-summary"
         >
-          <strong>{{ item.productName }}</strong><br>SKU：{{ item.productCode }}<br>发货数量：{{ item.quantity }} {{ shipmentUnit(item.quantityUnit) }} · 发货箱数：{{ item.boxCount }} 箱<br>备注：{{ item.remark || '—' }}
+          <strong>{{ item.productName }}</strong><br>SKU：{{ item.productCode }}<br>发货数量：{{ item.quantity }} {{ shipmentUnit(item.quantityUnit) }} · 发货箱数：{{ item.boxCount }} 箱<br>备注：<ShipmentRemark
+            :text="item.remark"
+            :format="item.remarkFormat"
+          />
         </p>
         <p>
           请确认所列 {{ dispatchTarget.length }} 条记录实际已发货。确认后移出今日发货并计入统计；不会自动扣减库存或下单物流。
@@ -659,7 +663,14 @@ onBeforeUnmount(() => { window.removeEventListener('focus', onFocus); closeExpor
         <dl>
           <div><dt>发货数量</dt><dd>{{ number(transferTarget.quantity) }} {{ shipmentUnit(transferTarget.quantityUnit) }}</dd></div>
           <div><dt>发货箱数</dt><dd>{{ transferTarget.boxCount }} 箱</dd></div>
-          <div><dt>备注</dt><dd>{{ transferTarget.remark || '—' }}</dd></div>
+          <div>
+            <dt>备注</dt><dd>
+              <ShipmentRemark
+                :text="transferTarget.remark"
+                :format="transferTarget.remarkFormat"
+              />
+            </dd>
+          </div>
         </dl>
         <p class="muted">
           加入今天的发货安排，保留原数量、箱数和备注。确认后仍需在今日发货中完成发货操作。

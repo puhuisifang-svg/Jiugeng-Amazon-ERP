@@ -3,6 +3,34 @@ import static org.assertj.core.api.Assertions.assertThat;import static org.sprin
 @SpringBootTest @AutoConfigureMockMvc @ActiveProfiles("test") class WatchControllerTest{
  static final String PASSWORD="Watch-Test-42";@Autowired MockMvc mvc;@Autowired ObjectMapper json;@Autowired JdbcTemplate jdbc;
  @BeforeEach void reset(){jdbc.update("DELETE FROM product_development");jdbc.update("DELETE FROM watch_new_product_event");jdbc.update("UPDATE watch_store SET baseline_run_id=NULL");jdbc.update("DELETE FROM watch_baseline_asin");jdbc.update("DELETE FROM watch_snapshot_asin");jdbc.update("DELETE FROM watch_run");jdbc.update("DELETE FROM watch_store");jdbc.update("DELETE FROM selection_candidate_evidence");jdbc.update("DELETE FROM selection_candidate_note");jdbc.update("DELETE FROM selection_candidate_tag");jdbc.update("DELETE FROM selection_candidate");jdbc.update("DELETE FROM iam_password_reset_challenge");jdbc.update("DELETE FROM audit_event");jdbc.update("DELETE FROM iam_session");jdbc.update("DELETE FROM iam_user");}
+ @Test void todayUsesBeijingDayAndManualJudgementWithoutLosingHistory()throws Exception{
+  String token=user("watch-today","SELECTION"),store=createStore(token,"SYNTHETIC-TODAY");
+  run(token,store,"today-base","SUCCEEDED",1,1,true,List.of("B0BASE0001"));
+  run(token,store,"today-next","SUCCEEDED",6,1,true,List.of("B0BASE0001","B0NEW00001","B0NEW00002","B0NEW00003","B0NEW00004","B0NEW00005"));
+  var zone=java.time.ZoneId.of("Asia/Shanghai");
+  var start=java.time.LocalDate.now(zone).atStartOfDay(zone).toInstant();
+  int[] offsets={-1,0,300,86399,86400};
+  for(int i=0;i<offsets.length;i++)jdbc.update("UPDATE watch_new_product_event SET first_detected_at=?,novelty_status='SUSPECTED' WHERE asin=?",
+    java.sql.Timestamp.from(start.plusSeconds(offsets[i])),"B0NEW0000"+(i+1));
+  jdbc.update("UPDATE watch_new_product_event SET novelty_override='EXCLUDED' WHERE asin='B0NEW00002'");
+  jdbc.update("UPDATE watch_new_product_event SET novelty_override='CONFIRMED',novelty_status='PENDING' WHERE asin='B0NEW00003'");
+  mvc.perform(get("/api/v1/watch/today")).andExpect(status().isUnauthorized());
+  mvc.perform(get("/api/v1/watch/today").header("Authorization",bearer(token))).andExpect(status().isOk())
+     .andExpect(jsonPath("$[0].storeId").value(store)).andExpect(jsonPath("$[0].listed").value(3)).andExpect(jsonPath("$[0].novel").value(2));
+  mvc.perform(get("/api/v1/watch/stores").header("Authorization",bearer(token))).andExpect(jsonPath("$[0].baselineAsinCount").value(6))
+     .andExpect(jsonPath("$[0].lastRunStatus").value("SUCCEEDED"));
+  mvc.perform(get("/api/v1/watch/stores/"+store+"/events").header("Authorization",bearer(token))).andExpect(jsonPath("$.length()").value(5));
+  jdbc.update("UPDATE watch_store SET removed=TRUE WHERE id=?",store);
+  mvc.perform(get("/api/v1/watch/today").header("Authorization",bearer(token))).andExpect(jsonPath("$.length()").value(0));
+ }
+ @Test void emptyAndOversizeTargetFiltersCannotReadTheWholeList()throws Exception{
+  String token=user("target-check","SELECTION");
+  String path="/api/v1/collection/targets";
+  mvc.perform(get(path).param("kind","STORE").param("ids","")).andExpect(status().isUnauthorized());
+  mvc.perform(get(path).param("kind","STORE").param("ids","").header("Authorization",bearer(token))).andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+  mvc.perform(get(path).param("kind","STORE").param("ids","x,".repeat(60)+"x").header("Authorization",bearer(token))).andExpect(status().isBadRequest());
+  mvc.perform(get(path).param("kind","OTHER").param("ids","x").header("Authorization",bearer(token))).andExpect(status().isForbidden());
+ }
  @Test void safeBaselineDiffAndCandidateTraceSurviveFormalWorkflow()throws Exception{String token=user("watcher","SELECTION");String store=createStore(token,"STORE-A");run(token,store,"run-1","SUCCEEDED",2,1,true,List.of("B0BASE0001","B0BASE0002")).andExpect(jsonPath("$.baselineChanged").value(true)).andExpect(jsonPath("$.events.length()").value(0));String baseline=jdbc.queryForObject("SELECT baseline_run_id FROM watch_store WHERE id=?",String.class,store);
   run(token,store,"run-empty","SUCCEEDED",0,1,true,List.of()).andExpect(jsonPath("$.baselineChanged").value(false)).andExpect(jsonPath("$.run.integrityStatus").value("INCOMPLETE"));assertThat(jdbc.queryForObject("SELECT baseline_run_id FROM watch_store WHERE id=?",String.class,store)).isEqualTo(baseline);
   run(token,store,"run-bad","SUCCEEDED",1,2,false,List.of("B0BASE0001")).andExpect(jsonPath("$.baselineChanged").value(false));assertThat(jdbc.queryForObject("SELECT baseline_run_id FROM watch_store WHERE id=?",String.class,store)).isEqualTo(baseline);

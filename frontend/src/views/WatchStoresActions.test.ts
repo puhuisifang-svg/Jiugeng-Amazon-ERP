@@ -14,10 +14,46 @@ async function setup(){
  HTMLDialogElement.prototype.showModal=vi.fn();HTMLDialogElement.prototype.close=vi.fn()
  const w=mount(WatchStoresView,{global:{stubs:{RouterLink:RouterLinkStub,WatchStoreDetail:true,CollectionPanel:true}}});await flushPromises();return w
 }
-beforeEach(()=>{vi.clearAllMocks();vi.mocked(apiRequest).mockImplementation(async(path)=>path==='/v1/watch/stores'?[store]:path==='/v1/watch/events'?[]:store)})
+beforeEach(()=>{vi.clearAllMocks();vi.mocked(apiRequest).mockImplementation(async(path)=>path==='/v1/watch/stores'?[store]:path==='/v1/watch/today'?[]:store)})
 describe('watch list actions',()=>{
+ it('filters the local index once after typing and supports immediate submit and reset',async()=>{
+  vi.useFakeTimers()
+  const w=await setup()
+  try {
+   expect(w.findComponent({name:'WatchStoreDetail'}).exists()).toBe(false)
+   const input=w.get('[placeholder="店铺名称、标识或备注"]')
+   await input.setValue('te')
+   await input.setValue('unmatched')
+   expect(w.text()).toContain('Test Store')
+   await vi.advanceTimersByTimeAsync(181)
+   expect(w.text()).not.toContain('Test Store')
+   await input.setValue('  ORIGINAL ')
+   await w.get('form.mw-filters').trigger('submit')
+   expect(w.text()).toContain('Test Store')
+   await input.setValue('not a match')
+   await w.get('.filter-reset-button').trigger('click')
+   await vi.advanceTimersByTimeAsync(200)
+   expect(w.text()).toContain('Test Store')
+   expect(vi.mocked(apiRequest).mock.calls.map(c=>c[0]).sort()).toEqual(['/v1/watch/stores','/v1/watch/today'])
+  } finally { w.unmount();vi.useRealTimers() }
+ })
+ it('keeps the list usable when the summary fails and retries after returning', async () => {
+  vi.mocked(apiRequest).mockImplementation(async path=>{
+   if(path==='/v1/watch/today')throw new Error('offline')
+   return [store]
+  })
+  const w=await setup()
+  expect(w.text()).toContain('统计暂时无法更新')
+  expect(w.find('[aria-label="Test Store 今日上架 待更新"]').exists()).toBe(true)
+  vi.mocked(apiRequest).mockResolvedValueOnce([{storeId:'store1',listed:7,novel:3}])
+  document.dispatchEvent(new Event('visibilitychange'))
+  await flushPromises()
+  expect(w.find('[aria-label="Test Store 今日上架 7"]').exists()).toBe(true)
+  expect(w.find('[aria-label="Test Store 今日新品 3"]').exists()).toBe(true)
+  w.unmount()
+ })
  it('only assigns selected stores not already owned by the current user',async()=>{
-  vi.mocked(apiRequest).mockImplementation(async(path)=>path==='/v1/watch/stores'?[{...store,owner:'Tester'},{...store,id:'store2',storeName:'Other Store',owner:'Other'}]:path==='/v1/watch/events'?[]:store)
+  vi.mocked(apiRequest).mockImplementation(async(path)=>path==='/v1/watch/stores'?[{...store,owner:'Tester'},{...store,id:'store2',storeName:'Other Store',owner:'Other'}]:path==='/v1/watch/today'?[]:store)
   const w=await setup();const button=w.findAll('button').find(b=>b.text()==='设为我负责')!
   expect(button.attributes('disabled')).toBeDefined()
   await w.get('[aria-label="选择 Test Store"]').setValue(true);expect(button.attributes('disabled')).toBeDefined()
@@ -52,7 +88,8 @@ describe('watch list actions',()=>{
  })
  it('opens today products in the shared detail instead of navigating to events',async()=>{
   const w=await setup();await w.get('[aria-label="Test Store 今日上架 0"]').trigger('click')
-  expect(w.findComponent({name:'WatchStoreDetail'}).props('newProducts')).toEqual([])
+  expect(w.findComponent({name:'WatchStoreDetail'}).props('initialTab')).toBe('new')
+  expect(vi.mocked(apiRequest).mock.calls.some(([path])=>path==='/v1/watch/events')).toBe(false)
   expect(w.findComponent({name:'WatchStoreDetail'}).props('store')).toEqual(store);await w.get('[aria-label="Test Store 今日新品 0"]').trigger('click');expect(w.findComponent({name:'WatchStoreDetail'}).props('initialTab')).toBe('novelty');w.unmount()
  })
  it('only refreshes selected stores and removes global events and more entries',async()=>{
@@ -98,8 +135,8 @@ describe('watch list actions',()=>{
  })
  it('sorts all matching stores before pagination in both directions',async()=>{
   const stores=Array.from({length:25},(_,i)=>({...store,id:`s${i}`,storeName:`Store ${i}`,createdAt:new Date(Date.UTC(2026,0,i+1)).toISOString()}))
-  const records=Array.from({length:3},(_,i)=>({id:`e${i}`,storeId:'s24',detectedAt:new Date().toISOString()}))
-  vi.mocked(apiRequest).mockImplementation(async(path)=>path==='/v1/watch/stores'?stores:path==='/v1/watch/events'?records:store)
+  const records=[{storeId:'s24',listed:3,novel:1}]
+  vi.mocked(apiRequest).mockImplementation(async(path)=>path==='/v1/watch/stores'?stores:path==='/v1/watch/today'?records:store)
   const w=await setup()
   const first=()=>w.find('tbody tr a').text()
   expect(first()).toBe('Store 24');expect(w.get('[aria-label="按开始监控时间排序"]').element.closest('th')?.getAttribute('aria-sort')).toBe('descending')

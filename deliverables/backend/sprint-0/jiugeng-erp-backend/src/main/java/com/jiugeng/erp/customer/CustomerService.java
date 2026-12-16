@@ -228,6 +228,13 @@ class CustomerService implements CustomerProductLookup {
             .map(this::getCustomer).orElse(null);
     }
     @Override @Transactional
+    public String shippingUnit(String customerProductId) {
+        String unit=jdbc.sql("SELECT price_unit FROM customer_product WHERE id=:id")
+            .param("id",customerProductId).query(String.class).single().trim();
+        if (unit.isEmpty()) throw new CustomerException(400,"CUSTOMER_FIELD_INVALID","客户商品缺少计价单位");
+        return unit.equals("套") ? "SET" : unit;
+    }
+    @Override @Transactional
     public Optional<ShippingProduct> active(String id) { return lookup(id,false); }
     @Override @Transactional
     public Optional<ShippingProduct> forExisting(String id) { return lookup(id,true); }

@@ -1,0 +1,140 @@
+/* Only the two shipment worklists. Dialog tables retain the shared ERP form density. */
+.shipping-maintenance {
+  --lane-ink: #1b5cb7;
+  --lane-soft: #eaf2ff;
+  --ship-border: #dfe6f0;
+  --ship-secondary: #61738c;
+}
+.shipping-maintenance:has(.is-foreign[aria-pressed=true]) { --lane-ink: #087562; --lane-soft: #e3f6ef; }
+#main-content .shipment-toolbar {
+  display:flex; align-items:center; justify-content:flex-start; flex-wrap:wrap; gap:8px 16px;
+  padding: 5px 12px; min-height: 48px;
+}
+#main-content .shipment-toolbar h2 { margin:0; font-size:16px; line-height:24px; letter-spacing:.01em; white-space:nowrap; }
+#main-content .shipment-toolbar .shipment-tabs { display:flex; align-items:center; gap:4px; flex-wrap:nowrap; }
+#main-content .shipment-toolbar .shipment-tab {
+  display:inline-flex; align-items:center; justify-content:center; gap:6px; position:relative;
+  min-height:var(--ui-control-height); padding:0 10px; color:#566981; background:transparent;
+  border:0; font-weight:600; font-size:14px; border-radius:5px;
+}
+.shipment-toolbar svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linejoin:round; stroke-linecap:round; }
+.shipment-tab span { padding:1px 6px; line-height:16px; border-radius:10px; background:#eef1f6; font-size:12px; font-variant-numeric:tabular-nums; }
+#main-content .shipment-toolbar .shipment-tab:hover { background:#f5f7fa; }
+#main-content .shipment-toolbar .shipment-tab[aria-pressed=true] { color:var(--lane-ink); background:var(--lane-soft); }
+.shipment-tab[aria-pressed=true] span { color:white; background:var(--lane-ink); }
+.shipment-tabs .tab-overdue { color:#96490e; font-size:11px; white-space:nowrap; }
+#main-content .shipment-toolbar .past-alert { background:#fff6e8; color:#9a5109; border:1px solid #f2d7ae; border-radius:5px; }
+#main-content .shipment-tools { margin-left:auto; display:flex; justify-content:flex-end; gap:8px; align-items:center; flex-wrap:wrap; }
+#main-content .shipment-tools button { display:inline-flex; gap:5px; align-items:center; justify-content:center; font-weight:600; white-space:nowrap; }
+#main-content .shipment-tools .new-shipment { background:var(--lane-ink); padding-inline:12px; }
+#main-content .shipment-tools .new-shipment:hover { filter:brightness(.93); }
+#main-content .shipment-tools .secondary-button { border:1px solid #c9d8ee; color:#215bab; background:#fff; }
+#main-content .shipment-tools .shipment-batch-action:not(:disabled) { color:#106c49; border-color:#90cfb3; background:#effaf4; }
+#main-content .shipment-tools .secondary-button:hover:not(:disabled) { background:#f2f7ff; }
+#main-content .shipment-tools button:disabled { background:#f7f9fc; border-color:#dfe5ee; color:#8190a5; opacity:1; cursor:not-allowed; }
+#main-content .shipment-tools .return-home, #main-content .shipment-tools .transfer-link {
+  padding-inline:5px; background:transparent; font-weight:500; display:inline-flex; align-items:center;
+  color:var(--accent); text-decoration:none; font-size:13px;
+}
+.shipment-toolbar .return-home:hover, .shipment-tools .transfer-link:hover { text-decoration:underline; }
+#main-content .shipping-maintenance .shipment-filters {
+  display:flex; flex-wrap:wrap; align-items:center; gap:6px 16px; padding:6px 12px;
+}
+#main-content .shipment-filters label { flex:0 0 155px; display:flex; flex-direction:row; align-items:center; gap:8px; white-space:nowrap; font-size:13px; font-weight:500; color:#475973; }
+#main-content .shipment-filters .keyword-filter { flex:1 1 320px; max-width:455px; }
+#main-content .shipment-filters .date-range-filter { flex-basis:320px; }
+#main-content .shipment-filters label :is(input,select) { min-width:0; width:100%; }
+#main-content .shipment-filters .filter-reset-button { background:transparent; border:none; padding:0 4px; color:var(--muted); }
+#main-content .shipment-filters .filter-reset-button:hover { color:var(--accent); }
+.result-count { margin-left:auto; color:var(--muted); font-size:12px; }
+.selection-summary, .shipment-notice { display:flex; align-items:center; gap:6px 14px; flex-wrap:wrap; padding:4px 12px; background:#edf5ff; color:#235ba2; font-size:13px; border-radius:5px; }
+.selection-summary span { font-weight:600; font-variant-numeric:tabular-nums; }
+.selection-summary .selection-warning, .shipment-notice { color:#974910; background:#fff7e9; }
+.shipment-notice button, .selection-summary button, .clear-search { color:var(--accent); background:transparent; border:0; min-height:28px; cursor:pointer; font-size:13px; }
+.selection-summary button { margin-left:auto; }
+.shipping-maintenance .table-viewport { overflow-anchor:none; }
+.shipping-maintenance .shipment-worklist-table {
+  --quantity-width: 88px;
+  --box-width: 68px;
+  table-layout:fixed; min-width:1280px; font-variant-numeric:tabular-nums;
+}
+#main-content .shipment-worklist-table :is(td,th) { box-sizing:border-box; padding:8px; vertical-align:middle; }
+#main-content .shipment-worklist-table th { background:#f3f6fb; color:#465971; font-weight:600; height:36px; }
+#main-content .shipment-worklist-table td { border-bottom:1px solid #e6ebf2; line-height:1.5; font-size:13px; white-space:normal; overflow-wrap:anywhere; }
+.shipment-worklist-table .check-col { width:36px; text-align:center; }
+.shipment-worklist-table .check-col input { width:16px; height:16px; margin:0; accent-color:var(--accent); vertical-align:middle; cursor:pointer; }
+.shipment-worklist-table .check-col input:disabled { cursor:default; }
+.shipment-worklist-table .date-col { width:99px; text-align:center; }
+.shipment-worklist-table .product-col { width:clamp(214px,17.5vw,330px); }
+.shipment-worklist-table .logistics-col { width:clamp(144px,12vw,245px); }
+.shipment-worklist-table .number-col { width:var(--quantity-width); text-align:right; white-space:normal; overflow-wrap:anywhere; }
+.shipment-worklist-table .box-col { width:var(--box-width); }
+.shipment-worklist-table .files-col { width:clamp(190px,15vw,270px); }
+.shipment-worklist-table .time-col { width:110px; text-align:center; }
+.shipment-worklist-table td.shipment-date-cell { background:#f9fbfe; color:#3f5571; font-weight:600; text-align:center; border-inline:1px solid #edf1f6; }
+.shipment-identity { display:grid; grid-template-columns:56px minmax(0,1fr); gap:10px; align-items:center; }
+.shipment-thumbnail { font-size:11px; line-height:16px; text-align:center; color:var(--muted); }
+.shipment-thumbnail :deep(.image-button), .shipment-thumbnail :deep(.catalog-image) { width:56px; height:56px; object-fit:contain; border-radius:6px; }
+.shipment-thumbnail :deep(.muted), .shipment-thumbnail > span, .shipment-thumbnail :deep(span[aria-label]) { display:grid; place-content:center; min-height:56px; padding-inline:4px; color:#718398; background:#f5f7fa; border-radius:6px; }
+.shipment-worklist-table td small { display:block; font-size:12px; line-height:17px; margin-top:3px; white-space:pre-wrap; color:var(--ship-secondary); }
+.shipment-worklist-table .shipment-identity :deep(.product-display-name) { font-weight:650; font-size:14px; }
+.shipment-worklist-table .shipment-customer strong, .shipment-worklist-table .shipment-logistics strong { font-weight:600; color:#263b55; }
+.shipment-worklist-table .shipment-customer a { color:var(--accent); text-decoration:none; }
+.shipment-worklist-table .shipment-customer a:hover { text-decoration:underline; }
+.shipment-worklist-table small.label-code { font-weight:600; color:#087562; }
+.shipment-worklist-table small.label-code.shipment-missing-label { color:#ab570a; }
+#main-content .shipment-worklist-table td.shipment-stats { padding-inline:0; }
+.shipment-figures { display:grid; grid-template-columns:var(--quantity-width) var(--box-width); align-items:baseline; }
+.shipment-figures .number-col { color:#5a6c86; font-size:12px; padding-inline:8px; box-sizing:border-box; }
+.shipment-worklist-table .number-col strong { color:#235db1; font-size:17px; font-weight:650; }
+.shipment-worklist-table .box-col strong { color:#1c304b; }
+.shipment-worklist-table .shipment-stats small { margin-right:8px; text-align:right; }
+.shipment-worklist-table .shipment-timing { text-align:center; }
+.shipment-state { display:inline-flex; align-items:center; gap:5px; padding:2px 7px; border-radius:5px; font-size:12px; white-space:nowrap; color:#64748b; background:#edf1f6; }
+.shipment-state::before { content:''; width:5px; height:5px; border-radius:50%; background:currentColor; }
+.shipment-state.is-current { background:#eef4ff; color:#2559a1; }
+.shipment-state.is-done { background:#e9f6f2; color:#16775c; }
+.shipment-worklist-table .shipment-timing .deadline { margin-top:6px; font-size:12px; color:#677791; }
+.shipment-worklist-table .shipment-timing .deadline time { display:block; white-space:nowrap; }
+.shipment-worklist-table .shipment-timing .deadline.is-late { color:#b13929; font-weight:600; }
+.shipment-worklist-table .worklist-remark { min-width:0; color:#265a92; }
+.shipment-worklist-table :deep(.shipment-documents) { width:100%; min-width:0; gap:1px; }
+.shipment-worklist-table :deep(.shipment-document-group) { gap:6px; grid-template-columns:50px minmax(0,1fr); align-items:baseline; }
+.shipment-worklist-table :deep(.shipment-document-kind), .shipment-worklist-table :deep(.shipment-document-unavailable), .shipment-worklist-table :deep(.shipment-files .muted) { font-size:12px; line-height:22px; }
+.shipment-worklist-table :deep(.shipment-files .muted) { color:#77879d; }
+.shipment-worklist-table :deep(.shipment-files > .muted:has(+ .single-file-upload)) { display:none; }
+.shipment-worklist-table :deep(.shipment-files .voucher-upload--compact .voucher-upload-zone) { background:transparent; border:0; padding:0; min-height:24px; }
+.shipment-worklist-table :deep(.shipment-files .voucher-upload--compact .voucher-upload-select) { background:#f2f7ff; padding:1px 7px; border:0; min-height:24px; font-size:12px; }
+.shipment-worklist-table :deep(.shipment-files .voucher-upload--compact .voucher-upload-hint) { font-size:11px; }
+.shipment-worklist-table :deep(.shipment-files .shipment-file-row .shipment-file-link) { white-space:normal; overflow-wrap:anywhere; max-width:100%; padding-inline:0; }
+.shipping-maintenance .shipment-worklist-table .shipping-actions-cell { width:194px; min-width:194px; max-width:none; text-align:center; box-shadow:-5px 0 10px -9px #61738c; }
+.shipment-worklist-table .shipping-action-buttons { display:flex; flex-wrap:nowrap; gap:4px; justify-content:center; align-items:center; }
+#main-content .shipment-worklist-table .shipping-action-buttons button { width:auto; min-height:30px; padding:3px 6px; white-space:nowrap; font-size:12px; }
+#main-content .shipment-worklist-table .shipping-action-buttons .shipment-primary { background:#e8f6ee; color:#126b42; font-weight:600; border-radius:5px; }
+#main-content .shipment-worklist-table .shipping-action-buttons .shipment-primary:hover:not(:disabled) { background:#d1eddd; }
+#main-content .shipping-action-buttons :deep(.row-more-actions__trigger) { min-width:26px; padding:0 5px; font-weight:bold; }
+#main-content .shipment-worklist-table tbody tr:hover > td:not(.shipment-date-cell) { background:#f7faff; }
+#main-content .shipment-worklist-table tbody tr.shipment-row--selected > td:not(.shipment-date-cell) { background:#ebf4ff; }
+#main-content .shipment-worklist-table .shipment-row--selected .check-col { box-shadow:inset 3px 0 var(--accent); }
+.shipping-lines .line-error { color:#ad3429; display:block; white-space:normal; }
+.shipping-lines input[type=number] { max-width:90px; }
+@media (max-width:1000px) {
+  #main-content .shipment-tools { margin-left:0; }
+  #main-content .shipment-filters .result-count { display:none; }
+}
+@media (max-width:640px) {
+  #main-content .shipment-toolbar { gap:6px; padding:6px 8px; }
+  #main-content .shipment-toolbar h2 { font-size:14px; }
+  #main-content .shipment-toolbar .shipment-tab { padding-inline:5px; font-size:13px; gap:4px; }
+  .shipment-tab svg { display:none; }
+  #main-content .shipment-tools { width:100%; gap:6px; justify-content:flex-start; }
+  #main-content .shipment-tools button { padding-inline:7px; font-size:12px; }
+  #main-content .shipment-tools svg { display:none; }
+  #main-content .shipment-tools .return-home { font-size:12px; padding:0; }
+  #main-content .shipping-maintenance .shipment-filters { gap:6px 8px; padding:6px 8px; display:grid; grid-template-columns: minmax(0,1fr) auto auto; }
+  #main-content .shipment-filters .keyword-filter, #main-content .shipment-filters .date-range-filter { grid-column:1/-1; max-width:none; }
+  #main-content .shipment-filters .date-range-filter { grid-row:2; }
+  #main-content .shipment-filters label { min-width:0; font-size:12px; }
+  .shipping-maintenance .shipment-worklist-table .shipping-actions-cell { position:static; box-shadow:none; }
+  .shipping-maintenance .shipment-worklist-table th.shipping-actions-cell { position:sticky; top:0; right:auto; }
+}

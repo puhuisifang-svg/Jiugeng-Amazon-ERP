@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 
-defineProps<{ title: string; description?: string }>()
+defineProps<{ title: string; description?: string; waybill?: boolean }>()
 const emit = defineEmits<{ close: [] }>()
+const expanded = ref(false)
 const dialog = ref<HTMLDialogElement>()
 let previousFocus: HTMLElement | null = null
 onMounted(() => {
@@ -20,6 +21,7 @@ onBeforeUnmount(() => {
     <dialog
       ref="dialog"
       class="image-preview-dialog"
+      :class="{ 'image-preview-dialog--waybill': waybill, 'image-preview-dialog--expanded': expanded }"
       role="dialog"
       aria-modal="true"
       :aria-label="title"
@@ -30,6 +32,26 @@ onBeforeUnmount(() => {
         <h2 :title="description || title">
           {{ description || title }}
         </h2>
+        <button
+          v-if="waybill"
+          type="button"
+          class="image-preview-dialog__expand"
+          :aria-pressed="expanded"
+          @click="expanded = !expanded"
+        >
+          <svg
+            width="16"
+            height="16"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            aria-hidden="true"
+          >
+            <path :d="expanded ? 'M9 3v6H3m12-6v6h6M9 21v-6H3m12 6v-6h6' : 'M9 3H3v6m12-6h6v6M9 21H3v-6m12 6h6v-6'" />
+          </svg>
+          {{ expanded ? '退出全屏' : '全屏' }}
+        </button>
         <button
           type="button"
           class="image-preview-dialog__close"
@@ -77,4 +99,19 @@ onBeforeUnmount(() => {
 .image-preview-dialog__footer :deep(button:disabled) { opacity: .5; cursor: default; }
 .image-preview-dialog__message { flex-basis: 100%; overflow-wrap: anywhere; }
 .image-preview-dialog__message :deep(p) { margin: 0; color: #b42318; font-size: 13px; }
+.image-preview-dialog--waybill { width: min(1120px, calc(100vw - 24px)); height: min(920px, calc(100dvh - 24px)); }
+.image-preview-dialog--waybill::backdrop { background: rgb(9 17 32 / 76%); }
+.image-preview-dialog--waybill .image-preview-dialog__stage { padding: 0; background: #202a3a; }
+.image-preview-dialog--waybill .image-preview-dialog__expand { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; flex: none; min-height: 32px; padding: 4px 10px; color: var(--ink); border: 1px solid var(--line); background: white; border-radius: 4px; font-size: 13px; cursor: pointer; }
+.image-preview-dialog--waybill .image-preview-dialog__expand:hover, .image-preview-dialog--waybill .image-preview-dialog__close:hover { background: #eff4fb; }
+.image-preview-dialog--expanded { width: 100vw; height: 100dvh; max-width: 100vw; max-height: 100dvh; margin: 0; border: 0; border-radius: 0; }
+@media (min-width: 800px) {
+  .image-preview-dialog--waybill > .image-preview-dialog__footer { display: grid; grid-template-columns: 1fr auto 1fr; }
+  .image-preview-dialog--waybill .image-preview-dialog__footer :deep(.waybill-tools) { grid-column: 2; }
+  .image-preview-dialog--waybill .image-preview-dialog__footer > button { justify-self: end; }
+}
+@media (max-width: 560px) {
+  .image-preview-dialog--waybill > .image-preview-dialog__footer { justify-content: center; padding: 6px; gap: 4px; }
+  .image-preview-dialog--waybill > .image-preview-dialog__header { padding: 7px 10px; gap: 6px; }
+}
 </style>

@@ -15,7 +15,7 @@ export const monitoringApi = {
   list: (filters: Record<string, string | number | boolean>) => apiRequest<MonitorPage<MonitorTarget>>(`${root}?${new URLSearchParams(Object.entries(filters).map(([k, v]) => [k, String(v)]))}`),
   create: (input: { requestId: string; asins: string[]; tags: string[]; remark: string }) => apiRequest<MonitorResult[]>(root, { method: 'POST', body: JSON.stringify(input) }),
   edit: (id:string, input:{version:number;field:'remark'|'sales30Days';value:string}) => apiRequest<MonitorTarget>(`${root}/${encodeURIComponent(id)}`,{method:'PUT',body:JSON.stringify(input)}),
-  detail: (id: string) => apiRequest<MonitorDetail>(`${root}/${encodeURIComponent(id)}`),
+  detail: (id: string) => apiRequest<MonitorDetail>(`${root}/${encodeURIComponent(id)}?includeSnapshots=false`),
   batch: (targets: { id: string; version: number }[], action: string, tags: string[] = []) => apiRequest<MonitorResult[]>(`${root}/batch`, { method: 'POST', body: JSON.stringify({ targets, action, tags }) }),
   history: (id: string, page: number) => apiRequest<MonitorPage<MonitorSnapshot>>(`${root}/${encodeURIComponent(id)}/snapshots?page=${page}&size=20`),
   snapshot: (id: string, input: SnapshotInput) => apiRequest<MonitorSnapshot>(`${root}/${encodeURIComponent(id)}/snapshots`, { method: 'POST', body: JSON.stringify(input) }),

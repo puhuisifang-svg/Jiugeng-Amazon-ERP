@@ -293,7 +293,7 @@ describe('home shipment overview', () => {
       { ...base, id: 'plain', remark: '原文 <包装>' },
       { ...base, id: 'empty', remark: undefined },
       { ...base, id: 'requirements', remark: '  ', customerProduct: { ...base.customerProduct, requirements: '独立包装' } },
-      { ...base, id: 'rich', remark: '防压\n轻放', remarkFormat: '33000' },
+      { ...base, id: 'rich', remark: '防压\n轻放', remarkFormat: '33000', customerProduct: { ...base.customerProduct, requirements: '防压\r\n轻放 ' } },
     ]
     if (kind === 'pending-shipments') vi.mocked(dashboardApi.home).mockResolvedValueOnce(await dashboardApi.home('today-shipments'))
     vi.mocked(dashboardApi.home).mockResolvedValueOnce({ items, totalCount: items.length, businessDate: '2026-10-16' } as never)
@@ -307,6 +307,7 @@ describe('home shipment overview', () => {
     ])
     expect(cards[2]!.get('.shipment-card-remark').text()).toContain('特殊需求：独立包装')
     expect(cards[3]!.get('.shipment-card-remark .is-red.is-bold').text()).toBe('防压')
+    expect(cards[3]!.get('.shipment-card-remark').text()).toBe('备注：防压\n轻放')
   })
   it('labels product documents and always shows an explicit remark field', async () => {
     const wrapper = home(); await flushPromises()

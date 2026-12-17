@@ -501,6 +501,18 @@ describe('shipment worklist actions', () => {
     wrapper.unmount()
   })
 
+  it.each([pending, today])('keeps the original formatted note and only distinct customer requirements on $id', async source => {
+    const wrapper = await show([
+      { ...source, customerProduct: { ...source.customerProduct!, requirements: ' 分箱 ' } },
+      { ...source, id: 'distinct', customerProduct: { ...source.customerProduct!, requirements: '不分箱' } },
+    ])
+    const notes = wrapper.findAll('.worklist-remark')
+    expect(notes[0]!.text()).toBe('分箱')
+    expect(notes[0]!.get('.is-red.is-bold').text()).toBe('分箱')
+    expect(notes[1]!.get('small').text()).toBe('特殊需求：不分箱')
+    wrapper.unmount()
+  })
+
   describe('image exports', () => {
     beforeEach(() => {
       vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:worklist-image')
@@ -508,6 +520,39 @@ describe('shipment worklist actions', () => {
       vi.mocked(createShipmentImage).mockResolvedValue({ blob: new Blob(['png']), missingImages: 1 })
     })
     afterEach(() => vi.restoreAllMocks())
+    it('checks pack differences per shipment, supports revisiting and forgets choices after close', async () => {
+      sessionStorage.setItem('shipment-lane:pending-shipments', 'FBA')
+      const row = { ...pending, shipmentType: 'FBA', fba: { batch: { details: {} }, unitsPerBox: 6 }, remark: '防潮，每箱6个' } as PendingShipment
+      const wrapper = await show([row, { ...row, id: 'other', remark: '每箱5件' }])
+      await wrapper.get('thead .check-col input').setValue(true)
+      const button = wrapper.get('.shipment-export-button')
+      await button.trigger('click')
+      const review = wrapper.get('.shipment-pack-review')
+      expect(review.text()).toContain('装量单位不同')
+      expect(review.text()).toContain('装量数值不同')
+      const confirm = review.get('.primary-button')
+      await review.get('input[value="fold"]').setValue(true)
+      expect(confirm.attributes('disabled')).toBeDefined()
+      expect(createShipmentImage).not.toHaveBeenCalled()
+      await review.get('input[type=checkbox]').setValue(true)
+      await confirm.trigger('click')
+      await flushPromises()
+      expect(vi.mocked(createShipmentImage).mock.calls[0]![3]).toEqual(new Set([row.id]))
+      expect(wrapper.find('a[download]').exists()).toBe(true)
+      await wrapper.get('.shipment-export-preview button').trigger('click')
+      expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:worklist-image')
+      await wrapper.get('.shipment-pack-review input[value="keep"]').setValue(true)
+      await wrapper.get('.shipment-pack-review .primary-button').trigger('click')
+      await flushPromises()
+      expect(vi.mocked(createShipmentImage).mock.calls[1]![3]).toEqual(new Set())
+      await wrapper.get('.shipment-export-preview').trigger('keydown.esc')
+      await button.trigger('click')
+      expect(wrapper.get('.shipment-pack-review .primary-button').attributes('disabled')).toBeDefined()
+      expect(wrapper.find('a[download]').exists()).toBe(false)
+      expect(row.remark).toBe('防潮，每箱6个')
+      expect(dashboardApi.updateShipment).not.toHaveBeenCalled()
+      wrapper.unmount()
+    })
     it.each([
       [pending, 'DOMESTIC', '待发货'], [pending, 'FBA', '待发货'],
       [today, 'DOMESTIC', '今日发货'], [today, 'FBA', '今日发货'],

@@ -58,7 +58,7 @@ describe('shipment image export', () => {
     vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(callback => callback(new Blob(['png'])))
     vi.mocked(domainApi.product).mockClear()
     const rows = ['2026-12-17', '2026-12-20'].map((plannedShipDate, i) => ({
-      productId: 'parent', variantId: 'v' + i, productName: '合成产品' + i, shipmentType, plannedShipDate, customerProduct: { id: 'cp' },
+      productId: 'parent', variantId: 'v' + i, productName: '合成产品' + i, shipmentType, plannedShipDate, customerProduct: { id: 'cp', requirements: '保留备注' },
       quantity: 12, boxCount: 2, remark: '保留备注', quantityUnit: '套',
     })) as PendingShipment[]
     const { missingImages } = await createShipmentImage(rows, '2026-12-17 至 2026-12-20', '待发货')
@@ -68,6 +68,9 @@ describe('shipment image export', () => {
     const text = fillText.mock.calls.map(row => row[0]).join('|')
     for (const value of ['待发货', '计划日期：2026-12-17', '计划日期：2026-12-20', '保留备注']) expect(text).toContain(value)
     expect(text).not.toContain('今日发货')
+    expect(text).not.toContain('特殊需求')
+    expect(text.split('保留备注')).toHaveLength(3)
+    if (shipmentType === 'FBA') expect(text).toContain('每箱装量待填写')
   })
   it('rejects oversized domestic exports before loading any product images', async () => {
     const context = { measureText: (text: string) => ({ width: text.length * 20 }) }
@@ -89,6 +92,9 @@ describe('shipment image export', () => {
     expect(dimensions[0]!.width).toBe(222+420*Math.min(5,count))
     expect(calls.filter(c=>c.text==='产品图片')).toHaveLength(Math.ceil(count/5))
     expect(calls.filter(c=>c.text==='每箱30套')).toHaveLength(count)
+    const packY = calls.find(c => c.text === '每箱30套')!.y
+    expect(packY).toBeGreaterThan(calls.find(c => c.text === '1 箱')!.y)
+    expect(packY).toBeLessThan(calls.find(c => c.text === 'SYN-1')!.y)
     for(let i=1;i<=count;i++){
       expect(calls.find(c=>c.text===`SYN-${i}`)).toMatchObject({color:'#ff0000'})
       expect(calls.some(c=>c.text===`合成国外${i}`)).toBe(true)

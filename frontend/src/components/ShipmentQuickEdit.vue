@@ -64,6 +64,7 @@ async function save() {
       <div class="quick-identity">
         <strong>{{ row.productName }}</strong>
         <small>{{ row.productCode }} · {{ row.fba ? (row.fba.details ?? row.fba.batch.details).merchant || '国外发货' : row.customerProduct?.customerName }} · {{ date }}</small>
+        <small v-if="row.fba">{{ row.fba.unitsPerBox == null ? '每箱装量未填' : '每箱 ' + row.fba.unitsPerBox + ' ' + shipmentUnit(row.quantityUnit) }}，可在完整编辑中修改</small>
       </div>
       <label>发货数量（{{ shipmentUnit(row.quantityUnit) }}）<input
         v-model.number="fields.quantity"
@@ -85,6 +86,7 @@ async function save() {
       <ShipmentRemarkEditor
         v-model="fields.remark"
         v-model:format="fields.format"
+        :foreign="!!row.fba"
         :disabled="busy"
       />
       <label

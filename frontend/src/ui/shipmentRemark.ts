@@ -1,4 +1,12 @@
 import type { NameStyleSpan } from '@/utils/productName'
+import type { TodayShipment } from '@/api/dashboard'
+
+// Compare whole fields only. Keep the original remark intact so its style offsets remain valid.
+export function separateRequirements(item: Pick<TodayShipment, 'remark' | 'customerProduct'>) {
+  const requirements = item.customerProduct?.requirements
+  const comparable = (text?: string) => text?.trim().replace(/\r\n?/g, '\n') ?? ''
+  return requirements?.trim() && comparable(requirements) !== comparable(item.remark) ? requirements : ''
+}
 
 // One whitelisted flag per UTF-16 code unit, matching textarea selection offsets.
 // Never parse a remark as HTML, even if it came from an older client.

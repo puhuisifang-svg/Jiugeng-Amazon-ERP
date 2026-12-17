@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createShipmentImage, wrapExportText, wrapShipmentName } from './shipmentExport'
-import type { TodayShipment } from '@/api/dashboard'
+import type { PendingShipment, TodayShipment } from '@/api/dashboard'
+import { domainApi } from '@/api/domain'
 vi.mock('@/api/domain', () => ({ domainApi: { product: vi.fn(async () => ({ variants: [] })) } }))
 afterEach(() => vi.restoreAllMocks())
 describe('shipment image export', () => {
@@ -49,6 +50,32 @@ describe('shipment image export', () => {
   it('rejects mixed domestic and foreign selection before loading images', async () => {
     const item={productId:'p1',variantId:'v1',customerProduct:{id:'cp1'}} as TodayShipment
     await expect(createShipmentImage([item,{...item,shipmentType:'FBA'}],'2026-12-15')).rejects.toThrow('国内和国外商品请分别勾选导出')
+  })
+  it.each(['DOMESTIC', 'FBA'] as const)('labels each pending %s row with its own date and reuses the parent lookup', async shipmentType => {
+    const fillText = vi.fn()
+    const context = { font: '', fillStyle: '', fillRect: vi.fn(), fillText, measureText: (text: string) => ({ width: text.length * 12 }), beginPath: vi.fn(), moveTo: vi.fn(), lineTo: vi.fn(), stroke: vi.fn() }
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(context as unknown as CanvasRenderingContext2D)
+    vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(callback => callback(new Blob(['png'])))
+    vi.mocked(domainApi.product).mockClear()
+    const rows = ['2026-12-17', '2026-12-20'].map((plannedShipDate, i) => ({
+      productId: 'parent', variantId: 'v' + i, productName: '合成产品' + i, shipmentType, plannedShipDate, customerProduct: { id: 'cp' },
+      quantity: 12, boxCount: 2, remark: '保留备注', quantityUnit: '套',
+    })) as PendingShipment[]
+    const { missingImages } = await createShipmentImage(rows, '2026-12-17 至 2026-12-20', '待发货')
+    expect(missingImages).toBe(2)
+    expect(domainApi.product).toHaveBeenCalledTimes(1)
+    expect(rows[0]!.remark).toBe('保留备注')
+    const text = fillText.mock.calls.map(row => row[0]).join('|')
+    for (const value of ['待发货', '计划日期：2026-12-17', '计划日期：2026-12-20', '保留备注']) expect(text).toContain(value)
+    expect(text).not.toContain('今日发货')
+  })
+  it('rejects oversized domestic exports before loading any product images', async () => {
+    const context = { measureText: (text: string) => ({ width: text.length * 20 }) }
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(context as unknown as CanvasRenderingContext2D)
+    vi.mocked(domainApi.product).mockClear()
+    const row = { productId: 'p', variantId: 'v', productName: '商品', customerProduct: { id: 'cp' }, remark: '备注\n'.repeat(100) } as TodayShipment
+    await expect(createShipmentImage(Array(10).fill(row), '2026-12-17')).rejects.toThrow('分批导出')
+    expect(domainApi.product).not.toHaveBeenCalled()
   })
   it.each([1,5,6,11])('exports %s foreign products in groups of at most five columns without losing fields', async count => {
     const calls:{text:string;x:number;y:number;color:string}[]=[]

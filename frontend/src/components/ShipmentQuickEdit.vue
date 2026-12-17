@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { shipmentAmountError, shipmentNumberInput } from '@/ui/shipmentAmounts'
 import { computed, reactive, ref } from 'vue'
 import { dashboardApi, type PendingShipment, type TodayShipment } from '@/api/dashboard'
 import { ApiError } from '@/api/client'
@@ -16,6 +17,10 @@ const historical = 'shipDate' in row && date < beijingDate()
 const initial = { quantity: row.quantity, boxCount: row.boxCount, remark: row.remark ?? '', format: row.remarkFormat ?? '', reason: '' }
 const fields = reactive({ ...initial })
 const dirty = computed(() => JSON.stringify(fields) !== JSON.stringify(initial))
+const amountError = computed(() => {
+  const issue = shipmentAmountError(fields.quantity, fields.boxCount, row.fba?.unitsPerBox)
+  return issue.includes('每箱装量') ? issue + '请在完整编辑中更正。' : issue
+})
 const error = ref('')
 const busy = ref(false)
 defineExpose({ dirty, busy })
@@ -23,11 +28,7 @@ defineExpose({ dirty, busy })
 async function save() {
   if (busy.value || !dirty.value) return
   const { quantity, boxCount, remark, format, reason } = fields
-  if (!Number.isFinite(quantity) || quantity <= 0 || quantity > 999999999.999 || Math.abs(Math.round(quantity * 1000) / 1000 - quantity) > 1e-9
-    || !Number.isInteger(boxCount) || boxCount < 1 || boxCount > 2147483647) {
-    error.value = '数量须大于 0，最多 3 位小数，箱数须为正整数。'
-    return
-  }
+  if (amountError.value) return
   if (historical && !reason.trim()) { error.value = '请填写往日发货更正原因。'; return }
   if (!row.variantId || !row.customerProduct) { error.value = '请先在完整编辑中补选客户商品。'; return }
   busy.value = true
@@ -68,9 +69,7 @@ async function save() {
         v-model.number="fields.quantity"
         aria-label="发货数量"
         type="number"
-        step="0.001"
-        min="0.001"
-        max="999999999.999"
+        v-bind="shipmentNumberInput('数量')"
         required
         autofocus
         :disabled="busy"
@@ -79,9 +78,7 @@ async function save() {
         v-model.number="fields.boxCount"
         aria-label="箱数"
         type="number"
-        step="1"
-        min="1"
-        max="2147483647"
+        v-bind="shipmentNumberInput('箱数')"
         required
         :disabled="busy"
       ></label>
@@ -100,11 +97,11 @@ async function save() {
         :disabled="busy"
       ></label>
       <div
-        v-if="error"
+        v-if="amountError || error"
         class="data-state data-state--error"
         role="alert"
       >
-        {{ error }}
+        {{ amountError || error }}
       </div>
     </form>
     <template #footer>
@@ -119,7 +116,7 @@ async function save() {
         class="primary-button"
         type="submit"
         form="shipment-quick-form"
-        :disabled="busy || !dirty"
+        :disabled="busy || !dirty || !!amountError"
       >
         {{ busy ? '保存中…' : '保存修改' }}
       </button>

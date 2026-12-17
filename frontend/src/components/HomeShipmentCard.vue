@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
-import { domainApi, type ProductDetailDto } from '@/api/domain'
+import { computed } from 'vue'
+import type { ProductDetailDto } from '@/api/domain'
 import type { PendingShipment, TodayShipment } from '@/api/dashboard'
 import { beijingDate } from '@/utils/dateTime'
 import { shipmentUnit } from '@/ui/shipmentUnits'
@@ -8,27 +8,15 @@ import ShipmentRemark from './ShipmentRemark.vue'
 import ProductName from './ProductName.vue'
 import ShipmentProductImage from './ShipmentProductImage.vue'
 import ShipmentDocuments from './ShipmentDocuments.vue'
-const props = defineProps<{ item: TodayShipment | PendingShipment; scope: 'today-shipments' | 'pending-shipments'; selected: boolean; disabled: boolean; canTransfer?: boolean }>()
+const props = defineProps<{ product?: ProductDetailDto | null | undefined; item: TodayShipment | PendingShipment; scope: 'today-shipments' | 'pending-shipments'; selected: boolean; disabled: boolean; canTransfer?: boolean }>()
 const emit = defineEmits<{ select: [id: string]; transfer: [item: PendingShipment] }>()
-const product = ref<ProductDetailDto>(), error = ref('')
+const error = computed(() => props.product === null)
 function requestTransfer() {
   if (props.scope === 'pending-shipments' && props.canTransfer && !props.disabled && 'plannedShipDate' in props.item && props.item.status === 'PENDING' && props.item.variantId && props.item.customerProduct) emit('transfer', props.item)
 }
 const foreign = computed(() => props.item.shipmentType === 'FBA')
 const plannedDate = computed(() => 'shipDate' in props.item ? props.item.shipDate : props.item.plannedShipDate)
 const logistics = computed(() => props.item.fba?.details ?? props.item.fba?.batch.details)
-const shippingInfo = computed(() => ([
-  { label: '店铺', value: logistics.value?.merchant },
-  { label: '目的仓', value: logistics.value?.warehouse },
-  { label: '运输', value: logistics.value?.transport },
-  { label: '货件', value: logistics.value?.reference },
-  { label: '收货地址 / 货代', value: logistics.value?.destination, wide: true },
-]).filter(field => field.value))
-watch(() => props.item.productId, async (id, _old, cleanup) => {
-  product.value = undefined; error.value = ''; let active = true; cleanup(() => { active = false })
-  try { const value = await domainApi.product(id); if (active) product.value = value }
-  catch { if (active) error.value = '产品详情加载失败，请刷新重试。' }
-}, { immediate: true })
 </script>
 <template>
   <article
@@ -61,7 +49,20 @@ watch(() => props.item.productId, async (id, _old, cleanup) => {
         :highlighted="item.namePresentation?.highlighted"
       />
       <div
-        v-if="!foreign"
+        v-if="foreign"
+        class="shipment-card-meta"
+      >
+        <span
+          class="shipment-card-label"
+          :class="{ 'is-missing': !item.fba?.labelCode }"
+        ><span>标签编码</span><strong>{{ item.fba?.labelCode || '待填写' }}</strong></span>
+        <span
+          v-if="logistics?.merchant"
+          class="shipment-card-logistics"
+        ><span>店铺</span><span>{{ logistics.merchant }}</span></span>
+      </div>
+      <div
+        v-else
         class="shipment-card-customer"
       >
         <span>客户：{{ item.customerProduct?.customerName || '未绑定' }}</span>
@@ -86,36 +87,19 @@ watch(() => props.item.productId, async (id, _old, cleanup) => {
         </div>
       </div>
     </div>
-    <div
-      v-if="foreign"
-      class="shipment-card-label"
-      :class="{ 'is-missing': !item.fba?.labelCode }"
-    >
-      <div><span>标签编码</span><strong>{{ item.fba?.labelCode || '待填写' }}</strong></div>
-    </div>
     <p class="shipment-card-remark">
       <span>备注：<ShipmentRemark
         :text="item.remark"
         :format="item.remarkFormat"
       /></span><span v-if="item.customerProduct?.requirements">特殊需求：{{ item.customerProduct.requirements }}</span>
     </p>
-    <dl
-      v-if="foreign && shippingInfo.length"
-      class="shipment-card-logistics"
-    >
-      <div
-        v-for="field in shippingInfo"
-        :key="field.label"
-        :class="{ 'is-wide': field.wide }"
-      >
-        <dt>{{ field.label }}</dt><dd>{{ field.value }}</dd>
-      </div>
-    </dl>
     <div class="shipment-card-deadline">
-      <span class="shipment-card-planned">{{ scope === 'pending-shipments' ? '计划' : '发货' }} {{ plannedDate }}</span><strong class="shipment-card-latest">最晚 {{ beijingDate(item.latestShipAt) }}</strong><span
-        v-if="Date.now() > new Date(item.latestShipAt).getTime()"
-        class="is-late"
-      >已超时</span>
+      <div class="shipment-card-dates">
+        <span class="shipment-card-planned">{{ scope === 'pending-shipments' ? '计划' : '发货' }} {{ plannedDate }}</span><strong class="shipment-card-latest">最晚 {{ beijingDate(item.latestShipAt) }}</strong><span
+          v-if="Date.now() > new Date(item.latestShipAt).getTime()"
+          class="is-late"
+        >已超时</span>
+      </div>
       <button
         v-if="scope === 'pending-shipments' && canTransfer"
         type="button"
@@ -150,7 +134,7 @@ watch(() => props.item.productId, async (id, _old, cleanup) => {
       class="shipment-card-documents"
       :shipment-id="item.id"
       :scope="scope"
-      :product="product"
+      :product="product ?? undefined"
       :variant-id="item.variantId"
       :product-error="error ? '无法读取说明书' : ''"
     />
@@ -181,26 +165,84 @@ watch(() => props.item.productId, async (id, _old, cleanup) => {
 .shipment-card-box-total{display:inline-flex;align-items:baseline;gap:4px}.shipment-card-pack-size{max-width:100%;margin-left:2px;font-size:11px;color:#64748b;line-height:16px;overflow-wrap:anywhere}
 .shipment-card-remark{grid-area:remark;min-width:0;margin:0;color:#356087;font-size:12px;line-height:18px;overflow-wrap:anywhere}.shipment-card-remark span{white-space:pre-wrap}.shipment-card-remark>span+span:before{content:' · '}
 .home-shipment-card:not(.home-shipment-card--fba) .shipment-card-remark{align-self:center}
+.shipment-card-dates{display:contents}
 .shipment-card-deadline{grid-area:date;display:flex;gap:4px 10px;flex-wrap:wrap;align-items:center;font-size:11px;line-height:16px;color:var(--muted)}
 .home-shipment-card:not(.home-shipment-card--fba) .shipment-card-deadline{min-height:var(--ui-control-height,32px)}
 .shipment-card-latest{color:#b42318;font-weight:700}.shipment-card-deadline .is-late{color:#a76513}.shipment-card-documents{grid-area:files}
-.shipment-card-label{grid-area:label;display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline;justify-content:space-between;border-top:1px solid #edf1f6;padding-top:7px;font-size:11px;line-height:18px;color:#7a879b}
-.shipment-card-label>div{display:flex;align-items:baseline;gap:6px;min-width:0;flex-wrap:wrap}.shipment-card-label strong{font-size:12px;font-weight:600;color:#294c71;overflow-wrap:anywhere}.shipment-card-label.is-missing strong{color:#a76513}
-.shipment-card-logistics{grid-area:logistics;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 12px;font-size:11px;line-height:16px;margin:0;min-width:0}
-.shipment-card-logistics>div{display:flex;gap:6px;min-width:0;align-items:baseline}.shipment-card-logistics .is-wide{grid-column:1 / -1}.shipment-card-logistics dt{color:#7a879b;flex:none}.shipment-card-logistics dd{margin:0;color:#52647d;overflow-wrap:anywhere;min-width:0}
-.home-shipment-card--fba{grid-template-columns:64px minmax(0,1fr) 16px;grid-template-areas:'image name select' 'image counts counts' 'label label label' 'remark remark remark' 'logistics logistics logistics' 'date date date' 'files files files';min-height:calc(var(--shipment-row-height,108px)*2);border:1px solid var(--line);border-radius:6px;padding:10px;column-gap:10px;row-gap:7px;align-content:start;grid-template-rows:auto auto auto auto auto auto 1fr}
-.home-shipment-card--fba:last-child{border-bottom:1px solid var(--line)}.home-shipment-card--fba .shipment-card-image{width:64px;height:64px;align-self:start}.home-shipment-card--fba .shipment-card-name{align-self:center;font-size:14px;line-height:20px}.home-shipment-card--fba .shipment-card-select{align-self:start;margin-top:3px}
-.home-shipment-card--fba .shipment-card-counts{grid-template-columns:minmax(0,.85fr) minmax(0,1.15fr);gap:10px}.home-shipment-card--fba .shipment-card-metric+.shipment-card-metric{padding-left:10px}
-.home-shipment-card--fba .shipment-card-remark{padding:6px 8px;border-radius:4px;background:#f6f8fc;font-size:11px;line-height:17px}
-.home-shipment-card--fba .shipment-card-deadline{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 8px;padding-top:6px;border-top:1px solid #edf1f6}
-.home-shipment-card--fba:not(.home-shipment-card--pending) .shipment-card-deadline{display:flex;gap:2px 10px}
-.home-shipment-card--fba .shipment-card-planned,.home-shipment-card--fba .shipment-card-latest,.home-shipment-card--fba .is-late{grid-column:1}
-.home-shipment-card--fba .home-transfer-button{grid-column:2;grid-row:1 / span 3;align-self:center}
-.home-shipment-card--fba .shipment-card-documents{grid-template-columns:minmax(0,1fr);align-self:end;border-top:1px solid #edf1f6;padding-top:5px}
-.home-shipment-card--fba .shipment-card-documents :deep(.shipment-document-group){display:grid;grid-template-columns:42px minmax(0,1fr);gap:6px;align-items:baseline}
+/* Foreign shipments share one full-width frame per parent. The lane may be
+   half the desktop viewport or the entire mobile viewport. */
+.home-shipment-card--fba {
+  grid-template-columns: 16px 56px minmax(0,1fr) 204px;
+  grid-template-areas: 'select image name counts' 'select image date counts' 'select remark remark remark' 'select files files files';
+  align-content: start; column-gap: 12px; row-gap: 0; padding: 11px 14px 9px; min-height: 0;
+  border-bottom: 1px solid #e5ebf1;
+}
+.home-shipment-card--fba.home-shipment-card--pending {
+  grid-template-columns: 56px minmax(0,1fr) 96px 96px;
+  grid-template-areas: 'image name counts counts' 'image date counts counts' 'remark remark remark remark' 'files files files action';
+}
+.home-shipment-card--fba:first-child { border-radius: 6px 6px 0 0; }
+.home-shipment-card--fba:last-child { border-bottom: 0; border-radius: 0 0 6px 6px; }
+.home-shipment-card--fba:only-child { border-radius: 6px; }
+.home-shipment-card--fba .shipment-card-select { align-self: start; margin-top: 21px; width: 16px; height: 16px; accent-color: var(--accent); }
+.home-shipment-card--fba .shipment-card-image { box-sizing: border-box; width: 56px; height: 56px; align-self: start; border-color: #e5ebf1; background: #fafbfd; }
+.home-shipment-card--fba .shipment-card-name { align-self: start; min-width: 0; font-size: 14px; line-height: 21px; }
+.shipment-card-meta { display: flex; flex-wrap: wrap; gap: 2px 14px; margin-top: 3px; font-size: 12px; font-weight: 400; line-height: 18px; color: #6a7b92; }
+.shipment-card-meta > span { display: flex; align-items: baseline; gap: 5px; min-width: 0; }
+.shipment-card-meta > span > :first-child { flex: none; }
+.shipment-card-label strong, .shipment-card-logistics span + span { min-width: 0; color: #36506d; overflow-wrap: anywhere; }
+.shipment-card-label strong { font-weight: 600; font-variant-numeric: tabular-nums; }
+.shipment-card-label.is-missing strong { color: #a76513; }
+.home-shipment-card--fba .shipment-card-counts { grid-template-columns: 90px minmax(0,1fr); align-self: start; gap: 0; }
+.home-shipment-card--fba .shipment-card-metric--quantity { padding-right: 8px; }
+.home-shipment-card--fba .shipment-card-metric-label { color: #667892; font-size: 12px; line-height: 16px; }
+.home-shipment-card--fba .shipment-card-metric-value { gap: 1px 4px; }
+.home-shipment-card--fba .shipment-card-metric-value strong { font-size: 21px; line-height: 25px; font-weight: 700; }
+.home-shipment-card--fba .shipment-card-pack-size { margin: 0; line-height: 16px; }
+.home-shipment-card--fba .shipment-card-remark { margin-top: 6px; padding-left: 9px; border-left: 2px solid #bfd3ed; color: #355578; }
+.home-shipment-card--fba .shipment-card-deadline {
+  display: contents; color: #64748b; line-height: 18px; font-size: 12px; font-variant-numeric: tabular-nums;
+}
+.home-shipment-card--fba .shipment-card-dates { grid-area: date; display: flex; align-items: center; flex-wrap: wrap; gap: 2px 12px; margin-top: 3px; }
+.home-shipment-card--fba .home-transfer-button { grid-area: action; align-self: center; margin-top: 6px; }
+.home-shipment-card--fba .shipment-card-dates > span, .home-shipment-card--fba .shipment-card-latest { white-space: nowrap; }
+.home-shipment-card--fba .shipment-card-latest { font-weight: 600; }
+.home-shipment-card--fba .shipment-card-documents { margin-top: 6px; align-self: center; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 3px 12px; }
+.home-shipment-card--fba .shipment-card-documents.shipment-documents--has-manual { grid-template-columns: repeat(3, minmax(0,1fr)); }
+.home-shipment-card--fba .shipment-card-documents :deep(.shipment-document-group) { display: grid; grid-template-columns: 40px minmax(0,1fr); gap: 4px; align-items: baseline; }
+.home-shipment-card--fba .shipment-card-documents :deep(.shipment-document-kind) { color: #60748c; }
+.home-shipment-card--fba .shipment-card-documents :deep(.muted) { color: #7a879a; }
+@container shipment-family (max-width: 530px) {
+  .home-shipment-card--fba {
+    grid-template-columns: 16px 48px minmax(0,1fr);
+    grid-template-areas: 'select image name' 'select counts counts' 'select remark remark' 'select date date' 'select files files';
+    column-gap: 9px; padding: 10px;
+  }
+  .home-shipment-card--fba.home-shipment-card--pending {
+    grid-template-columns: 48px minmax(0,1fr);
+    grid-template-areas: 'image name' 'counts counts' 'remark remark' 'date date' 'files files';
+  }
+  .home-shipment-card--fba .shipment-card-select { margin-top: 16px; }
+  .home-shipment-card--fba .shipment-card-image { width: 48px; height: 48px; }
+  .home-shipment-card--fba .shipment-card-counts { margin-top: 8px; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
+  .home-shipment-card--fba .shipment-card-metric-value strong { font-size: 20px; }
+  .home-shipment-card--fba .shipment-card-deadline { display: flex; gap: 2px 8px; margin-top: 6px; }
+  .home-shipment-card--fba .shipment-card-dates { display: contents; }
+  .home-shipment-card--fba .home-transfer-button { margin-top: 0; }
+  .home-shipment-card--fba.home-shipment-card--pending .shipment-card-deadline { display: grid; grid-template-columns: minmax(0,1fr) auto; }
+  .home-shipment-card--fba .shipment-card-dates > :is(span,strong) { grid-column: 1; }
+  .home-shipment-card--fba .home-transfer-button { grid-area: 1 / 2 / span 3 / 3; }
+  .home-shipment-card--fba .shipment-card-documents.shipment-documents--has-manual { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .home-shipment-card--fba .shipment-card-documents :deep(.shipment-manual-group) { grid-column: 1 / -1; }
+}
+@container shipment-family (max-width: 265px) {
+  .home-shipment-card--fba.home-shipment-card--pending .shipment-card-deadline { display: flex; }
+  .home-shipment-card--fba .home-transfer-button { margin-left: 0; }
+  .home-shipment-card--fba .shipment-card-documents,
+  .home-shipment-card--fba .shipment-card-documents.shipment-documents--has-manual { grid-template-columns: minmax(0, 1fr); }
+}
 .home-transfer-button{display:inline-flex;align-items:center;justify-content:center;gap:5px;box-sizing:border-box;margin-left:auto;min-height:var(--ui-control-height,32px);padding:3px 8px;border:1px solid #21834a;border-radius:4px;background:#21834a;color:#fff;font-size:12px;line-height:18px;white-space:nowrap;cursor:pointer}
 .home-transfer-button svg{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}.home-transfer-button:hover:not(:disabled){background:#196c3b}.home-transfer-button:focus-visible{outline:2px solid #21834a;outline-offset:2px}.home-transfer-button:disabled{opacity:.55;cursor:not-allowed}
-@media(max-width:1100px) and (min-width:601px),(max-width:500px){.home-shipment-card--fba{grid-template-columns:40px minmax(0,1fr) 14px;grid-template-areas:'image name select' 'counts counts counts' 'label label label' 'remark remark remark' 'logistics logistics logistics' 'date date date' 'files files files';column-gap:7px;padding:8px}.home-shipment-card--fba .shipment-card-image{width:40px;height:40px}.home-shipment-card--fba .shipment-card-logistics{grid-template-columns:minmax(0,1fr)}.home-shipment-card--fba .shipment-card-logistics .is-wide{display:block}.home-shipment-card--fba .shipment-card-metric-value strong{font-size:20px}.home-shipment-card--fba .shipment-card-counts{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.home-shipment-card--fba .shipment-card-deadline{grid-template-columns:minmax(0,1fr)}.home-shipment-card--fba .home-transfer-button{grid-column:1;grid-row:auto;margin-left:0;margin-top:4px;justify-self:start}}
 @media(max-width:1100px){.home-shipment-card:not(.home-shipment-card--fba){grid-template-columns:18px 52px minmax(0,1fr) auto;grid-template-areas:'select image name counts' 'select image remark counts' 'select image date date' 'select files files files'}}
 @media(max-width:900px) and (min-width:601px),(max-width:420px){.home-shipment-card:not(.home-shipment-card--fba){grid-template-columns:16px 52px minmax(0,1fr);grid-template-areas:'select image name' 'select image counts' 'select remark remark' 'select date date' 'select files files'}.home-shipment-card:not(.home-shipment-card--fba) .shipment-card-counts{justify-content:start}}
 </style>

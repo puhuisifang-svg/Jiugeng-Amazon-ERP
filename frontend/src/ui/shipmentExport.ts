@@ -1,11 +1,14 @@
 import { domainApi } from '@/api/domain'
 import { catalogApi } from '@/api/catalog'
-import type { TodayShipment } from '@/api/dashboard'
+import type { PendingShipment, TodayShipment } from '@/api/dashboard'
 import { nameRuns } from '@/utils/productName'
 import { shipmentUnit, shipmentQuantitySummary } from './shipmentUnits'
 
+type Shipment = TodayShipment | PendingShipment
+export type ShipmentImageTitle = '今日发货' | '待发货' | '往日未发' | '已发货'
+type ImageSlot = { item: Shipment; x: number; y: number; size: number }
 type ExportRun = { text: string; color: string; font: string; x: number; width: number }
-export function wrapShipmentName(context: Pick<CanvasRenderingContext2D, 'measureText' | 'font'>, item: TodayShipment, width: number): ExportRun[][] {
+export function wrapShipmentName(context: Pick<CanvasRenderingContext2D, 'measureText' | 'font'>, item: Shipment, width: number): ExportRun[][] {
   const runs = nameRuns(item.productName, item.namePresentation?.styles, item.namePresentation?.highlighted)
     .map(run => ({ text: run.text, color: run.color === 'RED' ? '#c62828' : '#172033', font: `${run.bold ? 'bold' : 'normal'} 26px sans-serif` }))
   const lines: ExportRun[][] = [[]]; let x = 0
@@ -39,14 +42,15 @@ export function wrapExportText(context: Pick<CanvasRenderingContext2D, 'measureT
   }
   return lines
 }
-async function productImage(productId: string, variantId: string): Promise<HTMLImageElement | undefined> {
+async function productImage(productRequest: ReturnType<typeof domainApi.product>, variantId: string): Promise<HTMLImageElement | undefined> {
   let url = ''; let owned = false
   try {
-    const product = await domainApi.product(productId)
+    const product = await productRequest
     const variant = product.variants.find(v => v.id === variantId)
     if (!variant) return undefined
     if (variant.imageAssetId) { url = URL.createObjectURL(await catalogApi.imageBlob(variant.imageAssetId, 'original')); owned = true }
     else url = variant.imageUrl ?? ''
+    if (!url) return undefined
     return await new Promise<HTMLImageElement | undefined>(resolve => {
       const image = new Image(); image.crossOrigin = 'anonymous'; image.referrerPolicy = 'no-referrer'
       const timer = window.setTimeout(() => { image.src = ''; resolve(undefined) }, 10000)
@@ -57,31 +61,74 @@ async function productImage(productId: string, variantId: string): Promise<HTMLI
   } catch { return undefined }
   finally { if (owned) URL.revokeObjectURL(url) }
 }
-export async function createShipmentImage(items: TodayShipment[], date: string): Promise<{ blob: Blob; missingImages: number }> {
+function setCanvasSize(canvas: HTMLCanvasElement, width: number, height: number) {
+  if (height > 32760 || height * width > 64_000_000) throw new Error('选中商品或备注较多，图片超出浏览器大小限制，请分批导出。')
+  canvas.width = width
+  canvas.height = height
+}
+
+// Render a variant into all its rows at once, without keeping a page of decoded originals in memory.
+async function finishImage(context: CanvasRenderingContext2D, canvas: HTMLCanvasElement, slots: ImageSlot[]) {
+  const products = new Map<string, ReturnType<typeof domainApi.product>>()
+  const variants = new Map<string, ImageSlot[]>()
+  for (const slot of slots) {
+    const key = slot.item.productId + ':' + slot.item.variantId
+    if (!variants.has(key)) variants.set(key, [])
+    variants.get(key)!.push(slot)
+  }
+  const groups = variants.values()
+  let missingImages = 0
+  async function draw() {
+    for (const group of groups) {
+      const { productId, variantId } = group[0]!.item
+      if (!products.has(productId)) products.set(productId, domainApi.product(productId))
+      const image = await productImage(products.get(productId)!, variantId!)
+      for (const { x, y, size, item } of group) {
+        if (image) {
+          const scale = Math.min(size / image.naturalWidth, size / image.naturalHeight)
+          const w = image.naturalWidth * scale, h = image.naturalHeight * scale
+          context.drawImage(image, x - w / 2, y - h / 2, w, h)
+        } else {
+          missingImages++
+          context.font = item.shipmentType === 'FBA' ? 'bold 24px sans-serif' : '20px sans-serif'
+          context.fillStyle = '#8a5260'
+          context.fillText('图片不可用', x - context.measureText('图片不可用').width / 2, y)
+        }
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(4, variants.size) }, draw))
+  const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob(value => value ? resolve(value) : reject(new Error('生成图片失败，请重试。')), 'image/png'))
+  return { blob, missingImages }
+}
+
+export async function createShipmentImage(items: Shipment[], date: string, heading: ShipmentImageTitle = '今日发货'): Promise<{ blob: Blob; missingImages: number }> {
   if (!items.length) throw new Error('没有可导出的发货记录。')
   if (items.some(item => !item.variantId || !item.customerProduct)) throw new Error('存在未绑定客户商品的历史记录，请先编辑补选后再导出。')
   const foreign = items[0]!.shipmentType === 'FBA'
   if (items.some(item => (item.shipmentType === 'FBA') !== foreign)) throw new Error('国内和国外商品请分别勾选导出。')
-  if (foreign) return createForeignShipmentImage(items, date)
+  const dates = items.map(item => 'shipDate' in item ? item.shipDate : item.plannedShipDate)
+  if (new Set(dates).size > 1) {
+    items = items.map((item, index) => ({ ...item, remark: [`计划日期：${dates[index]}`, item.remark].filter(Boolean).join('\n') }))
+  }
+  if (foreign) return createForeignShipmentImage(items, date, heading)
   await document.fonts?.ready
   const canvas = document.createElement('canvas'); const context = canvas.getContext('2d')
   if (!context) throw new Error('当前浏览器不支持图片导出。')
-  const imageCache = new Map<string, Promise<HTMLImageElement | undefined>>()
-  const rows = await Promise.all(items.map(async item => {
-    const imageKey = `${item.productId}:${item.variantId}`
-    if (!imageCache.has(imageKey)) imageCache.set(imageKey, productImage(item.productId, item.variantId!))
-    const image = await imageCache.get(imageKey)
+  const slots: ImageSlot[] = []
+  const rows = items.map(item => {
     context.font = 'bold 26px sans-serif'
     const name = wrapShipmentName(context, item, 400)
     context.font = 'bold 26px sans-serif'
-    const remark = wrapExportText(context, [item.fba ? `国外\n${[(item.fba.details ?? item.fba.batch.details).merchant,(item.fba.details ?? item.fba.batch.details).warehouse].filter(Boolean).join(' · ')}\n标签编码：${item.fba.labelCode || '待填写'}\n每箱装量：${item.fba.unitsPerBox ?? '待填写'}` : '', item.remark, item.customerProduct?.requirements ? `特殊需求：${item.customerProduct.requirements}` : ''].filter(Boolean).join('\n') || '—', 580)
-    return { item, image, name, remark, height: Math.max(160, Math.max(name.length, remark.length) * 36 + 40) }
-  }))
-  canvas.width = 1600; canvas.height = 240 + rows.reduce((sum, row) => sum + row.height, 0)
+    const remark = wrapExportText(context, [item.fba ? `国外\n${(item.fba.details ?? item.fba.batch.details).merchant || ''}\n标签编码：${item.fba.labelCode || '待填写'}\n每箱装量：${item.fba.unitsPerBox ?? '待填写'}` : '', item.remark, item.customerProduct?.requirements ? `特殊需求：${item.customerProduct.requirements}` : ''].filter(Boolean).join('\n') || '—', 580)
+    return { item, name, remark, height: Math.max(160, Math.max(name.length, remark.length) * 36 + 40) }
+  })
+  setCanvasSize(canvas, 1600, 240 + rows.reduce((sum, row) => sum + row.height, 0))
   context.fillStyle = '#ffffff'; context.fillRect(0, 0, canvas.width, canvas.height)
-  const title = '今日发货清单--'
+  const title = heading + '清单--'
+  const dateLabel = heading === '今日发货' ? '发货日期' : '计划发货日期'
   context.fillStyle = '#172033'; context.font = 'bold 40px sans-serif'; context.fillText(title, 40, 62)
-  context.fillStyle = '#dc2626'; context.fillText(`发货日期：${date}`, 40 + context.measureText(title).width, 62)
+  context.fillStyle = '#dc2626'; context.fillText(`${dateLabel}：${date}`, 40 + context.measureText(title).width, 62)
   context.font = '24px sans-serif'; context.fillStyle = '#566176'
   context.fillText(`共 ${items.length} 条    数量：${shipmentQuantitySummary(items)}    箱数：${items.reduce((sum, item) => sum + item.boxCount, 0)} 箱`, 40, 110)
   context.fillStyle = '#edf1f7'; context.fillRect(40, 140, 1520, 60)
@@ -101,34 +148,26 @@ export async function createShipmentImage(items: TodayShipment[], date: string):
     context.fillText(`${row.item.quantity} ${shipmentUnit(row.item.quantityUnit)}`, 650, center); context.fillText(`${row.item.boxCount} 箱`, 800, center)
     context.fillStyle = '#dc2626'
     row.remark.forEach((line, i) => context.fillText(line, 960, center + (i - (row.remark.length - 1) / 2) * 36))
-    if (row.image) {
-      const scale = Math.min(130 / row.image.naturalWidth, 130 / row.image.naturalHeight)
-      const width = row.image.naturalWidth * scale; const height = row.image.naturalHeight * scale
-      context.drawImage(row.image, 55 + (130 - width) / 2, center - height / 2, width, height)
-    } else { context.font = '20px sans-serif'; context.fillStyle = '#8a5260'; context.fillText('图片不可用', 55, center) }
+    slots.push({ item: row.item, x: 120, y: center, size: 130 })
     y += row.height; context.strokeStyle = '#e2e7ee'; context.beginPath(); context.moveTo(40, y); context.lineTo(1560, y); context.stroke()
   }
-  const blob = await new Promise<Blob>((resolve, reject) => { canvas.toBlob(value => value ? resolve(value) : reject(new Error('生成图片失败，请重试。')), 'image/png') })
-  return { blob, missingImages: rows.filter(row => !row.image).length }
+  return finishImage(context, canvas, slots)
 }
 
-async function createForeignShipmentImage(items: TodayShipment[], date: string): Promise<{ blob: Blob; missingImages: number }> {
+async function createForeignShipmentImage(items: Shipment[], date: string, heading: ShipmentImageTitle) {
   await document.fonts?.ready
   const canvas = document.createElement('canvas'), context = canvas.getContext('2d')
   if (!context) throw new Error('当前浏览器不支持图片导出。')
   const labelWidth = 220, productWidth = 420, imageHeight = 420, headingHeight = 72, groupGap = 24
-  const imageCache = new Map<string, Promise<HTMLImageElement | undefined>>()
-  const products = await Promise.all(items.map(async item => {
-    const key = `${item.productId}:${item.variantId}`
-    if (!imageCache.has(key)) imageCache.set(key, productImage(item.productId, item.variantId!))
-    const image = await imageCache.get(key)
+  const slots: ImageSlot[] = []
+  const products = items.map(item => {
     const name = wrapShipmentName(context, item, productWidth - 28)
     context.font = 'bold 26px sans-serif'
     const label = wrapExportText(context, item.fba?.labelCode || '待填写', productWidth - 28)
     const pack = item.fba?.unitsPerBox == null ? '每箱装量待填写' : `每箱${item.fba.unitsPerBox}${shipmentUnit(item.quantityUnit)}`
     const remark = wrapExportText(context, [item.remark?.trim(), pack, item.customerProduct?.requirements ? `特殊需求：${item.customerProduct.requirements}` : ''].filter(Boolean).join('\n'), productWidth - 28)
-    return { item, image, name, label, remark }
-  }))
+    return { item, name, label, remark }
+  })
   const groups = []
   for (let i = 0; i < products.length; i += 5) {
     const rows = products.slice(i, i + 5)
@@ -138,12 +177,11 @@ async function createForeignShipmentImage(items: TodayShipment[], date: string):
   }
   const height = headingHeight + groups.reduce((sum, group) => sum + group.height, 0) + (groups.length - 1) * groupGap + 2
   const width = labelWidth + Math.min(5, items.length) * productWidth + 2
-  if (height > 32760 || height * width > 64_000_000) throw new Error('选中商品或备注较多，图片超出浏览器大小限制，请分批导出。')
-  canvas.width = width; canvas.height = height
+  setCanvasSize(canvas, width, height)
   context.fillStyle = '#ffffff'; context.fillRect(0, 0, width, height)
   context.textBaseline = 'middle'; context.fillStyle = '#ff0000'; context.font = 'bold 40px sans-serif'
   context.fillText('发国外', 12, headingHeight / 2)
-  context.font = 'bold 34px sans-serif'; context.fillText(`今日发货  ${date}`, labelWidth + 12, headingHeight / 2)
+  context.font = 'bold 34px sans-serif'; context.fillText(`${heading}  ${date}`, labelWidth + 12, headingHeight / 2)
   const centerText = (lines: string[], x: number, y: number, height: number, color = '#ff0000', size = 26) => {
     context.font = `bold ${size}px sans-serif`; context.fillStyle = color
     lines.forEach((line, i) => context!.fillText(line, x + (productWidth - context!.measureText(line).width) / 2, y + height / 2 + (i - (lines.length - 1) / 2) * 36))
@@ -159,11 +197,7 @@ async function createForeignShipmentImage(items: TodayShipment[], date: string):
       group.rows.forEach((row, column) => {
         const x = labelWidth + column * productWidth
         if (rowIndex === 0) {
-          if (row.image) {
-            const scale = Math.min((productWidth - 24) / row.image.naturalWidth, (height - 24) / row.image.naturalHeight)
-            const w = row.image.naturalWidth * scale, h = row.image.naturalHeight * scale
-            context.drawImage(row.image, x + (productWidth - w) / 2, y + (height - h) / 2, w, h)
-          } else centerText(['图片不可用'], x, y, height, '#8a5260', 24)
+          slots.push({ item: row.item, x: x + productWidth / 2, y: y + height / 2, size: imageHeight - 24 })
         } else if (rowIndex === 1) {
           row.name.forEach((line, lineIndex) => {
             const lineWidth = line.reduce((sum, run) => sum + run.width, 0)
@@ -182,6 +216,5 @@ async function createForeignShipmentImage(items: TodayShipment[], date: string):
     for (const x of [1, ...Array.from({ length: group.rows.length + 1 }, (_, index) => labelWidth + index * productWidth)]) { context.moveTo(x, top); context.lineTo(x, top + group.height) }
     context.stroke(); top += group.height + groupGap
   }
-  const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob(value => value ? resolve(value) : reject(new Error('生成图片失败，请重试。')), 'image/png'))
-  return { blob, missingImages: products.filter(row => !row.image).length }
+  return finishImage(context, canvas, slots)
 }

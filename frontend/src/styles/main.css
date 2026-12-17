@@ -83,6 +83,11 @@ a { color: inherit; }
 .data-table .shipment-date-cell { vertical-align: middle; color: var(--ink); background: #fbfcfe; font-weight: 700; }
 .operation-form.shipment-transfer-dialog { padding: 28px; gap: 20px; }
 .shipment-transfer-dialog h2 { padding-right: 40px; }
+.shipment-amount-error { color: #b42318; font-size: 12px; line-height: 18px; margin: 4px 0 0; }
+input.shipment-number:enabled:invalid, input.shipment-number:enabled:invalid:focus {
+  border-color: #b42318;
+  box-shadow: inset 0 0 0 1px #b42318;
+}
 .shipment-transfer-summary { margin: 0; padding: 12px 14px; color: var(--muted); background: #f5f7fa; border-radius: 7px; }
 .shipment-transfer-dialog .form-footer { margin-top: 4px; padding-top: 18px; border-top: 1px solid var(--line); }
 .data-table .shipment-remark { min-width: 180px; max-width: 300px; white-space: normal; overflow-wrap: anywhere; }

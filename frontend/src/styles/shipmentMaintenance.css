@@ -29,7 +29,8 @@
 #main-content .shipment-tools .new-shipment { background:var(--lane-ink); padding-inline:12px; }
 #main-content .shipment-tools .new-shipment:hover { filter:brightness(.93); }
 #main-content .shipment-tools .secondary-button { border:1px solid #c9d8ee; color:#215bab; background:#fff; }
-#main-content .shipment-tools .shipment-batch-action:not(:disabled) { color:#106c49; border-color:#90cfb3; background:#effaf4; }
+#main-content .shipment-tools .shipment-batch-action:not(:disabled),
+#main-content .shipment-tools .shipment-export-button.is-selected:not(:disabled) { color:#106c49; border-color:#90cfb3; background:#effaf4; }
 #main-content .shipment-tools .secondary-button:hover:not(:disabled) { background:#f2f7ff; }
 #main-content .shipment-tools button:disabled { background:#f7f9fc; border-color:#dfe5ee; color:#8190a5; opacity:1; cursor:not-allowed; }
 #main-content .shipment-tools .return-home, #main-content .shipment-tools .transfer-link {

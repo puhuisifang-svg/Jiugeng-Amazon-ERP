@@ -11,19 +11,48 @@ function editor(props = {}) {
   const wrapper = mount(FbaShipmentBatchEditor, { props: { scope: 'today-shipments', ...props }, global: { stubs: { CustomerSearchSelect: true, CustomerOrderProductPicker: true, CustomerProductImage: true, DatePicker: true } } })
   wrappers.push(wrapper); return wrapper
 }
-async function add(wrapper: ReturnType<typeof mount>) {
+async function add(wrapper: ReturnType<typeof mount>, priceUnit = '套') {
   await flushPromises()
   await wrapper.get('.fba-items-heading button').trigger('click')
-  wrapper.findComponent({ name: 'CustomerOrderProductPicker' }).vm.$emit('confirm', [{ id: 'cp', customerId: 'self', productId: 'p', variantId: 'v', productName: '合成垫子', skuCode: 'SYN-SKU', priceUnit: '套' }])
+  wrapper.findComponent({ name: 'CustomerOrderProductPicker' }).vm.$emit('confirm', [{ id: 'cp', customerId: 'self', productId: 'p', variantId: 'v', productName: '合成垫子', skuCode: 'SYN-SKU', priceUnit }])
   await flushPromises()
 }
 beforeEach(() => { vi.clearAllMocks(); HTMLDialogElement.prototype.showModal = function () { this.open = true }; HTMLDialogElement.prototype.close = function () { this.open = false } })
 afterEach(() => wrappers.splice(0).forEach(w => w.unmount()))
 describe('FBA batch editing', () => {
+  it.each([['pending-shipments','套'], ['today-shipments','套'], ['pending-shipments','米'], ['today-shipments','公斤']])('rejects fractional, zero and excessive counts before creating %s in %s', async (scope, unit) => {
+    const wrapper = editor({ scope })
+    await add(wrapper, unit)
+    const fields = wrapper.findAll('.fba-line-fields input[type=number]')
+    expect(fields).toHaveLength(3)
+    const form = wrapper.get('#fba-batch-form')
+    for (const [index, field] of fields.entries()) {
+      expect(field.attributes('step')).toBe('1')
+      expect(field.attributes('min')).toBe('1')
+      for (const invalid of [['1.001','0','1000000000'], ['0.22333','1.2','2147483648'], ['0.001','0','-1']][index]!) {
+        await field.setValue(invalid)
+        await form.trigger('submit')
+        expect(dashboardApi.createFbaBatch).not.toHaveBeenCalled()
+        expect(wrapper.get('.shipment-amount-error').text()).toContain(Number(invalid) >= 1000000000 ? '不能超过' : '正整数')
+      }
+      await field.setValue(index === 2 ? '' : '1')
+    }
+    await fields[0]!.setValue('1.001')
+    await fields[1]!.setValue('0.22333')
+    await fields[2]!.setValue('0.001')
+    expect(wrapper.get('.shipment-amount-error').text()).toBe('发货数量、箱数、每箱装量须为正整数。')
+    await fields[0]!.setValue('1')
+    await fields[1]!.setValue('1')
+    await fields[2]!.setValue('')
+    await form.trigger('submit')
+    expect(dashboardApi.createFbaBatch).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(dashboardApi.createFbaBatch).mock.calls[0]?.[2][0]?.fba?.unitsPerBox).toBeNull()
+  })
   it('freezes uncertain requests, blocks duplicate saves and retries with identical payload/key', async () => {
     let reject!: (reason: Error) => void
     vi.mocked(dashboardApi.createFbaBatch).mockImplementationOnce(() => new Promise((_resolve, fail) => { reject = fail })).mockResolvedValue(batch)
     const wrapper = editor(); await add(wrapper)
+    expect(wrapper.text()).not.toMatch(/目的仓|运输方式|货件 \/ 参考编号|收货地址 \/ 货代/)
     expect(wrapper.text()).not.toContain('批次名称'); expect(wrapper.text()).not.toContain('目的站点')
     await wrapper.get('.fba-line-fields input[maxlength="128"]').setValue('SYN-LABEL')
     const field = wrapper.get('textarea')

@@ -1,6 +1,24 @@
+## ERP-155 管理页图片导出（2026-12-16，本地）
+
+- [DashboardMaintenanceView](../../frontend/src/views/DashboardMaintenanceView.vue) 按已应用状态和当前分区读取本页勾选行，沿用列表顺序。待处理、今日待发、往日未发、已发货可导出。已归档和已转入记录不开放勾选。管理页切换分区、重新加载或离开时，关闭旧预览并丢弃迟到结果。外箱标 PDF 的 50 条限制独立于图片。
+- 管理页与首页今日发货共用 [ShipmentImageExport](../../frontend/src/components/ShipmentImageExport.vue) 的预览、文件名、缺图提示和临时链接回收，以及 [shipmentExport](../../frontend/src/ui/shipmentExport.ts) 的 PNG 绘制。待发取 plannedShipDate，今日管理取 shipDate，首页继续以 businessDate 标题导出。多日清单在备注区逐条加注计划日期，保留原备注和特殊需求。每次导出复用父体请求，每个变体只解码一次，最多同时处理 4 张原图。导出只读，无新增接口、权限或迁移。
+
+## ERP-155 发货数量校验（2026-12-16，本地）
+
+- [shipmentAmounts](../../frontend/src/ui/shipmentAmounts.ts) 统一处理表单步长、上下限、保存前提示和原记录检查。新建用客户商品计价单位，编辑保留原绑定时用发货单位快照，客户订单安排用订单行单位。订单原单保留计价精度，以千分位计算可安排余量。不足 1 个单位的余量显示原值，禁用该行并提示核对原单。所有单位的发货数量、箱数、已填的每箱装量统一为正整数。分箱只有在能整除时才推算每箱装量。
+- [ShipmentQuantity](../../deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/java/com/jiugeng/erp/ShipmentQuantity.java) 按数值校验正整数，不区分计量单位。数据库返回的 1.000 视为整数，1.25 会被拒绝。箱数在发货及订单安排请求反序列化时即拒绝小数，避免自动截断。排查时同时看 DashboardService、ShipmentDispatchService 和 OrderFulfillmentService。历史异常记录先在完整编辑中更正，不自动改写。订单原单计价和采购运单不共用本规则。
+
+## ERP-155 国外待发按箱转入今日（2026-12-16，本地）
+
+- 首页和发货管理的单条、批量操作共用 [ShipmentTransferBoxes](../../frontend/src/components/ShipmentTransferBoxes.vue) 和 [shipmentTransfer](../../frontend/src/ui/shipmentTransfer.ts)。同一条记录、同一版本遇到未确认结果时保留原参数和请求键。国内沿用整单流程。客户商品选择器由订单、国内外发货和开票复用，检查挂到 body 的弹窗时同时验证分页下拉。
+- [DashboardService.transfer](../../deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/java/com/jiugeng/erp/dashboard/DashboardService.java) 对国外记录加锁并核对版本、箱数与装量。部分转单在一个事务中扣减待发、保留原单并创建本次转出快照及今日记录，沿用既有一对一关联。整单转出时按剩余实数处理尾箱。实际发货不再扣待发。退回部分批次时只重开自己的快照，单列一条待发，避免覆盖后续操作。排查时用原单的 `DASHBOARD_PENDING_SHIPMENT_SPLIT`、转入和接收事件核对本次数量及余量。
+- 同轮追加国外排序及卡片。[DashboardRepository](../../deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/java/com/jiugeng/erp/dashboard/DashboardRepository.java) 的 `FAMILY_ORDER` 用筛选结果中父体最近一次创建时间倒序排列父体，组内以变体的最小 SKU 编码快照、变体 ID 和记录创建时间倒序、记录 ID 保持稳定。首页国内记录仍按原创建时间和 ID 排序，管理页仅在显式 FBA 分区使用新规则，先排序再按明细分页。同组可能在相邻两页间续排。
+- [HomeShipmentBoard](../../frontend/src/components/HomeShipmentBoard.vue) 以父体为单位复用商品详情请求。[foreignShipmentFamilies](../../frontend/src/utils/homeShipmentGroups.ts) 按 productId 和 variantId 聚拢记录，单条缺失父体键时独立展示。展示和选中导出共用分组顺序，单据仍按自己的 ID 处理。不要用商品名、客户商品编号或发货批次替代父体键。
+- 原有四项物流字段退出发货界面和导出，保留数据库与接口兼容。国外搜索仅在物流信息中匹配店铺和标签编码。无新增迁移。验证范围及待办见[状态报告](../08-project-management/STATUS_REPORT.md)的 ERP-155 记录。
+
 ## ERP-150～154 正式交接（2026-12-16）
 
-用户已授权将本轮五项改动交给 PJM 发布。验证和未覆盖项见[状态报告](../08-project-management/STATUS_REPORT.md)首节。交接时共 81 个未提交路径，基线 `4df3755e1169e25301cae887312d195a048216cc`。生产相对基线新增 [V117](../../deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/resources/db/migration/V117__shipment_remark_format.sql) 与 [V118](../../deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/resources/db/migration/V118__monitoring_read_indexes.sql)。PJM 接管后独立复核、提交、合并并核验部署。下方本地记录保留各阶段证据。
+用户已授权将本轮五项改动交给 PJM 发布。验证和未覆盖项见[状态报告](../08-project-management/STATUS_REPORT.md)的 ERP-150～154 统一验证记录。交接时共 81 个未提交路径，基线 `4df3755e1169e25301cae887312d195a048216cc`。生产相对基线新增 [V117](../../deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/resources/db/migration/V117__shipment_remark_format.sql) 与 [V118](../../deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/resources/db/migration/V118__monitoring_read_indexes.sql)。PJM 接管后独立复核、提交、合并并核验部署。下方本地记录保留各阶段证据。
 
 ## ERP-154 上新监控与产品监控性能排查（2026-12-16，本地未提交）
 

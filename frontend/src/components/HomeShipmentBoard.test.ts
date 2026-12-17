@@ -14,6 +14,8 @@ describe('home shipping lanes', () => {
     expect(wrapper.find('.domestic-shipment-rows').findAllComponents({ name: 'HomeShipmentCard' })).toHaveLength(1)
     const foreign: VueWrapper<InstanceType<typeof HomeShipmentCard>>[] = wrapper.get('.fba-product-grid').findAllComponents(HomeShipmentCard)
     expect(foreign).toHaveLength(13)
+    expect(wrapper.findAll('.shipment-family')).toHaveLength(13)
+    expect(wrapper.find('.shipment-family-heading').exists()).toBe(false)
     expect(foreign.map(card=>card.props('item').id)).toEqual(rows.slice(1).map(row=>row.id))
     expect(wrapper.findAll('h2').map(h=>h.text())).toEqual(['国内','国外'])
     for (const text of ['batch-a','batch-b','合成美国站','自营 FBA','客户订单']) expect(wrapper.text()).not.toContain(text)

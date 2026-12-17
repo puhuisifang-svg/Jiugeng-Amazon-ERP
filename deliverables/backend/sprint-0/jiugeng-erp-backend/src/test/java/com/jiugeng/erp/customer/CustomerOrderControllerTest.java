@@ -53,14 +53,31 @@ class CustomerOrderControllerTest {
         mvc.perform(put(invoicePath).header("Authorization",token).contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsString(Map.of("version",1,"invoiced",false)))).andExpect(status().isConflict());
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM customer_order_invoice WHERE order_id=?",Integer.class,id)).isEqualTo(1);
     }
-    @Test void fractionalAllocationRoundTripAndDispatchNeverDoubleCount() throws Exception {
-        String token=login("ADMIN"),cp=fixture();var data=input(cp);data.put("externalNumber","SYN-EXT_900");var order=body(send(token,BASE,data).andExpect(status().isOk()));String id=order.path("id").asText();
+    @Test void countedOrderRejectsFractionalArrangementWithoutCreatingPendingRows() throws Exception {
+        String token=login("ADMIN"),cp=fixture();
+        jdbc.update("UPDATE customer_product SET price_unit='件' WHERE id=?",cp);
+        var data=input(cp);
+        var lineInput=new HashMap<String,Object>(Map.of("customerProductId",cp,"name","合成商品","specification","合成规格",
+            "unit","件","quantity","10","netUnitPrice","10","taxRate","1","deliveryDate",date(),"remark",""));
+        data.put("lines",List.of(lineInput));
+        var order=body(send(token,BASE,data).andExpect(status().isOk()));
+        String id=order.path("id").asText(),line=order.path("lines").get(0).path("id").asText();
+        arrange(token,id,arrange(line,"1.001"),"fractional-count").andExpect(status().isBadRequest());
+        var boxes=mapper.valueToTree(arrange(line,"2"));
+        ((com.fasterxml.jackson.databind.node.ObjectNode)boxes.path("items").get(0)).put("boxCount",1.25);
+        send(token,BASE+"/"+id+"/arrangements",boxes).andExpect(status().isBadRequest());
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM customer_order_allocation WHERE order_id=?",Integer.class,id)).isZero();
+        arrange(token,id,arrange(line,"2"),"whole-count").andExpect(status().isOk());
+    }
+    @Test void wholeMeterAllocationRoundTripAndDispatchNeverDoubleCount() throws Exception {
+        String token=login("ADMIN"),cp=fixture();var data=input(cp,"2");data.put("externalNumber","SYN-EXT_900");var order=body(send(token,BASE,data).andExpect(status().isOk()));String id=order.path("id").asText();
         jdbc.update("UPDATE customer_product SET customer_product_code='CHANGED-CODE' WHERE id=?",cp);
-        String line=order.path("lines").get(0).path("id").asText();var request=arrange(line,"0.500");
+        String line=order.path("lines").get(0).path("id").asText();var request=arrange(line,"1");
+        arrange(token,id,arrange(line,"0.500"),"fractional-meter").andExpect(status().isBadRequest());
         var allocation=body(arrange(token,id,request,"same-key").andExpect(status().isOk())).get(0);
         arrange(token,id,request,"same-key").andExpect(status().isOk());
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM customer_order_allocation WHERE order_id=?",Integer.class,id)).isEqualTo(1);
-        arrange(token,id,arrange(line,"1.001"),"too-many").andExpect(status().isConflict());
+        arrange(token,id,arrange(line,"2"),"too-many").andExpect(status().isConflict());
         String pending=allocation.path("pendingId").asText();String pendingPath="/api/v1/dashboard-maintenance/pending-shipments/"+pending;
         String list="/api/v1/dashboard-maintenance/pending-shipments";
         for (String keyword : java.util.List.of(order.path("orderNumber").asText(), "syn-ext_9")) {
@@ -71,27 +88,29 @@ class CustomerOrderControllerTest {
         }
         assertThat(body(mvc.perform(get(list).param("keyword","%").header("Authorization",token))
             .andExpect(status().isOk())).path("totalElements").asInt()).isZero();
-        var transfer=Map.of("quantity",0.5,"boxCount",1,"latestShipTime",date()+"T23:59:00","version",0);
+        send(token,pendingPath+"/transfer-to-today",Map.of("quantity",0.5,"boxCount",1,"latestShipTime",date()+"T23:59:00","version",0))
+            .andExpect(status().isBadRequest());
+        var transfer=Map.of("quantity",1,"boxCount",1,"latestShipTime",date()+"T23:59:00","version",0);
         var today=body(send(token,pendingPath+"/transfer-to-today",transfer).andExpect(status().isOk()));String todayId=today.path("id").asText();
         assertThat(today.path("customerProduct").path("customerProductCode").asText()).isEqualTo("SYN-CUSTOMER-CODE");
-        assertThat(today.path("quantity").decimalValue()).isEqualByComparingTo("0.5");assertThat(today.path("quantityUnit").asText()).isEqualTo("米");
+        assertThat(today.path("quantity").decimalValue()).isEqualByComparingTo("1");assertThat(today.path("quantityUnit").asText()).isEqualTo("米");
         var returned=body(send(token,"/api/v1/dashboard-maintenance/today-shipments/"+todayId+"/transfer-to-pending",Map.of("version",0,"reason","合成调整")).andExpect(status().isOk()));
         assertThat(returned.path("id").asText()).isEqualTo(pending);
-        var todayAgain=body(send(token,pendingPath+"/transfer-to-today",Map.of("quantity",0.5,"boxCount",1,"latestShipTime",date()+"T23:59:00","version",returned.path("version").asLong())).andExpect(status().isOk()));
+        var todayAgain=body(send(token,pendingPath+"/transfer-to-today",Map.of("quantity",1,"boxCount",1,"latestShipTime",date()+"T23:59:00","version",returned.path("version").asLong())).andExpect(status().isOk()));
         send(token,"/api/v1/shipping/today-shipments/"+todayId+"/dispatch",Map.of("version",todayAgain.path("version").asLong())).andExpect(status().isOk());
         var updated=body(mvc.perform(get(BASE+"/"+id).header("Authorization",token)).andExpect(status().isOk()));
-        assertThat(updated.path("lines").get(0).path("shippedQuantity").decimalValue()).isEqualByComparingTo("0.5");
+        assertThat(updated.path("lines").get(0).path("shippedQuantity").decimalValue()).isEqualByComparingTo("1");
         assertThat(updated.path("lines").get(0).path("allocatedQuantity").decimalValue()).isEqualByComparingTo("0");
         arrange(token,id,arrange(line,"1"),"remainder").andExpect(status().isOk());
     }
     @Test void archiveReleasesQuantityAndRejectsOversizedMutation() throws Exception {
-        String token=login("ADMIN"),cp=fixture();var order=body(send(token,BASE,input(cp)).andExpect(status().isOk()));String id=order.path("id").asText();
-        String line=order.path("lines").get(0).path("id").asText();var a=body(arrange(token,id,arrange(line,"1.5"),"full").andExpect(status().isOk())).get(0);
+        String token=login("ADMIN"),cp=fixture();var order=body(send(token,BASE,input(cp,"2")).andExpect(status().isOk()));String id=order.path("id").asText();
+        String line=order.path("lines").get(0).path("id").asText();var a=body(arrange(token,id,arrange(line,"2"),"full").andExpect(status().isOk())).get(0);
         String pending=a.path("pendingId").asText();
-        var shipment=Map.of("date",date(),"productId",cp,"variantId",cp,"customerProductId",cp,"quantity",2,"boxCount",1,"latestShipTime",date()+"T23:59:00");
+        var shipment=Map.of("date",date(),"productId",cp,"variantId",cp,"customerProductId",cp,"quantity",3,"boxCount",1,"latestShipTime",date()+"T23:59:00");
         mvc.perform(patch("/api/v1/dashboard-maintenance/pending-shipments/"+pending).header("Authorization",token).contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsString(Map.of("shipment",shipment,"version",0)))).andExpect(status().isConflict());
         send(token,"/api/v1/dashboard-maintenance/pending-shipments/"+pending+"/archive",Map.of("version",0,"reason","测试删除")).andExpect(status().isOk());
-        arrange(token,id,arrange(line,"1.5"),"again").andExpect(status().isOk());
+        arrange(token,id,arrange(line,"2"),"again").andExpect(status().isOk());
     }
     @Test void validatesCustomerTitlePrecisionAndDuplicateOrderAndPermissions() throws Exception {
         String token=login("ADMIN"),cp=fixture();var input=input(cp);input.put("externalNumber","SYN-ORDER");
@@ -126,12 +145,15 @@ class CustomerOrderControllerTest {
         mvc.perform(put(BASE+"/"+id).header("Authorization",token).contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsString(changed))).andExpect(status().isConflict());
     }
     @Test void shipmentEditsSynchronizeOrderPlanAndStatisticsStayOrderScoped() throws Exception {
-        String token=login("ADMIN"),cp=fixture();var order=body(send(token,BASE,input(cp)).andExpect(status().isOk()));String id=order.path("id").asText();
+        String token=login("ADMIN"),cp=fixture();var order=body(send(token,BASE,input(cp,"2")).andExpect(status().isOk()));String id=order.path("id").asText();
         var a=body(arrange(token,id,arrange(order.path("lines").get(0).path("id").asText(),"1"),"plan").andExpect(status().isOk())).get(0);
         String pending=a.path("pendingId").asText();
-        var shipment=Map.of("date",date(),"productId",cp,"variantId",cp,"customerProductId",cp,"quantity",1.25,"boxCount",3,"remark","新的包装备注","latestShipTime",date()+"T23:59:00");
+        var shipment=new HashMap<String,Object>(Map.of("date",date(),"productId",cp,"variantId",cp,"customerProductId",cp,"quantity",1.25,"boxCount",3,"remark","新的包装备注","latestShipTime",date()+"T23:59:00"));
+        mvc.perform(patch("/api/v1/dashboard-maintenance/pending-shipments/"+pending).header("Authorization",token).contentType(MediaType.APPLICATION_JSON)
+            .content(mapper.writeValueAsString(Map.of("shipment",shipment,"version",0)))).andExpect(status().isBadRequest());
+        shipment.put("quantity",2);
         mvc.perform(patch("/api/v1/dashboard-maintenance/pending-shipments/"+pending).header("Authorization",token).contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsString(Map.of("shipment",shipment,"version",0)))).andExpect(status().isOk());
-        mvc.perform(get(BASE+"/"+id+"/arrangements").header("Authorization",token)).andExpect(status().isOk()).andExpect(jsonPath("$[0].details.boxCount").value(3)).andExpect(jsonPath("$[0].details.remark").value("新的包装备注")).andExpect(jsonPath("$[0].details.quantity").value(1.25));
+        mvc.perform(get(BASE+"/"+id+"/arrangements").header("Authorization",token)).andExpect(status().isOk()).andExpect(jsonPath("$[0].details.boxCount").value(3)).andExpect(jsonPath("$[0].details.remark").value("新的包装备注")).andExpect(jsonPath("$[0].details.quantity").value(2));
         mvc.perform(get("/api/v1/shipping/statistics").param("from",date()).param("to",date()).param("orderId",id).header("Authorization",token)).andExpect(status().isOk()).andExpect(jsonPath("$.summary.records").value(0));
     }
     @Test void documentsValidateContentsPermissionsAndOwnership() throws Exception {
@@ -174,8 +196,9 @@ class CustomerOrderControllerTest {
     }
     Map<String,Object> arrange(String line,String qty) {return Map.of("version",0,"recipient","合成收货人","phone","13800138000","address","合成地址","items",List.of(Map.of("lineId",line,"quantity",qty,"boxCount",1,"plannedDate",date(),"latestDate",date(),"remark","")));}
     ResultActions arrange(String token,String id,Map<String,Object> value,String key)throws Exception {return mvc.perform(post(BASE+"/"+id+"/arrangements").header("Authorization",token).header("Idempotency-Key",key).contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsString(value)));}
-    Map<String,Object> input(String cp) {
-        var line=Map.of("customerProductId",cp,"name","合成商品","specification","合成规格","unit","米","quantity","1.5","netUnitPrice","10","taxRate","1","deliveryDate",date(),"remark","");
+    Map<String,Object> input(String cp) {return input(cp,"1.5");}
+    Map<String,Object> input(String cp,String quantity) {
+        var line=Map.of("customerProductId",cp,"name","合成商品","specification","合成规格","unit","米","quantity",quantity,"netUnitPrice","10","taxRate","1","deliveryDate",date(),"remark","");
         return new HashMap<>(Map.ofEntries(Map.entry("customerId",cp),Map.entry("source","OFFLINE"),Map.entry("orderDate",date()),Map.entry("deliveryDate",date()),Map.entry("invoiceRequired",true),Map.entry("invoiceTitle","合成抬头"),Map.entry("taxNumber","SYN-TAX"),Map.entry("recipient","合成收货人"),Map.entry("phone","13800138000"),Map.entry("address","合成地址"),Map.entry("lines",List.of(line,line))));
     }
     String fixture() {

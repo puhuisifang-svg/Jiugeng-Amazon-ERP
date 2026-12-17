@@ -112,9 +112,20 @@ class DashboardRepository {
         jdbc.sql("DELETE FROM dashboard_image_asset WHERE id=:id AND status='PENDING'").param("id", id).update();
     }
 
+    // Rank each foreign parent by its newest matching line, then keep each variant together
+    // even if its code snapshot changed. Domestic home rows retain their own creation order.
+    private static final String FAMILY_ORDER = """
+             ORDER BY CASE WHEN shipment_type='FBA'
+                       THEN MAX(created_at) OVER (PARTITION BY shipment_type,product_id)
+                       ELSE created_at END DESC,
+                      shipment_type, CASE WHEN shipment_type='FBA' THEN product_id ELSE id END,
+                      MIN(product_code_snapshot) OVER (PARTITION BY shipment_type,product_id,variant_id),
+                      variant_id,created_at DESC,id
+            """;
+
     List<TodayShipment> homeToday(LocalDate date) {
         return jdbc.sql(todaySelect() + " WHERE status='ACTIVE' AND ship_date=:date"
-                + " ORDER BY created_at DESC,id")
+                + FAMILY_ORDER)
                 .param("date", date).query(this::mapToday).list();
     }
 
@@ -125,7 +136,7 @@ class DashboardRepository {
 
     List<PendingShipment> homePendingShipments() {
         return jdbc.sql(pendingShipmentSelect() + " WHERE status='PENDING'"
-                + " ORDER BY created_at DESC,id")
+                + FAMILY_ORDER)
                 .query(this::mapPendingShipment).list();
     }
 
@@ -174,7 +185,8 @@ class DashboardRepository {
             query.params.put("today",today);
         }
         long total = count(query, "dashboard_today_shipment");
-        query.sql.append(" ORDER BY ship_date DESC,latest_ship_at,product_code_snapshot,id LIMIT :limit OFFSET :offset");
+        query.sql.append(shipmentType==ShipmentType.FBA ? FAMILY_ORDER : " ORDER BY ship_date DESC,latest_ship_at,product_code_snapshot,id")
+                .append(" LIMIT :limit OFFSET :offset");
         query.params.put("limit", size); query.params.put("offset", page * size);
         return Page.of(jdbc.sql(query.sql.toString()).params(query.params).query(this::mapToday).list(), page, size, total).withWorkload(workload(today,orderId));
     }
@@ -187,7 +199,8 @@ class DashboardRepository {
         filterOrder(query,orderId);
         if(shipmentType!=null){query.sql.append(" AND shipment_type=:shipmentType");query.params.put("shipmentType",shipmentType.name());}
         long total = count(query, "dashboard_pending_shipment");
-        query.sql.append(" ORDER BY created_at DESC,id LIMIT :limit OFFSET :offset");
+        query.sql.append(shipmentType==ShipmentType.FBA ? FAMILY_ORDER : " ORDER BY created_at DESC,id")
+                .append(" LIMIT :limit OFFSET :offset");
         query.params.put("limit", size); query.params.put("offset", page * size);
         return Page.of(jdbc.sql(query.sql.toString()).params(query.params).query(this::mapPendingShipment).list(), page, size, total).withWorkload(workload(null,orderId));
     }
@@ -306,6 +319,17 @@ class DashboardRepository {
                 .param("version",version).update();
     }
 
+    int reducePending(String id, long version, java.math.BigDecimal quantity, int boxes, String actor, Instant now) {
+        return jdbc.sql("""
+                UPDATE dashboard_pending_shipment
+                   SET quantity=quantity-:quantity, box_count=box_count-:boxes,
+                       updated_by=:actor, updated_at=:now, version=version+1
+                 WHERE id=:id AND version=:version AND status='PENDING' AND shipment_type='FBA'
+                   AND order_allocation_id IS NULL AND quantity>:quantity AND box_count>:boxes
+                """).param("quantity",quantity).param("boxes",boxes).param("actor",actor)
+                .param("now",now).param("id",id).param("version",version).update();
+    }
+
     int markTransferred(String id, long version, String actorId, Instant now) {
         return jdbc.sql("""
                 UPDATE dashboard_pending_shipment SET status='TRANSFERRED_TO_TODAY',updated_by=:actor,
@@ -382,14 +406,18 @@ class DashboardRepository {
                   OR UPPER(product_name_snapshot) LIKE :keyword ESCAPE '!'
                   OR UPPER(COALESCE(remark,'')) LIKE :keyword ESCAPE '!'
                   OR UPPER(COALESCE(customer_snapshot,'')) LIKE :jsonKeyword ESCAPE '!'
-                  OR UPPER(COALESCE(fba_line,'')) LIKE :jsonKeyword ESCAPE '!'
+                  OR UPPER(REGEXP_SUBSTR(fba_line,:labelField)) LIKE :jsonKeyword ESCAPE '!'
+                  OR UPPER(REGEXP_SUBSTR(fba_line,:storeField)) LIKE :jsonKeyword ESCAPE '!'
                   OR (fba_batch_id IS NOT NULL AND NOT REGEXP_LIKE(COALESCE(fba_line,''),:override)
                       AND fba_batch_id IN (SELECT id FROM dashboard_fba_batch
-                          WHERE UPPER(name) LIKE :keyword ESCAPE '!' OR UPPER(details) LIKE :jsonKeyword ESCAPE '!'))
+                          WHERE UPPER(REGEXP_SUBSTR(details,:storeField)) LIKE :jsonKeyword ESCAPE '!'))
                 """);
             params.put("keyword",containsPattern(keyword));
             String encoded=json(keyword);
             params.put("jsonKeyword",containsPattern(encoded.substring(1,encoded.length()-1)));
+            // Only the displayed merchant and label are searchable. Jackson writes compact JSON.
+            params.put("storeField","(?<=\"merchant\":\")(?:[^\"\\\\]|\\\\.)*");
+            params.put("labelField","(?<=\"labelCode\":\")(?:[^\"\\\\]|\\\\.)*");
             params.put("override","\"details\"\\s*:\\s*[{]");
             var matchingIds=orders.matchingAllocationIds(keyword);
             if (!matchingIds.isEmpty()) {

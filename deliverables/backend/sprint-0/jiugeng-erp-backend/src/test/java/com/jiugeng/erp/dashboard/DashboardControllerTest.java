@@ -80,6 +80,41 @@ class DashboardControllerTest {
     }
 
     @Test
+    void foreignFamiliesStayTogetherBeforePagingAndAcrossBatches() throws Exception {
+        String token=bearer(user("family-sort","PRODUCT_MATERIAL"));
+        String a=createProduct("SYN-A","Synthetic family"), b=createProduct("SYN-B","Synthetic family");
+        String alternate=createSku(a,"SYN-A-Z","Synthetic second variant");
+        LocalDate day=LocalDate.now(ZoneId.of("Asia/Shanghai"));
+        for(String kind:java.util.List.of("today-shipments","pending-shipments")){
+            String table=kind.equals("today-shipments")?"dashboard_today_shipment":"dashboard_pending_shipment";
+            // Newest first would alternate A1, B1, A2, A1. The two A1 rows must stay distinct.
+            for(int i=0;i<4;i++){
+                var date=kind.equals("today-shipments")?day:day.plusDays(i);
+                var line=new LinkedHashMap<>(shipment(date,i==1?b:a,10+i,1,date.atTime(12+i,0)));
+                if(i==2){line.put("variantId",alternate);line.put("customerProductId",alternate);}
+                line.put("fba",Map.of("labelCode","SYN-L"+i,"unitsPerBox",10+i));
+                var body=Map.of("details",fbaDetails("Synthetic group "+i),"scope",kind,"items",java.util.List.of(line));
+                mvc.perform(post("/api/v1/dashboard-maintenance/fba-batches").header("Authorization",token)
+                        .header("Idempotency-Key","family-"+kind+i).contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(body))).andExpect(status().isOk());
+                jdbc.update("UPDATE "+table+" SET created_at=? WHERE quantity=?",
+                        java.sql.Timestamp.valueOf(day.atTime(10,10-i)),10+i);
+            }
+            mvc.perform(get("/api/v1/dashboard/"+kind).header("Authorization",token))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(4))
+                    .andExpect(jsonPath("$.items[0].quantity").value(10)).andExpect(jsonPath("$.items[1].quantity").value(13))
+                    .andExpect(jsonPath("$.items[2].quantity").value(12)).andExpect(jsonPath("$.items[3].quantity").value(11));
+            for(int page=0;page<2;page++){
+                mvc.perform(get("/api/v1/dashboard-maintenance/"+kind).header("Authorization",token)
+                        .param("shipmentType","FBA").param("size","2").param("page",Integer.toString(page)))
+                        .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(4))
+                        .andExpect(jsonPath("$.items[0].quantity").value(page==0?10:12))
+                        .andExpect(jsonPath("$.items[1].quantity").value(page==0?13:11));
+            }
+        }
+    }
+
+    @Test
     void pendingManagementPagesUseCreationTimeDescendingRatherThanPlannedDateOrUpdateTime() throws Exception {
         String product = createProduct("SYN-SORT", "Synthetic shipment sort"), token = bearer(user("pending-sort", "PRODUCT_MATERIAL"));
         LocalDate today = LocalDate.now(ZoneId.of("Asia/Shanghai"));
@@ -763,6 +798,134 @@ class DashboardControllerTest {
     }
 
     @Test
+    void rejectsFractionalCountsBeforeCreatingOrUpdatingShipments() throws Exception {
+        String token=bearer(user("whole-counts","PRODUCT_MATERIAL")),product=createProduct("SYN-INT","Synthetic");
+        var day=LocalDate.now(ZoneId.of("Asia/Shanghai"));
+        var input=new LinkedHashMap<>(shipment(day,product,10,4,day.atTime(23,59)));
+        jdbc.update("UPDATE customer_product SET price_unit='公斤' WHERE id=?",input.get("customerProductId"));
+        String base="/api/v1/dashboard-maintenance/";
+        for(String scope:java.util.List.of("pending-shipments","today-shipments")){
+            for(String field:java.util.List.of("quantity","boxCount")){
+                var bad=new LinkedHashMap<>(input);
+                bad.put(field,field.equals("boxCount")?1.22333:1.001);
+                mvc.perform(post(base+scope).header("Authorization",token).header("Idempotency-Key",scope+field)
+                    .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(bad))).andExpect(status().isBadRequest());
+            }
+            var badPack=new LinkedHashMap<>(input);
+            badPack.put("fba",Map.of("unitsPerBox",0.001));
+            mvc.perform(post(base+"fba-batches").header("Authorization",token).header("Idempotency-Key","pack-"+scope)
+                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(Map.of("scope",scope,
+                    "details",fbaDetails("Synthetic"),"items",java.util.List.of(badPack))))).andExpect(status().isBadRequest());
+        }
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM dashboard_fba_batch",Integer.class)).isZero();
+        for(String table:java.util.List.of("dashboard_pending_shipment","dashboard_today_shipment"))
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM "+table,Integer.class)).isZero();
+
+        mvc.perform(post(base+"fba-batches").header("Authorization",token).header("Idempotency-Key","valid-no-pack")
+            .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(Map.of("scope","pending-shipments",
+                "details",fbaDetails("Synthetic"),"items",java.util.List.of(input))))).andExpect(status().isOk());
+        String id=jdbc.queryForObject("SELECT id FROM dashboard_pending_shipment",String.class);
+        String pending=base+"pending-shipments/"+id;
+        // 10 kg / 4 = 2.5 kg. Even if two boxes would make five kg, the inferred pack is invalid.
+        var transfer=Map.of("quantity",5,"boxCount",2,"latestShipTime",day.atTime(23,59).toString(),"version",0);
+        mvc.perform(post(pending+"/transfer-to-today").header("Authorization",token).header("Idempotency-Key","fractional-pack")
+            .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(transfer))).andExpect(status().isBadRequest());
+        input.put("quantity",5.5);
+        mvc.perform(patch(pending).header("Authorization",token).contentType(MediaType.APPLICATION_JSON)
+            .content(json.writeValueAsString(Map.of("shipment",input,"version",0)))).andExpect(status().isBadRequest());
+        assertThat(jdbc.queryForObject("SELECT quantity FROM dashboard_pending_shipment",Integer.class)).isEqualTo(10);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM dashboard_today_shipment",Integer.class)).isZero();
+    }
+
+    @Test
+    void legacyFractionStaysUnchangedUntilExplicitCorrection() throws Exception {
+        String token=bearer(user("legacy-count","PRODUCT_MATERIAL")),product=createProduct("SYN-LEGACY","Synthetic");
+        var day=LocalDate.now(ZoneId.of("Asia/Shanghai"));
+        var input=shipment(day,product,10,2,day.atTime(23,59));
+        String path="/api/v1/dashboard-maintenance/today-shipments";
+        String body=mvc.perform(post(path).header("Authorization",token).header("Idempotency-Key","legacy-count-create")
+            .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(input)))
+            .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        String id=json.readTree(body).path("id").asText();
+        jdbc.update("UPDATE dashboard_today_shipment SET quantity=1.5 WHERE id=?",id);
+        mvc.perform(post("/api/v1/shipping/today-shipments/"+id+"/dispatch").header("Authorization",token)
+            .header("Idempotency-Key","legacy-count-dispatch").contentType(MediaType.APPLICATION_JSON)
+            .content(json.writeValueAsString(Map.of("version",0)))).andExpect(status().isBadRequest());
+        mvc.perform(post(path+"/"+id+"/transfer-to-pending").header("Authorization",token)
+            .header("Idempotency-Key","legacy-count-return").contentType(MediaType.APPLICATION_JSON)
+            .content(json.writeValueAsString(Map.of("version",0,"reason","Synthetic delay")))).andExpect(status().isBadRequest());
+        assertThat(jdbc.queryForObject("SELECT quantity FROM dashboard_today_shipment WHERE id=?",java.math.BigDecimal.class,id))
+            .isEqualByComparingTo("1.5");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM dashboard_pending_shipment",Integer.class)).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM dashboard_shipment_dispatch",Integer.class)).isZero();
+        mvc.perform(patch(path+"/"+id).header("Authorization",token).contentType(MediaType.APPLICATION_JSON)
+            .content(json.writeValueAsString(Map.of("shipment",input,"version",0))))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.quantity").value(10));
+    }
+
+    @Test
+    void splitFbaByBoxesKeepsTheBalanceAndIndependentReturns() throws Exception {
+        String token=bearer(user("fba-split","PRODUCT_MATERIAL")),p=createProduct("SYN-SPLIT","Synthetic shipment");
+        LocalDate day=LocalDate.now(ZoneId.of("Asia/Shanghai"));
+        String base="/api/v1/dashboard-maintenance/",latest=day.atTime(23,59).toString();
+        String image=json.readTree(mvc.perform(multipart("/api/v1/dashboard-images")
+            .file(new MockMultipartFile("file","split.png","image/png",png())).param("purpose","SHIPMENT")
+            .header("Authorization",token)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString()).get("id").asText();
+        var line=new LinkedHashMap<>(shipment(day.plusDays(1),p,1000,100,day.plusDays(2).atTime(16,30)));
+        line.put("fba",Map.of("labelCode","SYN-LABEL","unitsPerBox",10));
+        line.put("remarkFormat","31");line.put("imageId",image);
+        mvc.perform(post(base+"fba-batches").header("Authorization",token).header("Idempotency-Key","split-create")
+            .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(Map.of("details",fbaDetails("Split batch"),
+                "scope","pending-shipments","items",java.util.List.of(line))))).andExpect(status().isOk());
+        String id=jdbc.queryForObject("SELECT id FROM dashboard_pending_shipment",String.class);
+        String endpoint=base+"pending-shipments/"+id+"/transfer-to-today";
+        var body=new LinkedHashMap<String,Object>(Map.of("version",0,"quantity",100,"boxCount",10,"latestShipTime",latest,"imageId",image));
+        for(Number boxes:java.util.List.<Number>of(0,9,10.5,100,101)){
+            body.put("boxCount",boxes);
+            mvc.perform(post(endpoint).header("Authorization",token).header("Idempotency-Key","invalid-"+boxes)
+                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(body))).andExpect(status().isBadRequest());
+        }
+        body.put("boxCount",10);
+        String request=json.writeValueAsString(body);
+        mvc.perform(post(endpoint).header("Authorization",bearer(user("split-reader","SELECTION"))).header("Idempotency-Key","denied")
+            .contentType(MediaType.APPLICATION_JSON).content(request)).andExpect(status().isForbidden());
+        String first=mvc.perform(post(endpoint).header("Authorization",token).header("Idempotency-Key","split-first")
+            .contentType(MediaType.APPLICATION_JSON).content(request)).andExpect(status().isOk())
+            .andExpect(jsonPath("$.quantity").value(100)).andExpect(jsonPath("$.boxCount").value(10))
+            .andExpect(jsonPath("$.remarkFormat").value("31")).andExpect(jsonPath("$.fba.labelCode").value("SYN-LABEL"))
+            .andReturn().getResponse().getContentAsString();
+        String todayId=json.readTree(first).path("id").asText();
+        assertThat(json.readTree(first).path("imageId").asText()).isNotBlank().isNotEqualTo(image);
+        mvc.perform(post(endpoint).header("Authorization",token).header("Idempotency-Key","split-first")
+            .contentType(MediaType.APPLICATION_JSON).content(request)).andExpect(status().isOk()).andExpect(jsonPath("$.id").value(todayId));
+        mvc.perform(post(endpoint).header("Authorization",token).header("Idempotency-Key","stale")
+            .contentType(MediaType.APPLICATION_JSON).content(request)).andExpect(status().isConflict());
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM dashboard_today_shipment",Integer.class)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM dashboard_pending_shipment WHERE id=? AND status='PENDING' AND box_count=90 AND quantity=900 AND version=1 AND image_asset_id=?",Integer.class,id,image)).isEqualTo(1);
+        mvc.perform(post("/api/v1/shipping/today-shipments/"+todayId+"/dispatch").header("Authorization",token)
+            .header("Idempotency-Key","split-dispatch").contentType(MediaType.APPLICATION_JSON).content("{\"version\":0}")).andExpect(status().isOk());
+        assertThat(jdbc.queryForObject("SELECT quantity FROM dashboard_pending_shipment WHERE id=?",Integer.class,id)).isEqualTo(900);
+        body.put("version",1);body.put("boxCount",20);body.put("quantity",200);
+        mvc.perform(post(endpoint).header("Authorization",token).header("Idempotency-Key","split-first")
+            .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(body))).andExpect(status().isConflict());
+        String second=json.readTree(mvc.perform(post(endpoint).header("Authorization",token).header("Idempotency-Key","split-next")
+            .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(body))).andExpect(status().isOk())
+            .andReturn().getResponse().getContentAsString()).path("id").asText();
+        assertThat(second).isNotEqualTo(todayId);
+        mvc.perform(post(base+"today-shipments/"+second+"/transfer-to-pending").header("Authorization",token)
+            .header("Idempotency-Key","split-return").contentType(MediaType.APPLICATION_JSON)
+            .content(json.writeValueAsString(Map.of("version",0,"reason","Synthetic return")))).andExpect(status().isOk())
+            .andExpect(jsonPath("$.boxCount").value(20)).andExpect(jsonPath("$.quantity").value(200))
+            .andExpect(jsonPath("$.plannedShipDate").value(day.plusDays(1).toString()));
+        assertThat(jdbc.queryForObject("SELECT SUM(quantity) FROM dashboard_pending_shipment WHERE status='PENDING'",Integer.class)).isEqualTo(900);
+        body.put("version",2);body.put("quantity",700);body.put("boxCount",70);
+        mvc.perform(post(endpoint).header("Authorization",token).header("Idempotency-Key","split-rest")
+            .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(body))).andExpect(status().isOk())
+            .andExpect(jsonPath("$.sourcePendingShipmentId").value(id));
+        assertThat(jdbc.queryForObject("SELECT SUM(quantity) FROM dashboard_pending_shipment WHERE status='PENDING'",Integer.class)).isEqualTo(200);
+    }
+
+    @Test
     void fbaContextSurvivesEditRoundTripAndDispatchFreezesBatchMetadata() throws Exception {
         String token=bearer(user("fba-lifecycle","PRODUCT_MATERIAL")),p=createProduct("SYN-FBA-FLOW","Synthetic FBA product");
         LocalDate today=LocalDate.now(ZoneId.of("Asia/Shanghai"));
@@ -814,12 +977,13 @@ class DashboardControllerTest {
         assertThat(jdbc.queryForObject("SELECT fba_line FROM dashboard_pending_shipment WHERE product_id=?",String.class,p2)).doesNotContain("SYN-NEW");
         a.put("fba",Map.of("batchId",batch,"labelCode","SYN-REVISED"));
         mvc.perform(patch(base+"pending-shipments/"+line).header("Authorization",token).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(Map.of("version",1,"shipment",a)))).andExpect(status().isOk()).andExpect(jsonPath("$.fba.details.warehouse").value("SYN-NEW"));
-        for (String term : java.util.List.of("syn-new","SYN-STORE","SYN-REFERENCE","SYN-REVISED")) {
+        for (String term : java.util.List.of("SYN-STORE","SYN-REVISED")) {
             mvc.perform(get(base+"pending-shipments").param("keyword",term).param("shipmentType","FBA").header("Authorization",token))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(1)).andExpect(jsonPath("$.items[0].id").value(line));
         }
-        mvc.perform(get(base+"pending-shipments").param("keyword","SYN-ORIGINAL").header("Authorization",token))
-            .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(1)).andExpect(jsonPath("$.items[0].productId").value(p2));
+        for(String term:java.util.List.of("SYN-ORIGINAL","syn-new","SYN-REFERENCE"))
+            mvc.perform(get(base+"pending-shipments").param("keyword",term).header("Authorization",token))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(0));
         String active=mvc.perform(post(base+"pending-shipments/"+line+"/transfer-to-today").header("Authorization",token).header("Idempotency-Key","flat-transfer").contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(Map.of("version",2,"quantity",22,"boxCount",1,"latestShipTime",day.atTime(23,59).toString()))))
             .andExpect(status().isOk()).andExpect(jsonPath("$.fba.details.warehouse").value("SYN-NEW")).andReturn().getResponse().getContentAsString();
         mvc.perform(post("/api/v1/shipping/today-shipments/"+json.readTree(active).path("id").asText()+"/dispatch").header("Authorization",token).header("Idempotency-Key","flat-dispatch").contentType(MediaType.APPLICATION_JSON).content("{\"version\":0}"))

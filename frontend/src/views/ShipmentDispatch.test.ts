@@ -14,7 +14,8 @@ vi.mock('@/api/dashboard', () => ({ dashboardApi: {
     return { items, totalCount: items.length, truncated: false, businessDate: '2026-10-16' }
   }), documents: vi.fn(async () => []), dispatch: vi.fn(), transferToToday: vi.fn(), statistics: vi.fn(),
 } }))
-import { dashboardApi } from '@/api/dashboard'
+import { dashboardApi, type TodayShipment, type PendingShipment } from '@/api/dashboard'
+import { domainApi } from '@/api/domain'
 import { createShipmentImage } from '@/ui/shipmentExport'
 import DashboardView from './DashboardView.vue'
 import ShipmentStatisticsView from './ShipmentStatisticsView.vue'
@@ -28,6 +29,35 @@ describe('homepage transfer to today', () => {
     await wrapper.get('#tab-pending-shipments').trigger('click'); await flushPromises()
     return wrapper
   }
+  it('keeps the remaining FBA boxes on refresh failure and retries the original partial request', async () => {
+    state.foreign = true
+    const wrapper = await pendingHome()
+    await wrapper.get('.home-transfer-button').trigger('click')
+    const boxes = () => wrapper.get('input[aria-label="发货箱数"]')
+    await boxes().setValue('3')
+    expect(wrapper.get('button[form="home-transfer-form"]').attributes('disabled')).toBeDefined()
+    await wrapper.get('#home-transfer-form').trigger('submit')
+    expect(dashboardApi.transferToToday).not.toHaveBeenCalled()
+    await boxes().setValue('1')
+    expect(wrapper.get('.box-transfer__totals').text()).toContain('3 套')
+    expect(wrapper.get('.box-transfer__totals').text()).toContain('1 箱 · 2 套')
+    vi.mocked(dashboardApi.transferToToday).mockRejectedValueOnce(new Error('timeout'))
+    await wrapper.get('#home-transfer-form').trigger('submit')
+    await flushPromises()
+    await wrapper.get('dialog [aria-label="关闭"]').trigger('click')
+    await wrapper.get('.home-transfer-button').trigger('click')
+    expect(boxes().attributes('disabled')).toBeDefined()
+    vi.mocked(dashboardApi.transferToToday).mockResolvedValueOnce({ id: 'sub', shipDate: '2026-10-16' } as never)
+    vi.mocked(dashboardApi.home).mockRejectedValueOnce(new Error('offline'))
+    await wrapper.get('#home-transfer-form').trigger('submit')
+    await flushPromises()
+    const calls = vi.mocked(dashboardApi.transferToToday).mock.calls
+    expect(calls[1]).toEqual(calls[0])
+    expect(calls[0]?.[1]).toMatchObject({ quantity: 3, boxCount: 1, version: 4 })
+    expect(wrapper.get('.shipment-card-metric--quantity strong').text()).toBe('2')
+    expect(wrapper.findAll('.shipment-card-metric strong')[1]!.text()).toBe('1')
+    expect(wrapper.find('.home-transfer-button').exists()).toBe(true)
+  })
   it.each(['DOMESTIC', 'FBA'])('confirms %s quantities and remark, prevents double submission and reports success', async type => {
     state.foreign = type === 'FBA'
     let resolve!: (value: never) => void
@@ -183,6 +213,28 @@ describe('home shipment overview', () => {
     expect(legacy.get('.shipment-export-button').attributes('disabled')).toBeDefined()
     expect(legacy.get('.shipment-dispatch-button').attributes('disabled')).toBeDefined()
   })
+  it('groups foreign variants without merging shipment lines and exports them in display order', async () => {
+    URL.createObjectURL = vi.fn(() => 'blob:family-export'); URL.revokeObjectURL = vi.fn()
+    const base = (await dashboardApi.home('today-shipments')).items[0]!
+    const line = (id: string, productId: string, variantId: string) => ({
+      ...base, id, productId, variantId, shipmentType: 'FBA', productName: '同名商品', remark: '',
+      fba: { batch: { id, details: {} }, labelCode: id },
+    })
+    const items = [line('first', 'a', 'v1'), line('other', 'b', 'v3'), line('grey', 'a', 'v2'), line('again', 'a', 'v1')]
+    vi.mocked(domainApi.product).mockResolvedValueOnce({ id: 'a', productName: '围栏垫', variants: [] } as never)
+    vi.mocked(dashboardApi.home).mockResolvedValueOnce({ items, totalCount: items.length, businessDate: '2026-10-16' } as never)
+    const wrapper = home(); await flushPromises()
+    expect(domainApi.product).toHaveBeenCalledTimes(2)
+    expect(wrapper.findAll('.shipment-family')).toHaveLength(2)
+    expect(wrapper.get('.shipment-family-heading').text()).toContain('围栏垫')
+    expect(wrapper.get('.shipment-family-heading').text()).toContain('2 个变体 · 3 条')
+    expect(wrapper.findAll('.shipment-card-remark').map(el => el.text())).toEqual(items.map(() => '备注：—'))
+    const expected = ['first', 'again', 'grey', 'other']
+    expect(wrapper.findAll('.shipment-card-label strong').map(el => el.text())).toEqual(expected)
+    await wrapper.get('[aria-label="全选国外今日发货"]').setValue(true)
+    await wrapper.get('.shipment-export-button').trigger('click'); await flushPromises()
+    expect(vi.mocked(createShipmentImage).mock.calls[0]![0].map(row => row.id)).toEqual(expected)
+  })
   it('keeps domestic and foreign selections mutually exclusive for individual and lane selection', async () => {
     URL.createObjectURL = vi.fn(() => 'blob:lane-export'); URL.revokeObjectURL = vi.fn()
     const base = (await dashboardApi.home('today-shipments')).items[0]!
@@ -233,6 +285,28 @@ describe('home shipment overview', () => {
     await wrapper.findAll('.home-shipment-card input')[1]!.setValue(false)
     expect(wrapper.get('.shipment-export-button').attributes('disabled')).toBeDefined()
     expect(dashboardApi.dispatch).not.toHaveBeenCalled()
+  })
+  it.each(['today-shipments', 'pending-shipments'] as const)('keeps the remark field on each foreign %s row, independent of requirements', async kind => {
+    state.foreign = true
+    const base = (await dashboardApi.home<TodayShipment | PendingShipment>(kind)).items[0]!
+    const items = [
+      { ...base, id: 'plain', remark: '原文 <包装>' },
+      { ...base, id: 'empty', remark: undefined },
+      { ...base, id: 'requirements', remark: '  ', customerProduct: { ...base.customerProduct, requirements: '独立包装' } },
+      { ...base, id: 'rich', remark: '防压\n轻放', remarkFormat: '33000' },
+    ]
+    if (kind === 'pending-shipments') vi.mocked(dashboardApi.home).mockResolvedValueOnce(await dashboardApi.home('today-shipments'))
+    vi.mocked(dashboardApi.home).mockResolvedValueOnce({ items, totalCount: items.length, businessDate: '2026-10-16' } as never)
+    const view = home()
+    await flushPromises()
+    if (kind === 'pending-shipments') await view.get('#tab-pending-shipments').trigger('click')
+    const cards = view.findAll('.home-shipment-card--fba')
+    expect(cards).toHaveLength(4)
+    expect(cards.map(card => card.get('.shipment-card-remark > span:first-child').text())).toEqual([
+      '备注：原文 <包装>', '备注：—', '备注：—', '备注：防压\n轻放',
+    ])
+    expect(cards[2]!.get('.shipment-card-remark').text()).toContain('特殊需求：独立包装')
+    expect(cards[3]!.get('.shipment-card-remark .is-red.is-bold').text()).toBe('防压')
   })
   it('labels product documents and always shows an explicit remark field', async () => {
     const wrapper = home(); await flushPromises()

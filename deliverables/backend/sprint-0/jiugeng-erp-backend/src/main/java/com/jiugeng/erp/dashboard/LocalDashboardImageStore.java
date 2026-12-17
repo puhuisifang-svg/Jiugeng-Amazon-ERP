@@ -71,6 +71,11 @@ class LocalDashboardImageStore implements DashboardImageStore {
     }
 
     @Override
+    public void copy(String sourceKey, String targetKey) throws IOException {
+        writeAtomically(targetKey, read(sourceKey));
+    }
+
+    @Override
     public byte[] read(String key) throws IOException {
         Path file = resolve(key);
         var remote = objects.read("dashboard-images", key);

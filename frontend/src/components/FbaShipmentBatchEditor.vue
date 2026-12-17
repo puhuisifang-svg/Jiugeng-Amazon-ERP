@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { shipmentAmountError, shipmentNumberInput } from '@/ui/shipmentAmounts'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { shipmentRejected } from '@/ui/shipmentRetry'
 import { ApiError } from '@/api/client'
@@ -22,6 +23,8 @@ const initial = ref(JSON.stringify(details))
 const customer = ref<{ id: string; name: string }>()
 const date = ref(beijingDate()), latest = ref(beijingDate()), choosing = ref(false), busy = ref(false), error = ref('')
 const rows = ref<{ product: CustomerProduct; quantity: number; boxes: number; label: string; perBox: number | ''; remark: string; remarkFormat: string }[]>([])
+const amountErrors = computed(() => rows.value.map(row =>
+  shipmentAmountError(row.quantity, row.boxes, row.perBox)))
 const frozen = ref<{ details: BatchDetails; items: ShipmentInput[]; key: string }>()
 const dirty = computed(() => JSON.stringify(details) !== initial.value || rows.value.length > 0 || date.value !== beijingDate() || latest.value !== beijingDate())
 defineExpose({ dirty, busy })
@@ -38,6 +41,7 @@ async function save() {
   if (busy.value) return
   error.value = ''
   if (!frozen.value && (!rows.value.length || latest.value < date.value)) { error.value = !rows.value.length ? '请先添加备货商品。' : '最晚发货日期不能早于计划日期。'; return }
+  if (!frozen.value && amountErrors.value.some(Boolean)) return
   busy.value = true
   try {
       frozen.value ??= {
@@ -84,26 +88,6 @@ onMounted(async () => {
           <label>店铺<input
             v-model="details.merchant"
             maxlength="128"
-            placeholder="选填"
-          ></label>
-          <label>目的仓<input
-            v-model="details.warehouse"
-            maxlength="128"
-            placeholder="选填，如 FBA 仓库代码"
-          ></label>
-          <label>运输方式<input
-            v-model="details.transport"
-            maxlength="64"
-            placeholder="选填，如海运 / 空运"
-          ></label>
-          <label>货件 / 参考编号<input
-            v-model="details.reference"
-            maxlength="200"
-            placeholder="选填"
-          ></label>
-          <label>收货地址 / 货代<input
-            v-model="details.destination"
-            maxlength="500"
             placeholder="选填"
           ></label>
         </div>
@@ -162,22 +146,19 @@ onMounted(async () => {
               <label>数量（{{ shipmentUnit(row.product.priceUnit) }}）<input
                 v-model.number="row.quantity"
                 type="number"
-                min="0.001"
-                step="0.001"
+                v-bind="shipmentNumberInput('数量')"
                 required
               ></label>
               <label>箱数<input
                 v-model.number="row.boxes"
                 type="number"
-                min="1"
-                step="1"
+                v-bind="shipmentNumberInput('箱数')"
                 required
               ></label>
               <label>每箱装量<input
                 v-model.number="row.perBox"
                 type="number"
-                min="0.001"
-                step="0.001"
+                v-bind="shipmentNumberInput('每箱装量')"
                 placeholder="选填"
               ></label>
               <label>标签编码<input
@@ -186,6 +167,13 @@ onMounted(async () => {
                 placeholder="如 FNSKU，选填"
               ></label>
             </div>
+            <p
+              v-if="amountErrors[index]"
+              class="shipment-amount-error"
+              role="alert"
+            >
+              {{ amountErrors[index] }}
+            </p>
             <ShipmentRemarkEditor
               v-model="row.remark"
               v-model:format="row.remarkFormat"
@@ -220,7 +208,7 @@ onMounted(async () => {
       </button><button
         form="fba-batch-form"
         type="submit"
-        :disabled="busy || !details.customerId"
+        :disabled="busy || !details.customerId || amountErrors.some(Boolean)"
       >
         {{ busy ? '保存中…' : frozen ? '重试确认保存' : '保存' }}
       </button>

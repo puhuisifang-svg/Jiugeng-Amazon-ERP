@@ -1,6 +1,7 @@
 import { domainApi } from '@/api/domain'
 import { catalogApi } from '@/api/catalog'
 import type { PendingShipment, TodayShipment } from '@/api/dashboard'
+import { shipmentImageNotes } from './shipmentImageNotes'
 import { nameRuns } from '@/utils/productName'
 import { shipmentUnit, shipmentQuantitySummary } from './shipmentUnits'
 
@@ -102,25 +103,28 @@ async function finishImage(context: CanvasRenderingContext2D, canvas: HTMLCanvas
   return { blob, missingImages }
 }
 
-export async function createShipmentImage(items: Shipment[], date: string, heading: ShipmentImageTitle = '今日发货'): Promise<{ blob: Blob; missingImages: number }> {
+export async function createShipmentImage(items: Shipment[], date: string, heading: ShipmentImageTitle = '今日发货', confirmedUnits: ReadonlySet<string> = new Set()): Promise<{ blob: Blob; missingImages: number }> {
   if (!items.length) throw new Error('没有可导出的发货记录。')
   if (items.some(item => !item.variantId || !item.customerProduct)) throw new Error('存在未绑定客户商品的历史记录，请先编辑补选后再导出。')
   const foreign = items[0]!.shipmentType === 'FBA'
   if (items.some(item => (item.shipmentType === 'FBA') !== foreign)) throw new Error('国内和国外商品请分别勾选导出。')
   const dates = items.map(item => 'shipDate' in item ? item.shipDate : item.plannedShipDate)
-  if (new Set(dates).size > 1) {
-    items = items.map((item, index) => ({ ...item, remark: [`计划日期：${dates[index]}`, item.remark].filter(Boolean).join('\n') }))
-  }
-  if (foreign) return createForeignShipmentImage(items, date, heading)
+  const multipleDates = new Set(dates).size > 1
+  const rowsWithNotes = items.map((item, index) => {
+    const { text } = shipmentImageNotes(item, confirmedUnits.has(item.id))
+    const note = [multipleDates ? `计划日期：${dates[index]}` : '', text].filter(Boolean).join('\n') || '—'
+    return { item, note }
+  })
+  if (foreign) return createForeignShipmentImage(rowsWithNotes, date, heading)
   await document.fonts?.ready
   const canvas = document.createElement('canvas'); const context = canvas.getContext('2d')
   if (!context) throw new Error('当前浏览器不支持图片导出。')
   const slots: ImageSlot[] = []
-  const rows = items.map(item => {
+  const rows = rowsWithNotes.map(({ item, note }) => {
     context.font = 'bold 26px sans-serif'
     const name = wrapShipmentName(context, item, 400)
     context.font = 'bold 26px sans-serif'
-    const remark = wrapExportText(context, [item.fba ? `国外\n${(item.fba.details ?? item.fba.batch.details).merchant || ''}\n标签编码：${item.fba.labelCode || '待填写'}\n每箱装量：${item.fba.unitsPerBox ?? '待填写'}` : '', item.remark, item.customerProduct?.requirements ? `特殊需求：${item.customerProduct.requirements}` : ''].filter(Boolean).join('\n') || '—', 580)
+    const remark = wrapExportText(context, note, 580)
     return { item, name, remark, height: Math.max(160, Math.max(name.length, remark.length) * 36 + 40) }
   })
   setCanvasSize(canvas, 1600, 240 + rows.reduce((sum, row) => sum + row.height, 0))
@@ -154,24 +158,30 @@ export async function createShipmentImage(items: Shipment[], date: string, headi
   return finishImage(context, canvas, slots)
 }
 
-async function createForeignShipmentImage(items: Shipment[], date: string, heading: ShipmentImageTitle) {
+async function createForeignShipmentImage(items: { item: Shipment; note: string }[], date: string, heading: ShipmentImageTitle) {
   await document.fonts?.ready
   const canvas = document.createElement('canvas'), context = canvas.getContext('2d')
   if (!context) throw new Error('当前浏览器不支持图片导出。')
   const labelWidth = 220, productWidth = 420, imageHeight = 420, headingHeight = 72, groupGap = 24
   const slots: ImageSlot[] = []
-  const products = items.map(item => {
+  const products = items.map(({ item, note }) => {
     const name = wrapShipmentName(context, item, productWidth - 28)
     context.font = 'bold 26px sans-serif'
     const label = wrapExportText(context, item.fba?.labelCode || '待填写', productWidth - 28)
     const pack = item.fba?.unitsPerBox == null ? '每箱装量待填写' : `每箱${item.fba.unitsPerBox}${shipmentUnit(item.quantityUnit)}`
-    const remark = wrapExportText(context, [item.remark?.trim(), pack, item.customerProduct?.requirements ? `特殊需求：${item.customerProduct.requirements}` : ''].filter(Boolean).join('\n'), productWidth - 28)
-    return { item, name, label, remark }
+    const remark = wrapExportText(context, note, productWidth - 28)
+    context.font = 'bold 24px sans-serif'
+    const packLines = wrapExportText(context, pack, productWidth - 28)
+    context.font = 'bold 30px sans-serif'
+    const quantity = wrapExportText(context, `${item.quantity.toLocaleString('zh-CN')} ${shipmentUnit(item.quantityUnit)}`, productWidth - 28)
+    return { item, name, label, remark, packLines, quantity }
   })
   const groups = []
   for (let i = 0; i < products.length; i += 5) {
     const rows = products.slice(i, i + 5)
-    const heights = [imageHeight, Math.max(56, ...rows.map(row => row.name.length * 36 + 20)), 52, 52,
+    const heights = [imageHeight, Math.max(56, ...rows.map(row => row.name.length * 36 + 20)),
+      Math.max(52, ...rows.map(row => row.quantity.length * 36 + 16)),
+      Math.max(...rows.map(row => 44 + row.packLines.length * 36)),
       Math.max(52, ...rows.map(row => row.label.length * 34 + 18)), Math.max(52, ...rows.map(row => row.remark.length * 36 + 20))]
     groups.push({ rows, heights, height: heights.reduce((sum, value) => sum + value, 0) })
   }
@@ -203,9 +213,11 @@ async function createForeignShipmentImage(items: Shipment[], date: string, headi
             const lineWidth = line.reduce((sum, run) => sum + run.width, 0)
             line.forEach(run => { context.font = run.font; context.fillStyle = run.color; context.fillText(run.text, x + (productWidth - lineWidth) / 2 + run.x, y + height / 2 + (lineIndex - (row.name.length - 1) / 2) * 36) })
           })
-        } else if (rowIndex === 2) centerText([`${row.item.quantity.toLocaleString('zh-CN')} ${shipmentUnit(row.item.quantityUnit)}`], x, y, height, '#ff0000', 30)
-        else if (rowIndex === 3) centerText([String(row.item.boxCount)], x, y, height, '#ff0000', 30)
-        else centerText(rowIndex === 4 ? row.label : row.remark, x, y, height)
+        } else if (rowIndex === 2) centerText(row.quantity, x, y, height, '#ff0000', 30)
+        else if (rowIndex === 3) {
+          centerText([`${row.item.boxCount} 箱`], x, y, 44, '#ff0000', 30)
+          centerText(row.packLines, x, y + 44, height - 44, '#ff0000', 24)
+        } else centerText(rowIndex === 4 ? row.label : row.remark, x, y, height)
       })
       y += height
     })

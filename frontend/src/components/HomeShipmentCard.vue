@@ -4,6 +4,7 @@ import type { ProductDetailDto } from '@/api/domain'
 import type { PendingShipment, TodayShipment } from '@/api/dashboard'
 import { beijingDate } from '@/utils/dateTime'
 import { shipmentUnit } from '@/ui/shipmentUnits'
+import { separateRequirements } from '@/ui/shipmentRemark'
 import ShipmentRemark from './ShipmentRemark.vue'
 import ProductName from './ProductName.vue'
 import ShipmentProductImage from './ShipmentProductImage.vue'
@@ -15,6 +16,7 @@ function requestTransfer() {
   if (props.scope === 'pending-shipments' && props.canTransfer && !props.disabled && 'plannedShipDate' in props.item && props.item.status === 'PENDING' && props.item.variantId && props.item.customerProduct) emit('transfer', props.item)
 }
 const foreign = computed(() => props.item.shipmentType === 'FBA')
+const requirements = computed(() => separateRequirements(props.item))
 const plannedDate = computed(() => 'shipDate' in props.item ? props.item.shipDate : props.item.plannedShipDate)
 const logistics = computed(() => props.item.fba?.details ?? props.item.fba?.batch.details)
 </script>
@@ -91,7 +93,7 @@ const logistics = computed(() => props.item.fba?.details ?? props.item.fba?.batc
       <span>备注：<ShipmentRemark
         :text="item.remark"
         :format="item.remarkFormat"
-      /></span><span v-if="item.customerProduct?.requirements">特殊需求：{{ item.customerProduct.requirements }}</span>
+      /></span><span v-if="requirements">特殊需求：{{ requirements }}</span>
     </p>
     <div class="shipment-card-deadline">
       <div class="shipment-card-dates">
@@ -163,7 +165,8 @@ const logistics = computed(() => props.item.fba?.details ?? props.item.fba?.batc
 .shipment-card-metric-value strong{font-size:22px;font-weight:750;color:#182b49;font-variant-numeric:tabular-nums;letter-spacing:-.3px;overflow-wrap:anywhere}
 .shipment-card-metric--quantity strong{color:#245fb1}.shipment-card-metric-value>span{font-size:11px;color:#64748b}
 .shipment-card-box-total{display:inline-flex;align-items:baseline;gap:4px}.shipment-card-pack-size{max-width:100%;margin-left:2px;font-size:11px;color:#64748b;line-height:16px;overflow-wrap:anywhere}
-.shipment-card-remark{grid-area:remark;min-width:0;margin:0;color:#356087;font-size:12px;line-height:18px;overflow-wrap:anywhere}.shipment-card-remark span{white-space:pre-wrap}.shipment-card-remark>span+span:before{content:' · '}
+.shipment-card-remark{grid-area:remark;min-width:0;margin:0;color:#356087;font-size:12px;line-height:18px;overflow-wrap:anywhere}
+.shipment-card-remark > span { display:block; white-space:pre-wrap; }
 .home-shipment-card:not(.home-shipment-card--fba) .shipment-card-remark{align-self:center}
 .shipment-card-dates{display:contents}
 .shipment-card-deadline{grid-area:date;display:flex;gap:4px 10px;flex-wrap:wrap;align-items:center;font-size:11px;line-height:16px;color:var(--muted)}

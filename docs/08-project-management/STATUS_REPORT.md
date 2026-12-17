@@ -1,3 +1,19 @@
+## ERP-156 统一验证及生产发布交接（2026-12-18，Codex）
+
+- 用户明确要求“部署线上”，本节更新下方本地记录的授权及验证状态。分支 `fix/ERP-156-shipment-note-export-dedup`，HEAD、origin/main 及检查时远端 main 均为 `5f9ef5d99e3ccbe2eaef5d9e54b0f4e431563202`。本轮 14 个已跟踪文件修改、2 个未跟踪新文件，全部未提交、未暂存，无其他任务变更。交接时写入权交还 PJM，由 PJM 复核、提交、合并、部署并核验线上版本。本文不代表部署完成或业务验收。
+- 首页、两张管理表及国内外 PNG 按发货记录去重，国外装量移到箱数下方并在导出前按需核对。新增 `frontend/src/ui/shipmentImageNotes.ts` 和 `frontend/src/ui/shipmentImageNotes.test.ts` 须一并提交。详见[接手指南](../04-engineering/PROJECT_HANDOVER.md)。仅前端及文档，无后端、迁移、导入契约或依赖变更。
+- 在前端目录执行 `pnpm quality` 通过，含 ESLint、199 个文件共 1082 项 Vitest、Vue 类型检查和生产构建。保留既有 PDF 分块体积提示。执行 `pnpm exec playwright test`，本地构建预览 22 项全部通过。
+- 在仓库根目录依次执行 `node .local/erp156-release-verify.cjs 1280 800`、`node .local/erp156-release-verify.cjs 800 600`、`node .local/erp156-release-verify.cjs 360 800`。三种视口共 15 组 Chromium 合成场景通过，包括备注及样式、装量冲突、重新核对与关闭重置、长短表格、分箱转入、录入提示、国内外下载与跨日期。相同数据的首页和今日发货管理导出 PNG 在每种视口均逐字节一致。未操作真实业务单据。根目录 `git diff --check`、新增文件空白及文档链接路径检查通过。
+- 装量识别按独立短句处理，复杂条件和无法确认的写法保留原文。数值冲突须人工核对，单位不同不默认等价。选择仅影响本次图片。未验证真实外部图片存储，线上部署步骤及目标站点版本由 PJM 核验。
+
+## ERP-156 发货备注与导出信息去重（2026-12-17，Codex 本地）
+
+- PJM 已分配本地独占写槽。基线 `5f9ef5d99e3ccbe2eaef5d9e54b0f4e431563202`，分支 `fix/ERP-156-shipment-note-export-dedup`。用户仅要求修改并部署本地。未提交、未交回、未申请上线。
+- 首页及管理页两类发货列表和国内外图片共用整段备注比较，保留富文本、不同的特殊需求与多日日期。国外新增、完整编辑和快编增加装量提示，国外 PNG 将装量移到箱数下方。识别到数值或单位差异时先核对，数字不同时不自动删改原文。复杂或无法识别的说明保持原样。详见[接手指南](../04-engineering/PROJECT_HANDOVER.md)和[界面规范](../ui/UI_STANDARD.md)。只改前端，未改后端、数据库、原单、转单或历史数据。
+- 前端目录执行 `pnpm exec vitest run src/ui/shipmentImageNotes.test.ts src/ui/shipmentExport.test.ts -t 'shipment note presentation|labels each pending|exports .* foreign products'`，29 项通过。执行 `pnpm exec vitest run src/views/DashboardMaintenanceFormal.test.ts src/views/ShipmentDispatch.test.ts -t 'keeps the remark field|original formatted note|image exports|labels product documents'`，14 项通过。新增用例覆盖重复文本、反义词、空值、换行、富文本、独立装量、不同单位和数值、尾箱、混装、跨日、重新核对与关闭重置。前端目录 `pnpm exec eslint $(git diff --name-only --relative -- src/) src/ui/shipmentImageNotes{,.test}.ts --max-warnings=0` 和 `pnpm exec vue-tsc --noEmit -p node_modules/.tmp/erp156-tsconfig.json` 通过。临时配置仅含本次变更文件、声明和依赖。
+- 沿用 jiugeng-mvp 的本地 Vite 热更新，根目录执行 `node .local/erp156-pack-check.cjs 1280`，Chromium 使用合成数据核对首页富文本、管理页、单位及数值提示、取消重开、重新核对、跨日 PNG 实际下载。前端业务写请求 0，已查看样图。5173 返回更新后的导出组件和规则，`curl --noproxy '*' -fsS http://127.0.0.1:8080/actuator/health` 返回 UP。未重启后端。根目录 `git diff --check` 及新增文档链接路径检查通过。
+- 本地验证按迭代约定限于上述场景。交接项目前统一执行前端 `pnpm quality`、相关回归及多视口验证。未进行真实单据业务验收。
+
 ## ERP-155 统一验证与生产发布交接（2026-12-17，Codex）
 
 - 用户明确要求“部署线上”。本节覆盖下方 ERP-155 各次本地记录中待验证、待授权的状态。分支 `feature/ERP-155-overseas-partial-transfer`，HEAD 与本地 origin/main 均为 `2317038498bdee05719e4c43f89ef4f72502ac26`，36 个已跟踪文件有修改，6 个新文件，全部未提交，未暂存，无其他任务变更。交接后写槽交还 PJM，提交、合并、CI/CD、生产部署及核验由 PJM 负责。此处不代表部署完成或业务验收。

@@ -178,6 +178,7 @@ onMounted(async () => {
               v-model="row.remark"
               v-model:format="row.remarkFormat"
               label="包装 / 发货备注"
+              foreign
               :disabled="busy || !!frozen"
             />
           </article>

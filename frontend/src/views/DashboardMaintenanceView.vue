@@ -9,6 +9,7 @@ import RowMoreActions from '@/components/RowMoreActions.vue'
 import { shipmentRejected } from '@/ui/shipmentRetry'
 import type { ShipmentType, ShipmentWorkload } from '@/api/dashboard'
 import ShipmentRemark from '@/components/ShipmentRemark.vue'
+import { separateRequirements } from '@/ui/shipmentRemark'
 import ShipmentRemarkEditor from '@/components/ShipmentRemarkEditor.vue'
 import FbaShipmentBatchEditor from '@/components/FbaShipmentBatchEditor.vue'
 import UnsavedChangesDialog from '@/components/UnsavedChangesDialog.vue'
@@ -956,6 +957,7 @@ onMounted(() => {
               v-if="!isProduct"
               v-model="shipment.remark"
               v-model:format="shipment.remarkFormat"
+              :foreign="!!shipment.fba"
               :disabled="saving || batchFrozen"
             />
             <label
@@ -1281,7 +1283,7 @@ onMounted(() => {
                         :text="item.remark"
                         :format="item.remarkFormat"
                       />
-                      <small v-if="item.customerProduct?.requirements">特殊需求：{{ item.customerProduct.requirements }}</small>
+                      <small v-if="separateRequirements(item)">特殊需求：{{ item.customerProduct?.requirements }}</small>
                     </td>
                     <td v-if="kind !== 'pending-products'">
                       <ShipmentDocuments

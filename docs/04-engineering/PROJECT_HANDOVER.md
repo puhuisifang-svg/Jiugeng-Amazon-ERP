@@ -1,3 +1,8 @@
+## ERP-156 发货备注和图片装量（2026-12-17，本地）
+
+- 客户订单选品可能把特殊需求带入行备注，安排发货后原备注和客户商品快照分别保留。首页、管理列表和图片使用 [separateRequirements](../../frontend/src/ui/shipmentRemark.ts) 比较两段原文，仅忽略首尾空白和换行符差异。富文本样式仍对应原备注的字符位置。详情、历史、编辑和转单保留原字段。
+- [shipmentImageNotes](../../frontend/src/ui/shipmentImageNotes.ts) 在附加日期前识别独立装量短句。[ShipmentImageExport](../../frontend/src/components/ShipmentImageExport.vue) 按发货记录核对数值或单位差异，同一 SKU 的不同单据各自选择。只对本次图片生效，关闭、离页或重新加载时丢弃选择和失效结果。[shipmentExport](../../frontend/src/ui/shipmentExport.ts) 在国外图片的箱数下方绘制已保存的装量和发货单位，不按数量除以箱数推算。排查时先核对原备注、特殊需求、装量和单位，再核对导出选择与日期。
+
 ## ERP-155 管理页图片导出（2026-12-16，本地）
 
 - [DashboardMaintenanceView](../../frontend/src/views/DashboardMaintenanceView.vue) 按已应用状态和当前分区读取本页勾选行，沿用列表顺序。待处理、今日待发、往日未发、已发货可导出。已归档和已转入记录不开放勾选。管理页切换分区、重新加载或离开时，关闭旧预览并丢弃迟到结果。外箱标 PDF 的 50 条限制独立于图片。

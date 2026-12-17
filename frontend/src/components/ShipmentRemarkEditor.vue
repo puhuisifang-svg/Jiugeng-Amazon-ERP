@@ -4,7 +4,7 @@ import { editName, formatName, type NameStyleSpan } from '@/utils/productName'
 import { remarkFlags, remarkRuns } from '@/ui/shipmentRemark'
 import ShipmentRemark from './ShipmentRemark.vue'
 
-const props = defineProps<{ modelValue?: string | undefined; format?: string | null | undefined; disabled?: boolean; label?: string }>()
+const props = defineProps<{ modelValue?: string | undefined; format?: string | null | undefined; disabled?: boolean; label?: string; foreign?: boolean }>()
 const emit = defineEmits<{ 'update:modelValue': [text: string]; 'update:format': [flags: string] }>()
 const id = useId()
 const field = ref<HTMLTextAreaElement>()
@@ -80,7 +80,7 @@ async function apply(patch: Partial<Pick<NameStyleSpan, 'bold' | 'color'>>) {
       :disabled="disabled"
       maxlength="500"
       rows="2"
-      placeholder="选填，如包装要求、发货注意事项。选中文字可加粗或标红"
+      :placeholder="foreign ? '选填，如包装要求、发货注意事项。每箱装量请在专用栏填写，无需重复备注' : '选填，如包装要求、发货注意事项。选中文字可加粗或标红'"
       @beforeinput="beforeInput"
       @input="input"
       @select="hint = ''"

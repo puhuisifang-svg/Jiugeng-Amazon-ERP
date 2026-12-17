@@ -1,5 +1,6 @@
 package com.jiugeng.erp.customer;
 
+import com.jiugeng.erp.ShipmentQuantity;
 import com.jiugeng.erp.iam.AuthenticatedActor;
 import com.jiugeng.erp.product.ProductLookup.NamePresentation;
 import jakarta.validation.Valid;
@@ -11,8 +12,8 @@ import java.util.List;
 /** Public customer-order boundary; shipping owns its own records and calls these in the same transaction. */
 public interface OrderFulfillment {
     record Item(@NotBlank String lineId,@NotNull @DecimalMin(value="0",inclusive=false) @Digits(integer=9,fraction=3) BigDecimal quantity,
-        @Positive int boxCount,@NotNull LocalDate plannedDate,@NotNull LocalDate latestDate,@Size(max=500) String remark) {}
-    record Request(@NotNull Long version,@NotEmpty @Size(max=100) List<@Valid Item> items,
+        @Positive @com.fasterxml.jackson.databind.annotation.JsonDeserialize(using=ShipmentQuantity.BoxCount.class) int boxCount,@NotNull LocalDate plannedDate,@NotNull LocalDate latestDate,@Size(max=500) String remark) {}
+    record Request(@NotNull Long version,@NotEmpty @Size(max=100) List<@NotNull @Valid Item> items,
         @NotBlank @Size(max=100) String recipient,@NotBlank @Size(max=32) String phone,@NotBlank @Size(max=500) String address) {}
     record Allocation(String id,String orderId,String orderNumber,String lineId,String name,String unit,String skuCode,
         CustomerProductLookup.ShippingProduct product,NamePresentation namePresentation,Item details,String state,

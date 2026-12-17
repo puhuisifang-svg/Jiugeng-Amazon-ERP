@@ -1,3 +1,48 @@
+## ERP-155 统一验证与生产发布交接（2026-12-17，Codex）
+
+- 用户明确要求“部署线上”。本节覆盖下方 ERP-155 各次本地记录中待验证、待授权的状态。分支 `feature/ERP-155-overseas-partial-transfer`，HEAD 与本地 origin/main 均为 `2317038498bdee05719e4c43f89ef4f72502ac26`，36 个已跟踪文件有修改，6 个新文件，全部未提交，未暂存，无其他任务变更。交接后写槽交还 PJM，提交、合并、CI/CD、生产部署及核验由 PJM 负责。此处不代表部署完成或业务验收。
+- 交接内容包括客户商品选择器、国外表单精简、按父体排序、国外卡片及备注、按箱部分转入、所有发货单位正整数校验、两张管理表国内外清单 PNG 导出。实施路径见[接手指南](../04-engineering/PROJECT_HANDOVER.md)。6 个新增文件为 `ShipmentQuantity.java`、`ShipmentImageExport.vue`、`ShipmentTransferBoxes.vue`、`shipmentAmounts.ts`、`shipmentTransfer.ts` 和 `shipmentTransfer.test.ts`，需一并纳入提交。无数据库迁移或导入契约变更。
+- 后端工程执行 `JAVA_HOME=/opt/homebrew/opt/openjdk@21 ./mvnw clean verify`，BUILD SUCCESS，553 项中 552 项通过，0 失败、0 错误，外部存储连通性探测 OssConnectivityTest 按条件跳过 1 项。验证包和本地 mysql 运行包中的 1055 份类及资源逐项比对一致，其中 118 份迁移。健康检查 UP。
+- 交接复核发现，按新校验提示在完整编辑中更正历史数量时，原有独立上传图可能被解绑。经 PJM 确认纳入本轮，完整编辑保留原 imageId。前端执行 `pnpm exec vitest run src/views/DashboardMaintenanceFormal.test.ts -t 'retains the original upload'`，待发与今日两例修复前均复现，修复后均通过。最终 `pnpm quality` 通过，含 ESLint、198 文件 1056 项 Vitest、类型检查与生产构建，保留分块体积提示。`pnpm exec playwright test` 本地构建预览 22 项全通过。
+- 根目录分别执行 `node .local/erp155-release-verify.cjs 1280 800`、`node .local/erp155-release-verify.cjs 800 600`、`node .local/erp155-release-verify.cjs 360 800`，3 种视口共 18 组 Chromium 合成场景通过，覆盖管理页长短表格、表头及分页、首页父体与备注、分箱余额、选择弹窗及整数校验、两管理页各分区 PNG 下载。相同数据的今日管理和首页 PNG 逐字节一致。未操作真实业务单据，未覆盖真实外部存储。根目录 `git diff --check`、新增文件空白及新增文档链接检查通过。
+- 业务边界保持不变。转入今日时扣待发余量，实际确认不重复扣减。分批退回只重开本批，之前退回的记录再分箱时，新批次不继承历史商品标、外箱标文件，旧文件仍关联原记录，按新批核对。历史非整数须人工更正，不自动取整。上线前后由 PJM 按流程核对实际部署步骤和目标站点版本。
+
+## ERP-155 待发货及今日发货管理导出图片（2026-12-16，Codex 本地）
+
+- PJM 确认继续本轮独占写槽，分支及基线同下。两张管理表复用本页勾选，国内外分别沿用首页 PNG 版式，支持多条预览、下载、跨日期标识、缺图提示与失败重试。详见[管理页图片导出](../04-engineering/PROJECT_HANDOVER.md)。首页今日发货保留既有入口和文件名。前端改动已由本地 Vite 加载，两个管理路由及共享预览组件 HTTP 200，后端健康 UP，未重启后端、未写真实单据。
+- 前端目录执行 `pnpm exec vitest run src/views/{DashboardMaintenanceFormal,ShipmentDispatch}.test.ts src/ui/shipmentExport.test.ts`，3 文件 69 项通过。执行 `pnpm exec playwright test --config ../.local/erp152-pw.cjs`，两项管理页冒烟通过，覆盖从首页进入后滚动、勾选 20 条、缺图提示、PNG 下载、退出预览和批量操作。执行 `pnpm exec vue-tsc --noEmit` 及下节改动文件 ESLint 命令均通过。
+- 根目录执行 `node .local/erp155-image-export.cjs 1280` 和 `node .local/erp155-image-export.cjs 360`。首次把首页采购汇总的只读 POST 误判为写操作，补齐模拟响应后两种宽度共 8 次下载均通过，检验清单状态、跨日文件名、国内横排、国外 6 个商品换组、无业务写入和页面报错。`node .local/erp155-compare-export.cjs 1280` 比对相同合成数据，两个分区的今日管理页 PNG 分别与首页逐字节一致。尚未提交、未上线，完整质量门禁和本轮统一回归待用户要求交接时执行。
+
+## ERP-155 发货数量、箱数和装量校验（2026-12-16，Codex 本地）
+
+- PJM 确认同轮追加，分支 `feature/ERP-155-overseas-partial-transfer`，基线 `2317038498bdee05719e4c43f89ef4f72502ac26`。国内外待发、今日发货、首页、快速编辑、批量、分箱和订单安排发货按[发货数量校验](../04-engineering/PROJECT_HANDOVER.md)统一处理。按用户最终确认，所有单位的发货数量、箱数及已填的每箱装量一律为正整数，米、公斤也不例外。历史异常值须手动更正，不清洗数据。订单原单的数量仍允许三位小数，小数余量保留原值，不足 1 个单位的行不可勾选，并提示核对原单。采购运单另有按采购类型及单位校验的规则，两者本轮未改。
+- 后端工程执行 `JAVA_HOME=/opt/homebrew/opt/openjdk@21 ./mvnw -q -Dtest=DashboardControllerTest,LabelControllerTest,CustomerOrderControllerTest package`，25 + 12 + 12 共 49 项通过。覆盖小数箱数不截断、错误批次不落库、公斤商品不能推算小数装量、米制订单拒绝小数安排及转单、整数往返和发货结算、历史异常记录不能确认发货或退回且可手动更正。
+- 前端目录执行 `pnpm exec vitest run src/views/{DashboardMaintenanceFormal,DashboardMaintenanceView,ShipmentDispatch,DashboardView}.test.ts src/components/{OrderShipmentDialog,FbaShipmentBatchEditor}.test.ts src/ui/shipmentTransfer.test.ts`，统一整数规则后 7 文件 77 项通过。`pnpm exec vue-tsc --noEmit` 及 `{ git diff --name-only --relative; git ls-files --others --exclude-standard; } | grep -E '\.(vue|ts)$' | xargs pnpm exec eslint --max-warnings=0` 均通过。根目录最初执行 `node .local/erp155-integer.cjs 1280` 和 `node .local/erp155-integer.cjs 360`，统一整数规则后执行 `node .local/erp155-whole.cjs 1280 米` 和 `node .local/erp155-whole.cjs 360 公斤`，合成数据复核三个小数输入、错误提示、禁用保存、改正后恢复及装量留空，均通过。未用真实单据试写。
+- 本地保留旧包和启动脚本，118 份迁移与上版逐字节相同。沿用下方 tmux 重启命令，从 `erp155-integer-20261216/backend.jar` 切换至 `erp155-whole-20261216/backend.jar`，新包 SHA-256 为 `98348cb3b459810940c7cd02856c6f3982bec2ad95398611d62e4262a6d63b0b`。确认 mysql 进程、健康 UP、匿名待发接口 401，5173 首页、待发与今日管理均 200，新校验模块已加载。尚未提交或上线。用户要求交接时再做 `./mvnw clean verify`、`pnpm quality` 和本轮完整页面回归。
+
+## ERP-155 发货备注展示修复（2026-12-16，Codex 本地）
+
+- 首页国外今日、待发卡片移除两处隐藏条件。各笔备注固定显示，空白和仅有特殊需求的记录显示“备注：—”。[客户商品及发货卡片规范](../ui/UI_STANDARD.md)已更正。国外待发管理的转入确认弹窗补回客户名称、同步展示带格式的备注。与改版前逐项比对，用户此前明确移除的四项物流字段仍不显示。此次仅修复前端展示，未更改排序、转单请求、后端或数据库。
+- 前端目录执行 `pnpm exec vitest run src/views/{ShipmentDispatch,DashboardMaintenanceFormal}.test.ts`，修正测试数据后复现 4 项失败，修复后 49 项全部通过。执行 `pnpm exec vue-tsc --noEmit` 及 `pnpm exec eslint src/components/HomeShipmentCard.vue src/views/{DashboardMaintenanceView.vue,DashboardMaintenanceFormal.test.ts,ShipmentDispatch.test.ts} --max-warnings=0` 均通过。
+- 根目录执行 `node .local/erp155-family.cjs 1440`、`node .local/erp155-family.cjs 360`、`node .local/erp155-ui.cjs 1280`、`node .local/erp155-ui.cjs 360`，使用合成记录验证两个首页页签逐行备注、特殊需求、富文本、装量、店铺、标签、日期、说明书、勾选、管理表格和单条、批量分箱确认，均通过。本地 Vite 已提供修正后的页面。未操作真实单据，未提交、未发布，统一交接检查仍待用户指示。
+
+## ERP-155 同轮追加国外卡片及父体排序（2026-12-16，Codex 本地）
+
+- PJM 已确认沿用下节分支和独占写槽。首页国外今日、待发均改为整栏分组，多行父体显示名称、变体数和记录数，单条省略组头。初版隐藏空备注的处理已在上方更正。保留富文本、特殊需求、装量、时间提示、分箱、勾选和附件。国外首页和管理页按父体、变体聚拢，不合并同一变体的多笔发货。管理页在分页前全局排序，满页时允许同父体紧接下一页。国内排序和布局保持。
+- 后端工程执行 `JAVA_HOME=/opt/homebrew/opt/openjdk@21 ./mvnw -q -Dtest=DashboardControllerTest package`，23 项全部通过。两个首页接口和管理页验证跨批次、同名不同父体、同变体多记录、分页以及国内顺序。另以本地 MySQL 对合成数据执行 `SELECT id FROM (...) t` 追加真实 FAMILY_ORDER 及 `WHERE shipment_type='FBA'`、`LIMIT 2 OFFSET 2`，首页与分页顺序均符合预期。
+- 前端目录执行 `pnpm exec vitest run src/views/{DashboardFormalView,ShipmentDispatch,DashboardView}.test.ts src/components/HomeShipmentBoard.test.ts src/utils/homeShipmentGroups.test.ts src/ui/{shipmentExport,shipmentTransfer}.test.ts`，7 文件 46 项全部通过，覆盖展示与导出顺序、独立选中、同父体商品详情复用。执行 `pnpm exec vue-tsc --noEmit` 和下节的改动文件 ESLint 命令均通过。
+- 根目录以合成数据分别执行 `node .local/erp155-family.cjs 1440`、`node .local/erp155-family.cjs 1190`、`node .local/erp155-family.cjs 360`。两个页签的分组、长文本、数量与箱数基线、选中、说明书、富文本、分箱预览通过，无横向溢出。复跑 `node .local/erp155-ui.cjs 1280` 验证连续分箱和商品选择，前端 `pnpm exec playwright test --config ../.local/erp152-pw.cjs` 的两项管理页面回归均通过。未用真实发货单做写入测试。
+- 保留先前本地包与启动配置，核对全部 118 份迁移内容一致，沿用下节 tmux 命令切换为 `erp155-family-20261216/backend.jar`（SHA-256 `0ce50746a2381788d4da62a8caa605335756bab074e54de4ebe05a7851b99a17`）。新进程启用 mysql，健康 UP。首页和待发管理路由 HTTP 200，已提供父体组件，匿名待发接口 401。改动文档相对链接、未跟踪源码空白与 `git diff --check` 通过。当前修改均为 ERP-155、未暂存、未提交。仅本地，完整交接验证仍待用户指示。
+
+## ERP-155 国外发货表单与按箱转入（2026-12-16，Codex 本地）
+
+- PJM 分配独占本地写槽。分支 `feature/ERP-155-overseas-partial-transfer`，基线 `2317038498bdee05719e4c43f89ef4f72502ac26`。当前未提交，未交付生产。已统一客户商品弹窗的搜索、关闭、重试和分页，国外发货移除目的仓、运输方式、货件或参考编号、收货地址或货代。既有数据保留。首页、管理页及批量按箱转入，确认转入即扣待发，实际发货不重复扣。转回拆出的批次时独立列示。详见[接手指南](../04-engineering/PROJECT_HANDOVER.md)。
+- 后端工程执行 `JAVA_HOME=/opt/homebrew/opt/openjdk@21 ./mvnw -q -Dtest=DashboardControllerTest,LabelControllerTest,CustomerOrderControllerTest package`，22 + 12 + 11 项全部通过。覆盖权限、非整数与超量、装量不符、重复提交、旧版本、图片与备注、实际发货、退回和末批转出。另用本地 MySQL 对合成 JSON 执行 `SELECT REGEXP_SUBSTR(...)=...`，店铺转义字符和标签匹配均为 1。
+- 前端目录执行 `pnpm exec vitest run src/views/{DashboardMaintenanceFormal,DashboardMaintenanceView,ShipmentDispatch,DashboardView}.test.ts src/components/{CustomerOrderProductPicker,ShipmentCustomerPicker,CustomerOrderEditor,FbaShipmentBatchEditor}.test.ts src/ui/shipmentTransfer.test.ts`，9 文件 80 项通过。执行 `pnpm exec vue-tsc --noEmit` 和 `{ git diff --name-only --relative; git ls-files --others --exclude-standard; } | grep -E '\.(vue|ts)$' | xargs pnpm exec eslint --max-warnings=0`，均通过。
+- 根目录执行 `node .local/erp155-ui.cjs 1280` 和 `node .local/erp155-ui.cjs 360`，合成数据检查搜索、关闭、分页切换、移除字段、首页和管理页单条及批量连续转入、超量禁用和余额更新，均通过。前端目录执行 `pnpm exec playwright test --config ../.local/erp152-pw.cjs`，发货管理桌面布局 2 项通过。未用真实业务单测试写入。
+- 本地 MySQL 沿用现有数据与配置，保留旧包和启动脚本。新旧包 118 份迁移内容逐字节一致。切换至 `erp155-overseas-20261216/backend.jar`（SHA-256 `eadb22bb38883d3c45758d426f8cfeeaee6b4de60ffa8b3810cdff5357eb4ebe`），执行 `tmux send-keys -t jiugeng-mvp:backend C-c`，确认退出和端口释放后执行 `tmux respawn-pane -t jiugeng-mvp:backend -c "$PWD" 'exec .local/runtime/run-backend.sh'`。确认 mysql 与新运行包，`GET /actuator/health` 为 UP，待发接口匿名请求 401，5173 首页、待发管理均 200，已提供新组件。
+- 本轮保留在本地。用户要求交接时按累计改动执行 `./mvnw clean verify`、`pnpm quality`、完整浏览器回归及视口矩阵。导入契约无改动。本次不提交、不推送、不合并、不发布。
+
 ## ERP-150～154 统一验证与生产发布交接（2026-12-16，Codex）
 
 - 用户已明确授权“部署线上”。本节覆盖本轮各任务此前的待验证、待授权状态。交接范围为 ERP-150～152 首页发货、富文本及国内外管理，ERP-153 运单上传和原图，ERP-154 上新及产品监控。实施文件、接口和限制详见以下五节及[项目接手指南](../04-engineering/PROJECT_HANDOVER.md)。分支 `feature/ERP-150-shipment-ui-rich-notes`，HEAD 和本地 origin/main 均为 `4df3755e1169e25301cae887312d195a048216cc`。65 项修改、16 项新增，共 81 项。无无关变更或暂存，全部未提交。Codex 完成本地交接后交还独占写槽，PJM 负责复核、提交、合并、CI/CD、上线和最终版本核验。

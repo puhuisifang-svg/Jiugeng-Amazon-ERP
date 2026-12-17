@@ -25,6 +25,7 @@ onMounted(()=>{dialog.value?.showModal();void load()})
     <header>
       <h2>选择客户商品</h2><button
         type="button"
+        class="picker-close"
         aria-label="关闭商品选择"
         @click="emit('close')"
       >
@@ -39,7 +40,11 @@ onMounted(()=>{dialog.value?.showModal();void load()})
         v-model="query"
         aria-label="搜索客户商品"
         placeholder="品名、SKU或客户商品编码"
-      ><button :disabled="busy">
+      ><button
+        class="picker-submit"
+        type="submit"
+        :disabled="busy"
+      >
         搜索
       </button>
     </form>
@@ -49,6 +54,7 @@ onMounted(()=>{dialog.value?.showModal();void load()})
     >
       {{ error }} <button
         type="button"
+        class="picker-retry"
         @click="load"
       >
         重试
@@ -118,5 +124,22 @@ onMounted(()=>{dialog.value?.showModal();void load()})
 </template>
 <style scoped>
 .customer-product-picker{width:min(1100px,calc(100vw - 32px));max-width:calc(100vw - 32px);height:min(800px,calc(100dvh - 32px));max-height:calc(100dvh - 32px);overflow:hidden;box-sizing:border-box;padding:0;border:1px solid var(--line);border-radius:8px;color:var(--ink)}
-.customer-product-picker[open]{display:flex;flex-direction:column}.customer-product-picker::backdrop{background:#14223b66}header,footer,.picker-search{display:flex;align-items:center;gap:10px;padding:8px 16px;flex-shrink:0}header{border-bottom:1px solid var(--line)}h2{font-size:16px;margin:0;flex:1}header button{background:transparent;color:var(--muted);padding:0 8px;font-size:22px}.picker-search input{flex:1;min-width:0;height:36px;border:1px solid var(--line);border-radius:4px;padding:0 10px}.picker-table{min-height:0;overflow:auto;flex:1 1 0;overscroll-behavior:contain;scrollbar-gutter:stable}.picker-table table{min-width:700px;width:100%}.picker-table th{position:sticky;top:0;z-index:1;background:#f5f7fa}.picker-table td{padding:8px 12px;white-space:pre-wrap;max-width:300px;overflow-wrap:anywhere}.picker-table small{display:block;color:var(--muted);font-size:12px}footer{border-top:1px solid var(--line)}footer span{margin-right:auto}p[role=alert]{color:#b42318;padding:0 16px}.customer-product-picker :deep(.list-pagination){flex-shrink:0}@media(max-width:640px){.customer-product-picker{width:calc(100vw - 16px);max-width:calc(100vw - 16px);height:calc(100dvh - 16px);max-height:calc(100dvh - 16px)}header,footer,.picker-search{padding:8px 10px}footer{flex-wrap:wrap}}
+.customer-product-picker[open]{display:flex;flex-direction:column}.customer-product-picker::backdrop{background:#14223b66}header,footer,.picker-search{display:flex;align-items:center;gap:10px;padding:8px 16px;flex-shrink:0}header{border-bottom:1px solid var(--line)}h2{font-size:16px;margin:0;flex:1}.picker-search input{flex:1;min-width:0;height:36px;border:1px solid var(--line);border-radius:4px;padding:0 10px}.picker-table{min-height:0;overflow:auto;flex:1 1 0;overscroll-behavior:contain;scrollbar-gutter:stable}.picker-table table{min-width:700px;width:100%}.picker-table th{position:sticky;top:0;z-index:1;background:#f5f7fa}.picker-table td{padding:8px 12px;white-space:pre-wrap;max-width:300px;overflow-wrap:anywhere}.picker-table small{display:block;color:var(--muted);font-size:12px}footer{border-top:1px solid var(--line)}footer span{margin-right:auto}p[role=alert]{color:#b42318;padding:0 16px}.customer-product-picker :deep(.list-pagination){flex-shrink:0}@media(max-width:640px){.customer-product-picker{width:calc(100vw - 16px);max-width:calc(100vw - 16px);height:calc(100dvh - 16px);max-height:calc(100dvh - 16px)}header,footer,.picker-search{padding:8px 10px}footer{flex-wrap:wrap}}
+/* This dialog also mounts directly under body through Teleport. */
+.customer-product-picker .picker-close,
+.customer-product-picker .picker-submit,
+.customer-product-picker .picker-retry {
+  appearance: none; display: inline-flex; align-items: center; justify-content: center;
+  flex: none; box-sizing: border-box; margin: 0; border: 0; border-radius: 5px; padding: 0;
+  font: inherit; line-height: 1; box-shadow: none; cursor: pointer;
+}
+.customer-product-picker .picker-close { width: 32px; height: 32px; background: transparent; color: var(--muted, #64748b); font-size: 22px; }
+.customer-product-picker .picker-close:hover { background: #edf2f8; color: var(--ink, #172337); }
+.customer-product-picker .picker-search { gap: 8px; }
+.customer-product-picker .picker-search input { box-sizing: border-box; height: 36px; min-width: 0; font: inherit; font-size: 14px; }
+.customer-product-picker .picker-submit { height: 36px; min-width: 72px; padding: 0 16px; background: var(--accent, #2563d9); color: white; font-size: 14px; font-weight: 600; }
+.customer-product-picker .picker-submit:hover:enabled { background: #194eac; }
+.customer-product-picker .picker-retry { background: transparent; color: var(--accent, #2563d9); padding: 6px 8px; }
+.customer-product-picker :is(button,input):focus-visible { outline: 2px solid #367adc; outline-offset: 2px; }
+.customer-product-picker button:disabled { cursor: not-allowed; opacity: .55; }
 </style>

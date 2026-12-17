@@ -1,4 +1,5 @@
 package com.jiugeng.erp.dashboard;
+import com.jiugeng.erp.ShipmentQuantity;
 import jakarta.validation.constraints.Digits;
 
 import static com.jiugeng.erp.dashboard.DashboardTypes.*;
@@ -186,13 +187,14 @@ class DashboardController {
             .header("X-Content-Type-Options","nosniff").header(HttpHeaders.CONTENT_DISPOSITION,"inline").body(image.bytes());}
 
     record ShipmentRequest(@NotNull LocalDate date,@NotBlank @Size(max=36) String productId,@Size(max=36) String imageId,
-                           @NotNull @Positive @Digits(integer=9,fraction=3) java.math.BigDecimal quantity,@Positive int boxCount,@Size(max=500) String remark,
+                           @NotNull @Positive @Digits(integer=9,fraction=3) java.math.BigDecimal quantity,@Positive @com.fasterxml.jackson.databind.annotation.JsonDeserialize(using=ShipmentQuantity.BoxCount.class) int boxCount,@Size(max=500) String remark,
                            @NotNull LocalDateTime latestShipTime,@NotBlank @Size(max=36) String variantId,@NotBlank @Size(max=36) String customerProductId, ShipmentType shipmentType,FbaLine fba,
                            @Size(max=500) @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) String remarkFormat){
         ShipmentInput input(){return new ShipmentInput(date,productId,imageId,quantity,boxCount,remark,
                 latestShipTime.atZone(DashboardService.BUSINESS_ZONE).toInstant(),variantId,customerProductId,null,shipmentType,fba,remarkFormat);}}
     record ShipmentUpdateRequest(@Valid @NotNull ShipmentRequest shipment,@Min(0) long version,@Size(max=500) String correctionReason){}
-    record TransferRequest(@NotNull @Positive @Digits(integer=9,fraction=3) java.math.BigDecimal quantity,@Positive int boxCount,@Size(max=500) String remark,
+    record TransferRequest(@NotNull @Positive @Digits(integer=9,fraction=3) java.math.BigDecimal quantity,
+                           @Positive @com.fasterxml.jackson.databind.annotation.JsonDeserialize(using=ShipmentQuantity.BoxCount.class) int boxCount,@Size(max=500) String remark,
                            @NotNull LocalDateTime latestShipTime,@Size(max=36) String imageId,@Min(0) long version){
         java.time.Instant latestInstant(){return latestShipTime.atZone(DashboardService.BUSINESS_ZONE).toInstant();}}
     record PendingProductRequest(@NotBlank @Size(max=128) String productName,@Size(max=36) String imageId,

@@ -1,5 +1,6 @@
 package com.jiugeng.erp.customer;
 
+import com.jiugeng.erp.ShipmentQuantity;
 import static com.jiugeng.erp.customer.CustomerOrderService.*;
 import com.jiugeng.erp.iam.AuthenticatedActor;
 import java.math.BigDecimal;
@@ -36,6 +37,9 @@ class OrderFulfillmentService implements OrderFulfillment {
         for(var item:request.items()) {
             if(!ids.add(item.lineId()))throw invalid("同一次安排不能重复选择明细");
             var line=order.lines().stream().filter(l->l.id().equals(item.lineId())).findFirst().orElseThrow(()->invalid("订单明细不存在"));
+            if(!ShipmentQuantity.valid(item.quantity()))
+                throw invalid("发货数量须为不超过 9 位的正整数");
+            if(item.boxCount()<=0)throw invalid("箱数须为正整数");
             if(item.latestDate().isBefore(item.plannedDate()))throw invalid("最晚发货日期不能早于计划日期");
             if(line.details().quantity().subtract(line.allocatedQuantity()).subtract(line.shippedQuantity()).compareTo(item.quantity())<0)throw conflict("安排数量超过订单剩余可发数量");
             String id=UUID.randomUUID().toString();
@@ -78,7 +82,8 @@ class OrderFulfillmentService implements OrderFulfillment {
         if(!List.of("PENDING","TODAY").contains(a.state()))throw conflict("发货安排已完成或删除");
         if(!order.status().equals("CONFIRMED"))throw conflict("订单不可继续发货");
         var line=order.lines().stream().filter(l->l.id().equals(a.lineId())).findFirst().orElseThrow();
-        if(quantity==null||quantity.signum()<=0||quantity.scale()>3||quantity.compareTo(new BigDecimal("999999999.999"))>0)throw invalid("发货数量必须为正数，最多3位小数");
+        if(!"DELETE".equals(action)&&!ShipmentQuantity.valid(quantity))
+            throw invalid("发货数量须为不超过 9 位的正整数");
         if(line.details().quantity().subtract(line.allocatedQuantity()).subtract(line.shippedQuantity()).add(a.details().quantity()).compareTo(quantity)<0)throw conflict("发货数量超过订单可用数量");
         String state=switch(action) {case "DELETE"->"CANCELLED";case "DISPATCH"->"SHIPPED";case "UPDATE"->a.state();default->throw invalid("操作无效");};
         if(action.equals("DISPATCH")&&!a.state().equals("TODAY"))throw conflict("仅今日发货安排可确认发货");

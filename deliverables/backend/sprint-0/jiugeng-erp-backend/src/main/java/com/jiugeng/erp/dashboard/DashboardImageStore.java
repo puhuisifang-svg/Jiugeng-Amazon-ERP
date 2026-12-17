@@ -4,6 +4,7 @@ import java.io.IOException;
 
 interface DashboardImageStore {
     StoredImage store(byte[] source) throws IOException;
+    void copy(String sourceKey, String targetKey) throws IOException;
     byte[] read(String key) throws IOException;
     void delete(String key) throws IOException;
 

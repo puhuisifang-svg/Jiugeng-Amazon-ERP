@@ -19,7 +19,7 @@ const query = ref('')
 const actions: Record<string,string> = {
   DASHBOARD_TODAY_CREATE: '新增今日发货', DASHBOARD_TODAY_UPDATE: '修改今日发货', DASHBOARD_TODAY_ARCHIVE: '删除今日发货',
   DASHBOARD_PENDING_SHIPMENT_CREATE: '新增待发货', DASHBOARD_PENDING_SHIPMENT_UPDATE: '修改待发货',
-  DASHBOARD_PENDING_SHIPMENT_ARCHIVE: '删除待发货', DASHBOARD_PENDING_SHIPMENT_TRANSFER: '转到今日发货',
+  DASHBOARD_PENDING_SHIPMENT_SPLIT: '部分转到今日发货', DASHBOARD_PENDING_SHIPMENT_ARCHIVE: '删除待发货', DASHBOARD_PENDING_SHIPMENT_TRANSFER: '转到今日发货',
   DASHBOARD_TODAY_TRANSFER_PENDING: '转回待发货', DASHBOARD_PENDING_SHIPMENT_RETURN: '恢复待发货',
   DASHBOARD_TODAY_RECEIVE: '从待发货转入', SHIPMENT_DISPATCH: '确认发货',
 }
@@ -27,7 +27,7 @@ const states: Record<string,string> = { PENDING: '待处理', ACTIVE: '待发货
 const fields: Record<string,string> = {
   productName: '商品', productCode: 'SKU', customerName: '客户', customerProductCode: '客户编码', customerRequirements: '特殊需求',
   quantity: '发货数量', quantityUnit: '数量单位', boxCount: '箱数', remark: '备注', plannedShipDate: '计划日期', shipDate: '发货日期', latestShipAt: '最晚发货', status: '状态',
-  merchant: '店铺', warehouse: '目的仓', transport: '运输方式', destination: '收货地址 / 货代', reference: '货件号', labelCode: '标签编码', unitsPerBox: '每箱装量',
+  merchant: '店铺', labelCode: '标签编码', unitsPerBox: '每箱装量',
 }
 function snapshot(value: unknown): Record<string, unknown> {
   if (typeof value === 'string') { try { value = JSON.parse(value) } catch { return {} } }
@@ -57,7 +57,7 @@ function changes(event: DashboardHistoryEvent) {
     if (a === b) continue
     if (!event.beforeValue || event.action === 'SHIPMENT_DISPATCH' && key !== 'status') {
       if (b !== '未填写') lines.push(label + '：' + b)
-    } else if (key in after || key in before && ['remark','customerProductCode','labelCode','unitsPerBox','destination','reference','transport','merchant','warehouse'].includes(key)) {
+    } else if (key in after || key in before && ['remark','customerProductCode','labelCode','unitsPerBox','merchant'].includes(key)) {
       lines.push(label + '：' + a + ' → ' + b)
     }
   }
@@ -66,7 +66,7 @@ function changes(event: DashboardHistoryEvent) {
   return lines
 }
 const timeline = computed(() => (events.value ?? []).map(event => ({
-  id: event.id, title: actions[event.action] ?? '操作记录', detail: event.detail?.replace(/；目标记录：[a-f0-9-]{36}$/i, '') ?? '',
+  id: event.id, title: actions[event.action] ?? '操作记录', detail: event.detail?.replace(/；(?:目标|来源)记录：[a-f0-9-]{36}$/i, '') ?? '',
   actor: event.actorDisplayName || event.actorLoginName || '系统', time: beijingDateTime(event.occurredAt), lines: changes(event),
 })))
 const visible = computed(() => timeline.value.filter(e => [e.title, e.actor, e.detail, e.time, ...e.lines].join(' ').toLowerCase().includes(query.value.trim().toLowerCase())))
@@ -153,9 +153,7 @@ onMounted(() => { if (historyOpen.value) void loadHistory() })
       <dt>最晚发货</dt><dd>{{ beijingDateTime(row.latestShipAt) }}</dd>
       <dt>数量 / 箱数</dt><dd>{{ row.quantity }} {{ shipmentUnit(row.quantityUnit) }} · {{ row.boxCount }} 箱</dd>
       <template v-if="logistics">
-        <dt>店铺 / 目的仓</dt><dd>{{ logistics.merchant || '—' }} · {{ logistics.warehouse || '—' }}</dd>
-        <dt>货件号</dt><dd>{{ logistics.reference || '—' }}</dd>
-        <dt>运输 / 货代</dt><dd>{{ logistics.transport || '—' }} · {{ logistics.destination || '—' }}</dd>
+        <dt>店铺</dt><dd>{{ logistics.merchant || '—' }}</dd>
         <dt>标签 / 装量</dt><dd>{{ row.fba?.labelCode || '未填写' }} · {{ row.fba?.unitsPerBox ? row.fba.unitsPerBox + shipmentUnit(row.quantityUnit) + '/箱' : '未填写' }}</dd>
       </template>
       <dt>备注</dt><dd>

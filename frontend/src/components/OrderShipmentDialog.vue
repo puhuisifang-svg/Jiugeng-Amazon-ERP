@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { shipmentAmountError, shipmentNumberInput } from '@/ui/shipmentAmounts'
 import '@/styles/businessWorkbench.css'
 import AccessDialog from './AccessDialog.vue'
 import { vPhone } from '@/directives/phone'
@@ -14,6 +15,14 @@ const props=defineProps<{orderId:string}>()
 const emit=defineEmits<{close:[];saved:[]}>()
 const arranging=ref<CustomerOrder>(),arrangeItems=ref<Array<ArrangementItem & {selected:boolean;name:string;available:number;unit:string}>>([])
 const recipient=ref(''),phone=ref(''),address=ref(''),formError=ref(''),saving=ref(false),loading=ref(true),submitted=ref(false)
+const amountError=computed(()=>{
+ for(const row of arrangeItems.value){
+   if(!row.selected)continue
+   const issue=shipmentAmountError(row.quantity,row.boxCount)
+   if(issue)return row.name+'：'+issue
+ }
+ return ''
+})
 const requestKey=createRequestId()
 const initial = ref('')
 function draft() { return JSON.stringify([arrangeItems.value, recipient.value, phone.value, address.value]) }
@@ -25,15 +34,20 @@ async function load(){loading.value=true;formError.value='';try{
  const fresh=await ordersApi.get(props.orderId)
  if(fresh.status!=='CONFIRMED')throw Error('当前订单状态不可安排发货。')
  arranging.value=fresh;recipient.value=fresh.details.recipient;phone.value=fresh.details.phone;address.value=fresh.details.address
- arrangeItems.value=fresh.lines.map(l=>{const available=Math.max(0,Number(l.details.quantity)-Number(l.allocatedQuantity)-Number(l.shippedQuantity));return {lineId:l.id,selected:available>0,name:l.details.name,unit:l.details.unit,available,quantity:available,boxCount:1,plannedDate:l.details.deliveryDate||fresh.details.deliveryDate,latestDate:l.details.deliveryDate||fresh.details.deliveryDate,remark:l.details.remark}})
+ arrangeItems.value=fresh.lines.map(l=>{
+   // Order balances are stored to three decimals. Subtract in thousandths to avoid 0.3 - 0.1 becoming 0.19999999999999998.
+   const available=Math.max(0,Math.round(Number(l.details.quantity)*1000)-Math.round(l.allocatedQuantity*1000)-Math.round(l.shippedQuantity*1000))/1000
+   return {lineId:l.id,selected:available>=1,name:l.details.name,unit:l.details.unit,available,quantity:available,boxCount:1,plannedDate:l.details.deliveryDate||fresh.details.deliveryDate,latestDate:l.details.deliveryDate||fresh.details.deliveryDate,remark:l.details.remark}
+ })
  initial.value = draft()
 }catch(e){formError.value=e instanceof Error?e.message:'订单加载失败，请重试'}finally{loading.value=false}}
 async function close(){if(saving.value)return;if(arranging.value&&!await confirmAction('关闭后未保存的发货安排将丢失，是否关闭？', { unsaved: true, discardLabel: '放弃并关闭' }))return;emit('close')}
 async function submitArrange(){
  if(!arranging.value||saving.value)return
  const selected=arrangeItems.value.filter(i=>i.selected)
- if(!selected.length||selected.some(i=>!Number.isFinite(i.quantity)||i.quantity<=0||i.quantity>i.available)){formError.value='请选择商品，填写不超过可安排数量的本次数量。';return}
- if(selected.some(i=>!Number.isInteger(i.boxCount)||i.boxCount<1||!i.plannedDate||!i.latestDate||i.latestDate<i.plannedDate)){formError.value='请填写有效箱数、计划日期和最晚日期。';return}
+ if(amountError.value)return
+ if(!selected.length||selected.some(i=>i.quantity>i.available)){formError.value='请选择商品，填写不超过可安排数量的本次数量。';return}
+ if(selected.some(i=>!i.plannedDate||!i.latestDate||i.latestDate<i.plannedDate)){formError.value='请填写有效箱数、计划日期和最晚日期。';return}
  if(!recipient.value.trim()||!phone.value.trim()||!address.value.trim()){formError.value='请填写完整收货信息。';return}
  saving.value=true;formError.value=''
  payload ??= {version:arranging.value.version,items:selected.map(({lineId,quantity,boxCount,plannedDate,latestDate,remark})=>({lineId,quantity,boxCount,plannedDate,latestDate,remark})),recipient:recipient.value,phone:phone.value,address:address.value}
@@ -88,7 +102,7 @@ onMounted(load)
                   v-model="a.selected"
                   type="checkbox"
                   :aria-label="`选择${a.name}`"
-                  :disabled="saving || submitted || a.available <= 0"
+                  :disabled="saving || submitted || a.available < 1"
                 >
               </td><td>
                 <div class="order-item-preview">
@@ -103,14 +117,20 @@ onMounted(load)
                     :highlighted="arranging.lines.find(l=>l.id===a.lineId)?.namePresentation?.highlighted"
                   />
                 </div>
-              </td><td>{{ arranging.lines.find(l=>l.id===a.lineId)?.product?.customerProductCode || '未填写' }}</td><td>{{ a.available }} {{ a.unit }}</td><td>
+              </td><td>{{ arranging.lines.find(l=>l.id===a.lineId)?.product?.customerProductCode || '未填写' }}</td><td>
+                {{ a.available }} {{ a.unit }}
+                <div
+                  v-if="a.available > 0 && a.available < 1"
+                  class="shipment-amount-error"
+                >
+                  余量不足 1 {{ a.unit }}，请核对原订单。
+                </div>
+              </td><td>
                 <input
                   v-model.number="a.quantity"
                   aria-label="本次数量"
                   type="number"
-                  step="0.001"
-                  min="0.001"
-                  :max="a.available"
+                  v-bind="shipmentNumberInput('数量', a.available)"
                   :disabled="saving || submitted || !a.selected"
                   :required="a.selected"
                 >
@@ -119,8 +139,7 @@ onMounted(load)
                   v-model.number="a.boxCount"
                   aria-label="箱数"
                   type="number"
-                  step="1"
-                  min="1"
+                  v-bind="shipmentNumberInput('箱数')"
                   :disabled="saving || submitted || !a.selected"
                   :required="a.selected"
                 >
@@ -153,11 +172,11 @@ onMounted(load)
           </tbody>
         </table>
       </div><p
-        v-if="formError"
+        v-if="amountError || formError"
         role="alert"
         class="data-state--error"
       >
-        {{ formError }}
+        {{ amountError || formError }}
       </p>
     </form>
     <template #footer>
@@ -171,7 +190,7 @@ onMounted(load)
         type="submit"
         form="business-shipment-form"
         class="ui-button-primary"
-        :disabled="saving"
+        :disabled="saving || !!amountError || !arrangeItems.some(row => row.selected)"
       >
         {{ saving ? '处理中…' : '确认新增待发货' }}
       </button>

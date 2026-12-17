@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import { storedAmountError } from '@/ui/shipmentAmounts'
+import ShipmentTransferBoxes from '@/components/ShipmentTransferBoxes.vue'
+import { boxPlan, useShipmentTransfer } from '@/ui/shipmentTransfer'
+import { shipmentRejected } from '@/ui/shipmentRetry'
 import ShipmentRemark from "@/components/ShipmentRemark.vue"
 import AccessDialog from '@/components/AccessDialog.vue'
 import { ApiError } from '@/api/client'
@@ -19,13 +23,14 @@ import { dashboardApi, loadDashboardSummary, type DashboardHomeItem as Dashboard
 import AuthenticatedDashboardImage from '@/components/AuthenticatedDashboardImage.vue'
 import ShipmentProductImage from '@/components/ShipmentProductImage.vue'
 import HomeShipmentBoard from '@/components/HomeShipmentBoard.vue'
+import { foreignShipmentFamilies } from '@/utils/homeShipmentGroups'
 import TableViewport from '@/components/TableViewport.vue'
 import ContinuousWorklist from '@/components/ContinuousWorklist.vue'
 import { runtimeConfig } from '@/config/runtime'
 import { session } from '@/state/session'
 import CartonLabelExport from '@/components/CartonLabelExport.vue'
 import SuccessToast from '@/components/SuccessToast.vue'
-import { createShipmentImage } from '@/ui/shipmentExport'
+import ShipmentImageExport from '@/components/ShipmentImageExport.vue'
 
 const purchaseActive = ref(false), purchaseCount = ref<number>(), purchaseBusy = ref(false)
 const purchaseList = ref<InstanceType<typeof DashboardPurchaseReceipts>>()
@@ -50,39 +55,54 @@ const dispatchTarget = ref<TodayShipment[]>(); const dispatchKeys = new Map<stri
 const dispatching = ref(false), dispatchError = ref(''), dispatchSuccess = ref('')
 const transferTarget = ref<PendingShipment>()
 const transferring = ref(false), transferError = ref(''), transferSuccess = ref('')
-let transferKey = '', transferLatest = ''
+const transfer = useShipmentTransfer()
+const transferBoxes = ref('')
+const transferPlan = computed(() => transferTarget.value && boxPlan(transferTarget.value, transferBoxes.value))
 function openTransfer(item: PendingShipment) {
   if (!canDispatch.value || transferring.value || item.status !== 'PENDING' || !item.variantId || !item.customerProduct) return
-  transferTarget.value = { ...item }; transferKey = createRequestId(); transferLatest = `${beijingDate()}T23:59`
-  transferError.value = ''; transferSuccess.value = ''
+  transferTarget.value = { ...item }
+  const retry = transfer.pending(item)
+  transferBoxes.value = String(retry?.boxCount ?? item.boxCount)
+  transferError.value = retry ? '转入结果未确认，请按原箱数重试。' : item.shipmentType === 'FBA' ? '' : storedAmountError(item)
+  transferSuccess.value = ''
 }
 async function confirmTransfer() {
   const item = transferTarget.value
-  if (!item || transferring.value || !canDispatch.value) return
+  const plan = transferPlan.value
+  if (!item || !plan || plan.error || transferring.value || !canDispatch.value) return
   transferring.value = true; transferError.value = ''
   try {
-    const result = await dashboardApi.transferToToday(item.id, {
-      quantity: item.quantity, boxCount: item.boxCount, remark: item.remark,
-      latestShipTime: transferLatest, imageId: item.imageId, version: item.version,
-    }, transferKey)
+    const result = await transfer.submit(item, beijingDate(), plan.boxCount)
     ++loadSequence
     const pending = slices.value['pending-shipments']
-    if (pending) { pending.items = pending.items.filter(row => row.id !== item.id); pending.totalCount = Math.max(0, pending.totalCount - 1) }
+    if (pending && plan.remainingBoxes > 0) {
+      pending.items = pending.items.map(row => row.id === item.id
+        ? { ...item, quantity: plan.remainingQuantity, boxCount: plan.remainingBoxes, version: item.version + 1 }
+        : row)
+    } else if (pending) {
+      pending.items = pending.items.filter(row => row.id !== item.id)
+      pending.totalCount = Math.max(0, pending.totalCount - 1)
+    }
     const today = slices.value['today-shipments']
     if (today && today.businessDate === result.shipDate && !today.items.some(row => row.id === result.id)) {
       today.items.unshift(result); today.totalCount += 1
     }
-    transferTarget.value = undefined; transferSuccess.value = '已转入今日发货，请在今日发货中查看。'
+    transferTarget.value = undefined; transferSuccess.value = plan.remainingBoxes
+      ? `已转入 ${plan.boxCount} 箱，剩余待发 ${plan.remainingBoxes} 箱。` : '已转入今日发货，请在今日发货中查看。'
     await load(true)
-  } catch (e) { transferError.value = e instanceof ApiError ? e.message : '转入结果暂未确认，请重试确认本次操作。' }
+  } catch (e) { transferError.value = e instanceof ApiError && shipmentRejected(e) ? e.message : '转入结果暂未确认，请重试确认本次操作。' }
   finally { transferring.value = false }
 }
 const todayItems = computed(() => (slices.value['today-shipments']?.items ?? []) as TodayShipment[])
-const selectableShipments = computed(() => todayItems.value.filter(item => item.variantId && item.customerProduct))
+const selectableShipments = computed(() => {
+  const rows = todayItems.value.filter(item => item.variantId && item.customerProduct)
+  return [...rows.filter(row => row.shipmentType !== 'FBA'), ...foreignShipmentFamilies(rows).flatMap(group => group.items)]
+})
 const selectedShipments = computed(() => selectableShipments.value.filter(item => selectedIds.value.includes(item.id)))
 const selectedShipmentType = computed(() => selectedShipments.value.length ? (selectedShipments.value[0]!.shipmentType === 'FBA' ? '国外' : '国内') : '')
 const labelIds = ref<string[]>()
-const exporting = ref(false); const exportUrl = ref(''); const exportName = ref(''); const exportWarning = ref(''); const exportError = ref('')
+const imageExport = ref<InstanceType<typeof ShipmentImageExport>>()
+const exporting = computed(() => !!imageExport.value?.busy)
 function toggleSelection(id: string) {
   if (exporting.value || dispatching.value || loading.value) return
   const item = selectableShipments.value.find(item => item.id === id)
@@ -97,20 +117,15 @@ function selectAll(type: 'DOMESTIC' | 'FBA') {
   if (!items.length) return
   selectedIds.value = items.every(item => selectedIds.value.includes(item.id)) ? [] : items.map(item => item.id)
 }
-function closeExport() { if (exportUrl.value) URL.revokeObjectURL(exportUrl.value); exportUrl.value = '' }
-async function exportImage() {
-  if (exporting.value || !selectedShipments.value.length) return
-  exporting.value = true; exportError.value = ''; closeExport()
-  const items = selectedShipments.value.map(item => ({ ...item }))
-  const date = slices.value['today-shipments']!.businessDate
-  try {
-    const { blob, missingImages } = await createShipmentImage(items, date)
-    exportUrl.value = URL.createObjectURL(blob); exportName.value = items[0]?.shipmentType === 'FBA' ? `国外今日发货清单_${date}.png` : `今日发货清单_${date}.png`
-    exportWarning.value = missingImages ? `${missingImages} 条产品图片不可用，已在图片中标注；请检查后再发送。` : ''
-  } catch (e) { exportError.value = e instanceof Error ? e.message : '图片导出失败，请重试。' }
-  finally { exporting.value = false }
+function exportImage() {
+  if (active.value !== 'today-shipments' || loading.value || dispatching.value) return
+  void imageExport.value?.open(selectedShipments.value, '今日发货', slices.value['today-shipments']?.businessDate)
 }
-watch(active, () => { selectedIds.value = []; if (!dispatching.value) dispatchTarget.value = undefined })
+watch(active, () => {
+  imageExport.value?.close()
+  selectedIds.value = []
+  if (!dispatching.value) dispatchTarget.value = undefined
+})
 function openDispatch() {
   if (active.value !== 'today-shipments' || !selectedShipments.value.length || dispatching.value || loading.value || exporting.value || !canDispatch.value) return
   dispatchTarget.value = selectedShipments.value.map(item => ({ ...item })); dispatchKeys.clear()
@@ -118,6 +133,10 @@ function openDispatch() {
 }
 async function confirmDispatch() {
   if (!dispatchTarget.value?.length || dispatching.value || !canDispatch.value) return
+  for (const item of dispatchTarget.value) {
+    const issue = storedAmountError(item)
+    if (issue) { dispatchError.value = item.productName + '：' + issue; return }
+  }
   dispatching.value = true; dispatchError.value = ''; dispatchSuccess.value = ''
   try {
     for (const item of [...dispatchTarget.value]) {
@@ -172,7 +191,7 @@ function onFocus() { if (formal && !dispatching.value && !dispatchTarget.value &
 onMounted(() => {
   void load(); window.addEventListener('focus', onFocus)
 })
-onBeforeUnmount(() => { window.removeEventListener('focus', onFocus); closeExport() })
+onBeforeUnmount(() => { window.removeEventListener('focus', onFocus) })
 </script>
 
 <template>
@@ -182,10 +201,6 @@ onBeforeUnmount(() => { window.removeEventListener('focus', onFocus); closeExpor
   >
     <SuccessToast :message="dispatchSuccess" />
     <SuccessToast :message="transferSuccess" />
-    <SuccessToast
-      :message="exportError"
-      tone="error"
-    />
     <template v-if="!formal">
       <div class="notice">
         <strong>本地模拟数据模式</strong><span>所有数字均为 SYNTHETIC 模拟数据，仅用于功能联调，不代表真实业务验收。</span>
@@ -546,43 +561,7 @@ onBeforeUnmount(() => { window.removeEventListener('focus', onFocus); closeExpor
       </article>
     </template>
 
-    <div
-      v-if="exportUrl"
-      class="operation-dialog"
-      role="dialog"
-      aria-modal="true"
-      aria-label="发货图片导出预览"
-      @click.self="closeExport"
-      @keydown.esc="closeExport"
-    >
-      <article class="panel shipment-export-preview">
-        <div class="shipment-home-actions">
-          <h2>发货清单图片</h2><a
-            class="primary-link"
-            :href="exportUrl"
-            :download="exportName"
-          >下载图片</a><button
-            type="button"
-            class="secondary-action"
-            @click="closeExport"
-          >
-            关闭
-          </button>
-        </div>
-        <p
-          v-if="exportWarning"
-          role="alert"
-        >
-          {{ exportWarning }}
-        </p>
-        <div class="shipment-export-preview-image">
-          <img
-            :src="exportUrl"
-            alt="发货清单导出图片，包含日期、产品图片、产品名称、发货数量、发货箱数和备注"
-          >
-        </div>
-      </article>
-    </div>
+    <ShipmentImageExport ref="imageExport" />
 
     <ImagePreviewDialog
       v-if="previewId"
@@ -660,9 +639,19 @@ onBeforeUnmount(() => { window.removeEventListener('focus', onFocus); closeExpor
         <p class="muted">
           SKU：{{ transferTarget.productCode }}
         </p>
+        <ShipmentTransferBoxes
+          v-if="transferTarget.shipmentType === 'FBA'"
+          v-model="transferBoxes"
+          :item="transferTarget"
+          :disabled="transferring || !!transfer.pending(transferTarget)"
+        />
         <dl>
-          <div><dt>发货数量</dt><dd>{{ number(transferTarget.quantity) }} {{ shipmentUnit(transferTarget.quantityUnit) }}</dd></div>
-          <div><dt>发货箱数</dt><dd>{{ transferTarget.boxCount }} 箱</dd></div>
+          <div v-if="transferTarget.shipmentType !== 'FBA'">
+            <dt>发货数量</dt><dd>{{ number(transferTarget.quantity) }} {{ shipmentUnit(transferTarget.quantityUnit) }}</dd>
+          </div>
+          <div v-if="transferTarget.shipmentType !== 'FBA'">
+            <dt>发货箱数</dt><dd>{{ transferTarget.boxCount }} 箱</dd>
+          </div>
           <div>
             <dt>备注</dt><dd>
               <ShipmentRemark
@@ -673,7 +662,7 @@ onBeforeUnmount(() => { window.removeEventListener('focus', onFocus); closeExpor
           </div>
         </dl>
         <p class="muted">
-          加入今天的发货安排，保留原数量、箱数和备注。确认后仍需在今日发货中完成发货操作。
+          {{ transferTarget.shipmentType === 'FBA' ? '转入后将从待发货中扣减本次数量。实际发出时，请在今日发货中确认。' : '加入今天的发货安排，保留原数量、箱数和备注。确认后仍需在今日发货中完成发货操作。' }}
         </p>
         <p
           v-if="transferError"
@@ -695,7 +684,7 @@ onBeforeUnmount(() => { window.removeEventListener('focus', onFocus); closeExpor
           type="submit"
           form="home-transfer-form"
           class="ui-button-primary"
-          :disabled="transferring"
+          :disabled="transferring || !!transferPlan?.error"
         >
           {{ transferring ? '正在转入…' : '确认转入今日发货' }}
         </button>

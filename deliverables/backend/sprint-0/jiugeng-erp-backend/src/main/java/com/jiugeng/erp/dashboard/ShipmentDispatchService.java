@@ -52,6 +52,7 @@ class ShipmentDispatchService {
         var source=repository.today(id).orElseThrow();
         var now=clock.instant(); var date=LocalDate.ofInstant(now,DashboardService.BUSINESS_ZONE);
         if(source.status()!=DashboardTypes.TodayStatus.ACTIVE || source.version()!=version) throw conflict("记录状态已变化，请刷新后重试");
+        DashboardService.checkStoredAmounts(source.quantity(),source.boxCount(),source.fba());
         if(source.shipDate().isAfter(date)) throw conflict("不能提前确认未来日期的发货安排");
         String dispatchId=UUID.randomUUID().toString();
         if(source.variantId()==null)throw conflict("该历史记录尚未绑定 SKU，请先编辑补选后再发货");

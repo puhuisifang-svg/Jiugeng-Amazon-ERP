@@ -14,6 +14,8 @@ vi.mock('@/components/ShipmentCustomerPicker.vue', () => ({ default: {
   template: '<select v-model="selected" @change="$emit(\'select\', { id: selected, productId: \'p1\', variantId: selected })"><option value="">请选择客户商品</option><option value="v1">测试客户商品</option></select>',
 } }))
 import { ApiError } from '@/api/client'
+import { createShipmentImage } from '@/ui/shipmentExport'
+vi.mock('@/ui/shipmentExport', () => ({ createShipmentImage: vi.fn() }))
 import { domainApi } from '@/api/domain'
 import DashboardMaintenanceView from './DashboardMaintenanceView.vue'
 import { dashboardApi, type PendingShipment, type TodayShipment } from '@/api/dashboard'
@@ -27,6 +29,10 @@ describe('today shipment dates', () => {
     const products=[{id:'cp1',productId:'p1',variantId:'v1',productName:'商品一'},{id:'cp2',productId:'p1',variantId:'v2',productName:'商品二'}]
     picker.vm.$emit('add',products);picker.vm.$emit('add',products);await flushPromises()
     expect(wrapper.findAll('.shipping-lines tbody tr')).toHaveLength(2)
+    await wrapper.get('[aria-label="商品2发货数量"]').setValue(1.5)
+    await wrapper.get('.operation-form').trigger('submit')
+    expect(createShipment).not.toHaveBeenCalled()
+    await wrapper.get('[aria-label="商品2发货数量"]').setValue(1)
     await wrapper.get('[aria-label="商品1发货数量"]').setValue(12)
     await wrapper.get('[aria-label="商品2箱数"]').setValue(3)
     for(const input of wrapper.findAll('input[type=date]'))await input.setValue('2026-11-12')
@@ -51,6 +57,11 @@ describe('today shipment dates', () => {
     expect(wrapper.get('.worklist-remark .is-red.is-bold').text()).toBe('单独')
     expect(wrapper.text()).not.toContain('合成国外批次');expect(wrapper.text()).toContain('SYN-OLD')
     await wrapper.findAll('button').find(b=>b.text()==='编辑')!.trigger('click')
+    const pack = wrapper.get('.shipping-plan-fields input[placeholder="选填"]')
+    await pack.setValue(0.1)
+    await wrapper.get('.operation-form').trigger('submit')
+    expect(dashboardApi.updateShipment).not.toHaveBeenCalled()
+    await pack.setValue(22)
     await wrapper.get('input[placeholder="如 FNSKU，选填"]').setValue('SYN-NEW')
     await wrapper.get('.operation-form').trigger('submit');await flushPromises()
     expect(dashboardApi.updateShipment).toHaveBeenCalledWith('pending-shipments','fba-line',expect.objectContaining({remark:'单独包装',remarkFormat:'3300',shipmentType:'FBA',customerProductId:'cp1',fba:{batchId:'batch',labelCode:'SYN-NEW',unitsPerBox:22,details:batch.details},latestShipTime:'2026-12-16T23:59'}),2,undefined)
@@ -408,6 +419,7 @@ describe('shipment worklists', () => {
     await flushPromises()
     expect(wrapper.find('.shipment-worklist-table').exists()).toBe(false)
     expect(wrapper.find('.label-export').exists()).toBe(false)
+    expect(wrapper.find('.shipment-export-button').exists()).toBe(false)
     await wrapper.get('.data-state--error button').trigger('click')
     await flushPromises()
     expect(page.mock.calls.at(-1)?.[1]).toMatchObject({ status: 'ARCHIVED', period: undefined })
@@ -473,6 +485,139 @@ describe('shipment worklist actions', () => {
   }
   afterEach(() => { vi.clearAllMocks(); vi.useRealTimers() })
 
+  it.each(['pending', 'today'])('retains the original upload when correcting a historical %s quantity in the full editor', async scope => {
+    const source = scope === 'pending' ? pending : today
+    const wrapper = await show([{ ...source, quantity: 1.5 }])
+    await wrapper.findAll('button').find(button => button.text() === '编辑')!.trigger('click')
+    const form = wrapper.get('.operation-form')
+    expect(form.text()).toContain('正整数')
+    await form.get('input[title="数量须为正整数"]').setValue(2)
+    if (scope === 'today') await form.get('input[maxlength="500"]').setValue('合成更正')
+    await form.trigger('submit')
+    await flushPromises()
+    expect(dashboardApi.updateShipment).toHaveBeenCalledWith(scope + '-shipments', source.id,
+      expect.objectContaining({ quantity: 2, imageId: 'synthetic-image', remark: '分箱', remarkFormat: '33' }),
+      source.version, scope === 'today' ? '合成更正' : undefined)
+    wrapper.unmount()
+  })
+
+  describe('image exports', () => {
+    beforeEach(() => {
+      vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:worklist-image')
+      vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+      vi.mocked(createShipmentImage).mockResolvedValue({ blob: new Blob(['png']), missingImages: 1 })
+    })
+    afterEach(() => vi.restoreAllMocks())
+    it.each([
+      [pending, 'DOMESTIC', '待发货'], [pending, 'FBA', '待发货'],
+      [today, 'DOMESTIC', '今日发货'], [today, 'FBA', '今日发货'],
+    ] as const)('exports the selected records in display order from %s / %s', async (source, shipmentType, title) => {
+      const isPending = 'plannedShipDate' in source
+      sessionStorage.setItem('shipment-lane:' + (isPending ? 'pending-shipments' : 'today-shipments'), shipmentType)
+      const row = { ...source, shipmentType }
+      const wrapper = await show([row, { ...row, id: 'omit' }, { ...row, id: 'last' }])
+      const button = wrapper.get('.shipment-tools .shipment-export-button')
+      expect(button.attributes('disabled')).toBeDefined()
+      const checks = wrapper.findAll('tbody .check-col input')
+      await checks[2]!.setValue(true)
+      await checks[0]!.setValue(true)
+      await button.trigger('click')
+      await flushPromises()
+      const [items, date, heading] = vi.mocked(createShipmentImage).mock.calls[0]!
+      expect(items.map(item => item.id)).toEqual([source.id, 'last'])
+      expect(heading).toBe(title)
+      expect(date).toBe(isPending ? pending.plannedShipDate : today.shipDate)
+      const filename = (shipmentType === 'FBA' ? '国外' : '') + title + '清单_' + date + '.png'
+      expect(wrapper.get('a[download]').attributes('download')).toBe(filename)
+      expect(wrapper.get('.shipment-export-preview [role=alert]').text()).toContain('1 条产品图片不可用')
+      await wrapper.get('.shipment-export-preview button').trigger('click')
+      expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:worklist-image')
+      expect(wrapper.get('.selection-summary').text()).toContain('已选 2 条')
+      expect(transferToToday).not.toHaveBeenCalled()
+      expect(dashboardApi.dispatch).not.toHaveBeenCalled()
+      wrapper.unmount()
+    })
+    it('uses the selected plan date range and discards an unfinished export on lane change', async () => {
+      let finish!: (result: { blob: Blob; missingImages: number }) => void
+      vi.mocked(createShipmentImage).mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+      const wrapper = await show([{ ...pending, plannedShipDate: '2020-01-08' }, { ...pending, id: 'earlier' }])
+      await wrapper.get('thead .check-col input').setValue(true)
+      await wrapper.get('.shipment-export-button').trigger('click')
+      expect(vi.mocked(createShipmentImage).mock.calls[0]![1]).toBe('2020-01-02 至 2020-01-08')
+      expect(wrapper.get('.shipment-export-button').attributes('disabled')).toBeDefined()
+      await wrapper.get('.is-foreign').trigger('click')
+      finish({ blob: new Blob(['png']), missingImages: 0 })
+      await flushPromises()
+      expect(URL.createObjectURL).not.toHaveBeenCalled()
+      expect(wrapper.find('.shipment-export-preview').exists()).toBe(false)
+      wrapper.unmount()
+    })
+    it('allows retry after failure and releases the open image on unmount', async () => {
+      vi.mocked(createShipmentImage).mockRejectedValueOnce(new Error('生成图片失败，请重试。'))
+      const wrapper = await show([today])
+      await wrapper.get('thead .check-col input').setValue(true)
+      const button = wrapper.get('.shipment-export-button')
+      await button.trigger('click')
+      await flushPromises()
+      expect(wrapper.text()).toContain('生成图片失败')
+      await button.trigger('click')
+      await flushPromises()
+      expect(wrapper.find('.shipment-export-preview').exists()).toBe(true)
+      wrapper.unmount()
+      expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:worklist-image')
+    })
+    it.each([['OVERDUE', '往日未发'], ['SHIPPED', '已发货']])('does not label %s as today', async (status, title) => {
+      const wrapper = await show([today])
+      vi.mocked(dashboardApi.page).mockResolvedValueOnce({
+        items: [{ ...today, status: status === 'SHIPPED' ? 'SHIPPED' : 'ACTIVE' }],
+        page: 0, size: 20, totalElements: 1, totalPages: 1,
+      })
+      await wrapper.get('.dashboard-filters select').setValue(status)
+      await wrapper.get('.dashboard-filters').trigger('submit')
+      await flushPromises()
+      await wrapper.get('thead .check-col input').setValue(true)
+      await wrapper.get('.shipment-export-button').trigger('click')
+      await flushPromises()
+      expect(wrapper.get('a[download]').attributes('download')).toBe(title + '清单_2020-01-04.png')
+      wrapper.unmount()
+    })
+  })
+
+  it('uses the same partial FBA plan for single transfer, uncertain batch retry and per-row totals', async () => {
+    sessionStorage.setItem('shipment-lane:pending-shipments', 'FBA')
+    const row = { ...pending, quantity: 1000, boxCount: 100, shipmentType: 'FBA', fba: { unitsPerBox: 10, batch: { id: 'syn', details: { merchant: '合成店铺', warehouse: '旧仓', transport: '旧运输', reference: '旧编号', destination: '旧地址' } } } } as PendingShipment
+    const wrapper = await show([row, { ...row, id: 'second' }])
+    transferToToday.mockReset().mockRejectedValueOnce(new Error('timeout')).mockResolvedValue(today)
+    expect(wrapper.get('.shipment-worklist-table').text()).toContain('合成店铺')
+    expect(wrapper.get('.shipment-worklist-table').text()).not.toMatch(/旧仓|旧编号|旧地址|旧运输/)
+    await wrapper.findAll('button').find(button => button.text() === '转到今日发货')!.trigger('click')
+    const summary = wrapper.get('.shipment-transfer-dialog .shipment-transfer-summary')
+    expect(summary.text()).toContain('客户：合成客户')
+    expect(summary.text()).toContain('备注：分箱')
+    expect(summary.get('.shipment-note .is-red.is-bold').text()).toBe('分箱')
+    await wrapper.get('input[aria-label="发货箱数"]').setValue('10')
+    expect(wrapper.get('.box-transfer__totals').text()).toContain('90 箱 · 900 件')
+    await wrapper.get('[aria-labelledby="transfer-today-title"] form').trigger('submit')
+    await flushPromises()
+    expect(transferToToday.mock.calls[0]?.[1]).toMatchObject({ quantity: 100, boxCount: 10 })
+    await wrapper.get('[aria-label="关闭转到今日发货弹窗"]').trigger('click')
+    await wrapper.get('[aria-label="全选本页可处理记录"]').setValue(true)
+    await wrapper.get('.shipment-batch-action').trigger('click')
+    const boxes = wrapper.findAll('.batch-entry input[type=number]')
+    expect(boxes[0]!.attributes('disabled')).toBeDefined()
+    await boxes[1]!.setValue('101')
+    expect(wrapper.get('.batch-submit').attributes('disabled')).toBeDefined()
+    await boxes[1]!.setValue('20')
+    expect(wrapper.get('.batch-summary').text()).toContain('300 件')
+    expect(wrapper.get('.batch-summary').text()).toContain('30 箱')
+    await wrapper.get('.batch-submit').trigger('click')
+    await flushPromises()
+    expect(transferToToday.mock.calls[1]).toEqual(transferToToday.mock.calls[0])
+    expect(transferToToday.mock.calls[2]?.[1]).toMatchObject({ quantity: 200, boxCount: 20 })
+    wrapper.unmount()
+    sessionStorage.removeItem('shipment-lane:pending-shipments')
+  })
+
   it.each([pending, today])('confirms a mixed-unit batch, skips unbound rows and only retries unknown results for $id', async row => {
     const wrapper = await show([row, { ...row, id: 'other', quantity: 2, quantityUnit: 'SET' }, { ...row, id: 'legacy', variantId: null }])
     const execute = 'shipDate' in row ? vi.mocked(dashboardApi.dispatch) : transferToToday
@@ -531,6 +676,10 @@ describe('shipment worklist actions', () => {
     await wrapper.get('.quick-edit').trigger('click')
     const form = wrapper.get('#shipment-quick-form')
     await form.get('[aria-label="发货数量"]').setValue(10.5)
+    await form.trigger('submit')
+    expect(form.get('[role="alert"]').text()).toContain('正整数')
+    expect(dashboardApi.updateShipment).not.toHaveBeenCalled()
+    await form.get('[aria-label="发货数量"]').setValue(10)
     await form.get('[aria-label="箱数"]').setValue(3)
     const leaving = new Event('beforeunload', { cancelable: true })
     window.dispatchEvent(leaving)
@@ -541,7 +690,7 @@ describe('shipment worklist actions', () => {
     expect(form.get('[role="alert"]').text()).toContain('版本已变化')
     expect(dashboardApi.updateShipment).toHaveBeenCalledWith('pending-shipments', 'pending', {
       productId: 'p1', variantId: 'v1', customerProductId: 'cp1', shipmentType: 'FBA', imageId: 'synthetic-image',
-      date: '2020-01-02', latestShipTime: '2020-01-04T23:59:59', quantity: 10.5, boxCount: 3, remark: '分箱', remarkFormat: '33',
+      date: '2020-01-02', latestShipTime: '2020-01-04T23:59:59', quantity: 10, boxCount: 3, remark: '分箱', remarkFormat: '33',
     }, 5, undefined)
     await wrapper.get('.shipment-quick-dialog header button').trigger('click')
     await wrapper.get('.unsaved-keep').trigger('click')

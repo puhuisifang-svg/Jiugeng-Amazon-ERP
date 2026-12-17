@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { shipmentAmountError, shipmentNumberInput, storedAmountError } from '@/ui/shipmentAmounts'
+import ShipmentTransferBoxes from '@/components/ShipmentTransferBoxes.vue'
+import { boxPlan, useShipmentTransfer } from '@/ui/shipmentTransfer'
 import ShipmentQuickEdit from '@/components/ShipmentQuickEdit.vue'
 import ShipmentRecordDialog from '@/components/ShipmentRecordDialog.vue'
 import ShipmentBatchDialog from '@/components/ShipmentBatchDialog.vue'
@@ -21,6 +24,7 @@ import { shipmentUnit, shipmentQuantitySummary } from '@/ui/shipmentUnits'
 import ProductName from '@/components/ProductName.vue'
 import ListPagination from '@/components/ListPagination.vue'
 import CartonLabelExport from '@/components/CartonLabelExport.vue'
+import ShipmentImageExport from '@/components/ShipmentImageExport.vue'
 import SuccessToast from "@/components/SuccessToast.vue"
 import TableViewport from "@/components/TableViewport.vue"
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
@@ -45,6 +49,8 @@ type Shipment = PendingShipment | TodayShipment
 const listPanel = ref<HTMLElement>()
 const quickTarget = ref<Shipment>()
 const labelEditor = ref<InstanceType<typeof CartonLabelExport>>()
+const imageExport = ref<InstanceType<typeof ShipmentImageExport>>()
+const exporting = computed(() => !!imageExport.value?.busy)
 const quickEditor = ref<InstanceType<typeof ShipmentQuickEdit>>()
 const foreignEditor = ref<InstanceType<typeof FbaShipmentBatchEditor>>()
 const orderEditor = ref<InstanceType<typeof OrderShipmentDialog>>()
@@ -168,7 +174,7 @@ function escapeForm() {
   else void requestClose()
 }
 const latestShipDate = ref('')
-const pendingTransferTarget = ref<DashboardItem>()
+const pendingTransferTarget = ref<TodayShipment>()
 const transferReason = ref('')
 const deleteTarget = ref<DashboardItem>()
 const todayTransferTarget = ref<PendingShipment>()
@@ -189,6 +195,12 @@ const eligible = computed(() => items.value.filter(selectable))
 const selected = computed(() => eligible.value.filter(row => selectedIds.value.includes(row.id)))
 const allSelected = computed(() => eligible.value.length > 0 && selected.value.length === eligible.value.length)
 const selectedBoxes = computed(() => selected.value.reduce((sum, row) => sum + row.boxCount, 0))
+function exportImage() {
+  if (!showSelection.value || loading.value || saving.value || exporting.value || !selected.value.length) return
+  const title = props.kind === 'pending-shipments' ? '待发货' : applied.value.status === 'SHIPPED' ? '已发货'
+    : applied.value.status === 'OVERDUE' ? '往日未发' : '今日发货'
+  void imageExport.value?.open(selected.value, title)
+}
 function toggleSelection() { selectedIds.value = allSelected.value ? [] : eligible.value.map(row => row.id) }
 function beginBatch() {
   if (loading.value || saving.value || !canBatch.value || !selected.value.length) return
@@ -206,7 +218,9 @@ function closeDispatch() { if (!saving.value) dispatchTarget.value = undefined }
 async function confirmDispatch() {
   const target = dispatchTarget.value
   if (!target || saving.value) return
-  saving.value = true; dispatchError.value = ''; success.value = ''
+  dispatchError.value = storedAmountError(target)
+  if (dispatchError.value) return
+  saving.value = true; success.value = ''
   try {
     await executeShipment(target, beijingDate())
     dispatchTarget.value = undefined; success.value = '发货已确认，已按实际确认日期计入发货统计。'; await load()
@@ -258,6 +272,7 @@ async function load(keepPosition = true) {
   const offset = viewport ? { top: viewport.scrollTop, left: viewport.scrollLeft } : null
   if (!formal) { loading.value = false; return }
   const sequence = ++loadSequence
+  imageExport.value?.close()
   validationToast.value = ''; error.value = ''; listError.value = ''
   loading.value = true
   selectedIds.value = []; labelIds.value = undefined
@@ -315,23 +330,32 @@ async function uploadIfNeeded() {
   const receipt = await dashboardApi.uploadImage(isProduct.value ? 'PENDING_PRODUCT' : 'SHIPMENT', imageFile.value)
   return receipt.id
 }
+const amountError = computed(() => {
+  if (isProduct.value) return ''
+  if (editing.value) return shipmentAmountError(shipment.quantity, shipment.boxCount, shipment.fba?.unitsPerBox)
+  for (const [index, line] of shipmentLines.value.entries()) {
+    const issue = shipmentAmountError(line.quantity, line.boxCount)
+    if (issue) return `第 ${index + 1} 项：${issue}`
+  }
+  return ''
+})
 async function save() {
   if (saving.value || discardOpen.value) return
   saving.value = true; error.value = ''; success.value = ''
   try {
-    const uploadedId = isProduct.value ? await uploadIfNeeded() : undefined
+    const uploadedId = isProduct.value ? await uploadIfNeeded() : editing.value?.imageId
     if (isProduct.value) {
       const input = { ...pendingProduct, imageId: uploadedId, productName: pendingProduct.productName.trim(), remark: pendingProduct.remark?.trim() || undefined }
       if (editing.value) await dashboardApi.updatePendingProduct(editing.value.id, input, editing.value.version)
       else await dashboardApi.createPendingProduct(input)
     } else {
       if (editing.value ? !shipment.variantId || !shipment.customerProductId : !shipmentLines.value.length) { error.value = '请选择客户商品；历史记录需补选后保存。'; return }
+      if (amountError.value) return
       const today = beijingDate()
       const shipDate = editing.value && 'shipDate' in editing.value ? editing.value.shipDate : today
       const input = { ...shipment, fba: shipment.fba ? { ...shipment.fba, unitsPerBox: shipment.fba.unitsPerBox || null } : null, ...(props.kind === 'today-shipments' ? { date: shipDate, latestShipTime: `${shipDate}T23:59` } : { latestShipTime: `${latestShipDate.value}T23:59` }), imageId: uploadedId, remark: shipment.remark || undefined, remarkFormat: shipment.remarkFormat || (editing.value ? '' : undefined) }
       if (editing.value) await dashboardApi.updateShipment(props.kind as Exclude<DashboardKind, 'pending-products'>, editing.value.id, input, editing.value.version, correctionReason.value.trim() || undefined)
       else {
-        if(shipmentLines.value.some(line=>!Number.isFinite(line.quantity)||line.quantity<=0||!Number.isInteger(line.boxCount)||line.boxCount<1)){error.value='请填写每个商品的有效发货数量和箱数。';return}
         let failures=0
         for(const [index,line] of shipmentLines.value.entries()){
           if(line.done)continue
@@ -378,7 +402,9 @@ async function complete(item: PendingProduct) {
   catch (exception) { error.value = exception instanceof ApiError ? exception.message : '操作失败。' }
   finally { saving.value = false }
 }
-const toToday = new Map<string, { key: string; input: Parameters<typeof dashboardApi.transferToToday>[1] }>()
+const toToday = useShipmentTransfer()
+const transferBoxes = ref('')
+const transferPlan = computed(() => todayTransferTarget.value && boxPlan(todayTransferTarget.value, transferBoxes.value))
 const toPending = reactive(new Map<string, { key: string; reason: string }>())
 const pendingRetry = computed(() => {
   const item = pendingTransferTarget.value
@@ -389,18 +415,23 @@ async function transfer(item: PendingShipment, confirmed = false) {
   if (!item.variantId || !item.customerProduct) { validationToastKey.value++; validationToast.value = '该历史记录尚未绑定客户商品，请先编辑补选。'; return }
   if (!confirmed) {
     todayTransferTarget.value = item
-    error.value = toToday.has(item.id + ':' + item.version) ? '转入结果未确认，请按原请求重试。' : ''
+    transferBoxes.value = String(toToday.pending(item)?.boxCount ?? item.boxCount)
+    error.value = toToday.pending(item) ? '转入结果未确认，请按原请求重试。' : item.shipmentType === 'FBA' ? '' : storedAmountError(item)
     return
   }
+  const plan = transferPlan.value
+  if (!plan || plan.error) return
   saving.value = true; success.value = ''; error.value = ''
   try {
-    lastTransfer.value = await executeShipment(item, beijingDate())
-    todayTransferTarget.value = undefined; success.value = '已转入今日发货。'; await load()
+    lastTransfer.value = await executeShipment(item, beijingDate(), plan.boxCount)
+    todayTransferTarget.value = undefined
+    success.value = plan.remainingBoxes ? `已转入 ${plan.boxCount} 箱，剩余待发 ${plan.remainingBoxes} 箱。` : '已转入今日发货。'
+    await load()
   } catch (exception) {
     error.value = exception instanceof ApiError && shipmentRejected(exception) ? exception.message : '转入结果未确认，请按原请求重试。'
   } finally { saving.value = false }
 }
-async function executeShipment(item: Shipment, day: string): Promise<TodayShipment | undefined> {
+async function executeShipment(item: Shipment, day: string, boxes = item.boxCount): Promise<TodayShipment | undefined> {
   const identity = item.id + ':' + item.version
   if ('shipDate' in item) {
     const key = dispatchKeys.get(identity) ?? createRequestId()
@@ -409,21 +440,9 @@ async function executeShipment(item: Shipment, day: string): Promise<TodayShipme
     dispatchKeys.delete(identity)
     return
   }
-  const attempt = toToday.get(identity) ?? { key: createRequestId(), input: {
-    quantity: item.quantity, boxCount: item.boxCount, remark: item.remark,
-    latestShipTime: day + 'T23:59', imageId: item.imageId, version: item.version,
-  } }
-  toToday.set(identity, attempt)
-  try {
-    const result = await dashboardApi.transferToToday(item.id, attempt.input, attempt.key)
-    toToday.delete(identity)
-    return result
-  } catch (exception) {
-    if (shipmentRejected(exception)) toToday.delete(identity)
-    throw exception
-  }
+  return toToday.submit(item, day, boxes)
 }
-function openTransferToPending(item: DashboardItem) {
+function openTransferToPending(item: TodayShipment) {
   pendingTransferTarget.value = item
   transferReason.value = pendingRetry.value?.reason ?? ''
   error.value = pendingRetry.value ? '转单结果未确认，请按原请求重试。' : ''
@@ -435,6 +454,8 @@ async function transferToPending() {
   const item = pendingTransferTarget.value
   if (saving.value) return
   if (!item || !transferReason.value.trim()) { error.value = '请输入转为待发货的原因。'; return }
+  error.value = storedAmountError(item)
+  if (error.value) return
   saving.value = true; error.value = ''; success.value = ''
   const identity = item.id + ':' + item.version
   const attempt = pendingRetry.value ?? { key: createRequestId(), reason: transferReason.value.trim() }
@@ -513,6 +534,7 @@ onMounted(() => {
         ref="batchDialog"
         :records="batch"
         :execute="executeShipment"
+        :pending-transfer="toToday.pending"
         @inspect="inspect"
         @close="finishBatch"
       />
@@ -651,10 +673,39 @@ onMounted(() => {
             查看刚转入的{{ 'shipDate' in lastTransfer ? '今日发货' : '待发货' }}
           </button>
           <button
+            v-if="showSelection"
+            type="button"
+            class="secondary-button shipment-export-button"
+            :class="{ 'is-selected': selected.length > 0 }"
+            :disabled="loading || saving || exporting || !selected.length"
+            :aria-busy="exporting"
+            @click="exportImage"
+          >
+            <svg
+              viewBox="0 0 24 24"
+              aria-hidden="true"
+            >
+              <rect
+                x="3"
+                y="3"
+                width="18"
+                height="18"
+                rx="2"
+              />
+              <circle
+                cx="8"
+                cy="8"
+                r="1.5"
+              />
+              <path d="m3 17 5-5 4 4 4-6 5 7" />
+            </svg>
+            {{ exporting ? '生成图片中…' : '导出图片' }}
+          </button>
+          <button
             v-if="showLabels"
             type="button"
             class="secondary-button label-export"
-            :disabled="loading || saving || !selected.length || selected.length > 50"
+            :disabled="loading || saving || exporting || !selected.length || selected.length > 50"
             @click="labelIds = [...selectedIds]"
           >
             <svg
@@ -666,7 +717,7 @@ onMounted(() => {
             v-if="canBatch"
             type="button"
             class="secondary-button shipment-batch-action"
-            :disabled="loading || saving || !selected.length"
+            :disabled="loading || saving || exporting || !selected.length"
             @click="beginBatch"
           >
             {{ kind === 'today-shipments' ? '批量确认发货' : '批量转到今日' }}
@@ -773,9 +824,8 @@ onMounted(() => {
                           v-model.number="line.quantity"
                           :aria-label="`商品${index+1}发货数量`"
                           type="number"
+                          v-bind="shipmentNumberInput('数量')"
                           required
-                          min="0.001"
-                          step="0.001"
                           :disabled="saving || line.attempted"
                         > {{ shipmentUnit(line.product.priceUnit) }}
                       </td>
@@ -784,9 +834,8 @@ onMounted(() => {
                           v-model.number="line.boxCount"
                           :aria-label="`商品${index+1}箱数`"
                           type="number"
+                          v-bind="shipmentNumberInput('箱数')"
                           required
-                          min="1"
-                          step="1"
                           :disabled="saving || line.attempted"
                         >
                       </td>
@@ -831,30 +880,13 @@ onMounted(() => {
                   <label>每箱装量<input
                     v-model.number="shipment.fba.unitsPerBox"
                     type="number"
-                    min="0.001"
-                    step="0.001"
+                    v-bind="shipmentNumberInput('每箱装量')"
                     placeholder="选填"
                   ></label>
                   <template v-if="shipment.fba.details">
                     <label>店铺<input
                       v-model="shipment.fba.details.merchant"
                       maxlength="128"
-                    ></label>
-                    <label>目的仓<input
-                      v-model="shipment.fba.details.warehouse"
-                      maxlength="128"
-                    ></label>
-                    <label>运输方式<input
-                      v-model="shipment.fba.details.transport"
-                      maxlength="64"
-                    ></label>
-                    <label>货件 / 参考编号<input
-                      v-model="shipment.fba.details.reference"
-                      maxlength="200"
-                    ></label>
-                    <label>收货地址 / 货代<input
-                      v-model="shipment.fba.details.destination"
-                      maxlength="500"
                     ></label>
                   </template>
                 </div>
@@ -882,14 +914,13 @@ onMounted(() => {
                     v-model.number="shipment.quantity"
                     required
                     type="number"
-                    min="0.001"
-                    step="0.001"
+                    v-bind="shipmentNumberInput('数量')"
                   ></label>
                   <label v-if="editing">箱数<input
                     v-model.number="shipment.boxCount"
                     required
                     type="number"
-                    min="1"
+                    v-bind="shipmentNumberInput('箱数')"
                   ></label>
                   <label v-if="editing && kind === 'today-shipments'">更正原因<input
                     v-model="correctionReason"
@@ -938,17 +969,17 @@ onMounted(() => {
               placeholder="选填，如包装要求、发货注意事项"
             /></label>
             <p
-              v-if="error && !isProduct"
+              v-if="(amountError || error) && !isProduct"
               class="data-state data-state--error form-wide"
               role="alert"
             >
-              {{ error }}
+              {{ amountError || error }}
             </p>
           </div>
           <div class="operation-form__actions ui-dialog-actions">
             <button
               class="shipping-save"
-              :disabled="saving"
+              :disabled="saving || !!amountError"
               type="submit"
             >
               {{ saving ? saveProgress || '保存中…' : '保存' }}
@@ -973,7 +1004,7 @@ onMounted(() => {
         <label class="keyword-filter">关键字<input
           v-model="filters.keyword"
           maxlength="128"
-          :placeholder="isProduct ? '搜索产品名称' : foreign ? '商品、SKU、店铺、仓库、货件号、标签或备注' : '客户、订单号、商品、SKU 或备注'"
+          :placeholder="isProduct ? '搜索产品名称' : foreign ? '商品、SKU、店铺、标签或备注' : '客户、订单号、商品、SKU 或备注'"
         ></label>
         <label>状态<select
           v-model="filters.status"
@@ -1029,6 +1060,7 @@ onMounted(() => {
         >每次最多导出 50 条外箱标</span>
         <button
           type="button"
+          :disabled="exporting"
           @click="selectedIds = []"
         >
           取消选择
@@ -1111,10 +1143,10 @@ onMounted(() => {
                   >
                     <input
                       type="checkbox"
-                      :aria-label="canBatch ? '全选本页可处理记录' : '全选本页外箱标'"
+                      :aria-label="canBatch ? '全选本页可处理记录' : '全选本页可导出记录'"
                       :checked="allSelected"
                       :indeterminate="!!selectedIds.length && !allSelected"
-                      :disabled="!eligible.length"
+                      :disabled="exporting || !eligible.length"
                       @change="toggleSelection"
                     >
                   </th>
@@ -1129,7 +1161,7 @@ onMounted(() => {
                       {{ foreign ? '商品 / 标签编码' : '商品 / SKU' }}
                     </th>
                     <th class="logistics-col">
-                      {{ foreign ? '店铺 / 仓库 / 货件' : '客户 / 来源订单' }}
+                      {{ foreign ? '店铺' : '客户 / 来源订单' }}
                     </th>
                     <th class="number-col">
                       数量
@@ -1160,7 +1192,7 @@ onMounted(() => {
                       v-model="selectedIds"
                       type="checkbox"
                       :value="item.id"
-                      :disabled="!selectable(item)"
+                      :disabled="exporting || !selectable(item)"
                       :aria-label="'选择 ' + item.productName"
                       :title="selectable(item) ? '选择本条记录' : '请先编辑补选客户商品'"
                     >
@@ -1231,9 +1263,6 @@ onMounted(() => {
                     >
                       <template v-if="item.fba">
                         <strong>{{ logistics(item.fba).merchant || '未填店铺' }}</strong>
-                        <small>{{ [logistics(item.fba).warehouse, logistics(item.fba).transport].filter(Boolean).join(' · ') || '仓库 / 运输方式待填' }}</small>
-                        <small v-if="logistics(item.fba).reference">货件：{{ logistics(item.fba).reference }}</small>
-                        <small v-if="logistics(item.fba).destination">{{ logistics(item.fba).destination }}</small>
                       </template>
                       <span v-else>物流信息待补充</span>
                     </td>
@@ -1430,6 +1459,10 @@ onMounted(() => {
         :disabled="loading"
         @update:page="page = $event - 1; load(false)"
       />
+      <ShipmentImageExport
+        v-if="!isProduct"
+        ref="imageExport"
+      />
       <CartonLabelExport
         v-if="labelIds"
         ref="labelEditor"
@@ -1529,10 +1562,27 @@ onMounted(() => {
           转到今日发货
         </h2>
         <p class="form-wide shipment-transfer-summary">
-          客户：{{ todayTransferTarget.customerProduct?.customerName || '未绑定' }}<br>产品名：{{ todayTransferTarget.productName }}<br>发货数量：{{ todayTransferTarget.quantity }} {{ shipmentUnit(todayTransferTarget.quantityUnit) }} · 发货箱数：{{ todayTransferTarget.boxCount }}
+          <template v-if="todayTransferTarget.shipmentType === 'FBA'">
+            <strong>{{ todayTransferTarget.productName }}</strong><br>SKU：{{ todayTransferTarget.productCode }}
+            <br>客户：{{ todayTransferTarget.customerProduct?.customerName || '未绑定' }}
+            <br>备注：<ShipmentRemark
+              :text="todayTransferTarget.remark"
+              :format="todayTransferTarget.remarkFormat"
+            />
+          </template>
+          <template v-else>
+            客户：{{ todayTransferTarget.customerProduct?.customerName || '未绑定' }}<br>产品名：{{ todayTransferTarget.productName }}<br>发货数量：{{ todayTransferTarget.quantity }} {{ shipmentUnit(todayTransferTarget.quantityUnit) }} · 发货箱数：{{ todayTransferTarget.boxCount }}
+          </template>
         </p>
+        <ShipmentTransferBoxes
+          v-if="todayTransferTarget.shipmentType === 'FBA'"
+          v-model="transferBoxes"
+          class="form-wide"
+          :item="todayTransferTarget"
+          :disabled="saving || !!toToday.pending(todayTransferTarget)"
+        />
         <p class="form-wide">
-          确认后将加入今天的发货安排，待发货记录保留转移历史，不代表已实际发运。
+          {{ todayTransferTarget.shipmentType === 'FBA' ? '转入后将从待发货中扣减本次数量。实际发出时，请在今日发货中确认。' : '确认后将加入今天的发货安排，待发货记录保留转移历史，不代表已实际发运。' }}
         </p>
         <p
           v-if="error"
@@ -1552,7 +1602,7 @@ onMounted(() => {
           </button>
           <button
             type="submit"
-            :disabled="saving"
+            :disabled="saving || !!transferPlan?.error"
           >
             {{ saving ? '处理中…' : '确认转到今日发货' }}
           </button>

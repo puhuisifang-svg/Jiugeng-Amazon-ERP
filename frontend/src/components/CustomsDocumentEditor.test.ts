@@ -18,7 +18,7 @@ async function saveReady(w:ReturnType<typeof render>){
  const seller=w.get('select[aria-label="境内发货人"]');if(!(seller.element as HTMLSelectElement).value)await seller.setValue('default')
  await w.get('input[aria-label="运费金额"]').setValue('10')
  for(const select of w.findAll('select.customs-inline-unit'))if(!(select.element as HTMLSelectElement).value)await select.setValue('件')
- for(const input of w.findAll('.customs-inline-input[required]'))if(!(input.element as HTMLInputElement).value)await input.setValue(input.attributes('type')==='number'?'1':'个')
+ for(const input of w.findAll('.customs-inline-input[required]'))if(!(input.element as HTMLInputElement).value)await input.setValue('1')
  await w.findAll('button').find(b=>b.text()==='保存草稿')!.trigger('click')
 }
 describe('报关单据编辑',()=>{
@@ -57,8 +57,11 @@ describe('报关单据编辑',()=>{
   const w=render({document:{...source,fields:{...source.fields,freight:'USD/99'},items:rows},copy:true});await flushPromises()
   const freight=()=>w.get('input[aria-label="运费金额"]')
   expect(w.get('.field-freight').text()).toContain('自动');expect(freight().attributes('readonly')).toBeDefined();expect((freight().element as HTMLInputElement).value).toBe('5.3')
-  await w.get('input[aria-label="商品 2 总净重（kg）"]').setValue('3.4');expect((freight().element as HTMLInputElement).value).toBe('5.5')
-  await saveReady(w);expect(api.save).toHaveBeenCalledWith(expect.objectContaining({fields:expect.objectContaining({freight:'USD/5.5',netWeight:'5.5'})}),undefined);w.unmount()
+  await w.get('input[aria-label="商品 2 总净重（kg）"]').setValue('3.4')
+  expect((freight().element as HTMLInputElement).value).toBe('5.3')
+  await w.get('input[aria-label="商品 2 总净重（kg）"]').setValue('4')
+  expect((freight().element as HTMLInputElement).value).toBe('6.1')
+  await saveReady(w);expect(api.save).toHaveBeenCalledWith(expect.objectContaining({fields:expect.objectContaining({freight:'USD/6.1',netWeight:'6.1'})}),undefined);w.unmount()
   const old=render({document:{...source,fields:{...source.fields,freight:'USD/99'},items:rows}});await flushPromises();expect((old.get('input[aria-label="运费金额"]').element as HTMLInputElement).value).toBe('99');old.unmount()
  })
  it('includes missing and invalid freight in export checks',()=>{
@@ -76,7 +79,7 @@ describe('报关单据编辑',()=>{
  it('links signing place to source place and displays automatic packing sequence',async()=>{
   const w=render({document:{...source,items:[{...source.items[0],sourcePlace:'泉州市',cartonNo:'old'},{...source.items[0],sourcePlace:'泉州市',cartonNo:'old2'}]}});await flushPromises()
   await w.findAll('.ui-section-tabs button').find(b=>b.text()==='合同')!.trigger('click');expect((w.get('.field-signPlace input').element as HTMLInputElement).value).toBe('泉州市');expect(w.get('.field-signPlace input').attributes('readonly')).toBeDefined()
-  await w.findAll('.ui-section-tabs button').find(b=>b.text()==='装箱单')!.trigger('click');expect(w.findAll('tbody tr').map(r=>r.findAll('td')[1]?.text())).toEqual(['1','2']);expect(w.find('input[aria-label="商品 1 箱号范围"]').exists()).toBe(false);w.unmount()
+  await w.findAll('.ui-section-tabs button').find(b=>b.text()==='装箱单')!.trigger('click');expect(w.findAll('tbody tr').map(r=>r.get('.line-cartonNo .line-value').text())).toEqual(['1','2']);expect(w.find('input[aria-label="商品 1 箱号范围"]').exists()).toBe(false);w.unmount()
  })
 
  it('defaults shared declaration values and uses unit selects for manual and selected products',async()=>{
@@ -151,11 +154,11 @@ describe('报关单据编辑',()=>{
   expect(w.find('input[aria-label="商品 1 箱数"]').exists()).toBe(false)
   expect(w.get('.customs-paper-total').text()).toContain('件数：3')
   await w.findAll('.ui-section-tabs button').find(b=>b.text()==='报关单')!.trigger('click')
-  await w.get('input[aria-label="商品 1 总毛重（kg）"]').setValue('12.5')
+  await w.get('input[aria-label="商品 1 总毛重（kg）"]').setValue('12')
   api.save.mockRejectedValueOnce(new Error('保存失败'))
   await saveReady(w);await flushPromises()
-  expect((w.get('input[aria-label="商品 1 总毛重（kg）"]').element as HTMLInputElement).value).toBe('12.5')
-  expect(api.save).toHaveBeenCalledWith(expect.objectContaining({items:[expect.objectContaining({quantity:'6',price:'2.5',cartons:'3',grossWeight:'12.5'})]}),'syn')
+  expect((w.get('input[aria-label="商品 1 总毛重（kg）"]').element as HTMLInputElement).value).toBe('12')
+  expect(api.save).toHaveBeenCalledWith(expect.objectContaining({items:[expect.objectContaining({quantity:'6',price:'2.5',cartons:'3',grossWeight:'12'})]}),'syn')
   expect((source.items[0] as Record<string,string>).quantity).toBe('');w.unmount()
  })
  it('locks broker fields, defaults declaration fields and allows air transport',async()=>{
@@ -205,8 +208,193 @@ it('keeps the picker open and explains missing customer SKU before adding',async
  api.list.mockResolvedValue({items:[{variantId:'v',skuCode:'',skuName:'合成商品',customs:null}],totalCount:1})
  const w=render();await flushPromises();await w.get('select[aria-label="境内发货人"]').setValue('default')
  await w.findAll('button').find(b=>b.text()==='选择产品 SKU')!.trigger('click');await flushPromises()
- await w.get('input[aria-label="选择 "]').setValue(true)
+ await w.get('input[aria-label="选择 合成商品"]').setValue(true)
  await w.findAll('button').find(b=>b.text()==='添加所选（1）')!.trigger('click')
  expect(w.text()).toContain('请先到客户商品中填写')
  expect(w.get('.customs-items-table').text()).not.toContain('合成商品');w.unmount()
+})
+
+it('keeps same-name parents separate and retains SKU choices across pages and searches',async()=>{
+  const row=(productId:string,skuCode:string)=>({productId,productName:'同名父体',variantId:skuCode,skuCode,skuName:'合成商品',customs:null})
+  api.list.mockResolvedValueOnce({items:[row('a','A1'),row('a','A2'),row('b','B1')],totalCount:11})
+    .mockResolvedValueOnce({items:[row('b','B2')],totalCount:11})
+    .mockResolvedValueOnce({items:[row('a','A2')],totalCount:1})
+  const w=render()
+  await flushPromises()
+  await w.get('select[aria-label="境内发货人"]').setValue('default')
+  await w.get('.customs-select-sku').trigger('click')
+  await flushPromises()
+  const picker=w.get('.customs-sku-picker')
+  const groups=picker.findAll('tbody')
+  expect(groups.map(g=>g.findAll('.customs-variant-row').length)).toEqual([2,1])
+  expect(groups.every(g=>g.get('th[scope=rowgroup]').text().includes('同名父体'))).toBe(true)
+  await picker.get('[aria-label="选择 A2"]').setValue(true)
+  await picker.get('[aria-label="下一页"]').trigger('click')
+  await flushPromises()
+  expect(api.list).toHaveBeenLastCalledWith('default','',1,10,'')
+  expect(picker.get('th[scope=rowgroup]').text()).toContain('同名父体')
+  await picker.get('[aria-label="选择 B2"]').setValue(true)
+  await picker.get('input[type=search]').setValue('  A2  ')
+  await picker.get('form').trigger('submit')
+  await flushPromises()
+  expect(api.list).toHaveBeenLastCalledWith('default','A2',0,10,'')
+  expect(picker.get<HTMLInputElement>('[aria-label="选择 A2"]').element.checked).toBe(true)
+  expect(picker.get('footer').text()).toContain('添加所选（2）')
+  await picker.get('footer .ui-button-primary').trigger('click')
+  await flushPromises()
+  expect(w.get('.customs-focus-toggle').attributes('aria-pressed')).toBe('false')
+  expect(w.get('.customs-paper').classes()).not.toContain('customs-details-only')
+  expect(w.get('.customs-items-table').text()).toContain('A2')
+  expect(w.get('.customs-items-table').text()).toContain('B2')
+  w.unmount()
+})
+
+it('removes stale results when a new picker query fails',async()=>{
+  api.list.mockResolvedValueOnce({items:[{productId:'a',productName:'合成父体',variantId:'v',skuCode:'A1',skuName:'合成商品'}],totalCount:1})
+    .mockRejectedValueOnce(new Error('合成查询失败'))
+  const w=render()
+  await flushPromises()
+  await w.get('select[aria-label="境内发货人"]').setValue('default')
+  await w.get('.customs-select-sku').trigger('click')
+  await flushPromises()
+  const picker=w.get('.customs-sku-picker')
+  expect(picker.find('.customs-variant-row').exists()).toBe(true)
+  await picker.get('form').trigger('submit')
+  await flushPromises()
+  expect(picker.get('[role=alert]').text()).toContain('合成查询失败')
+  expect(picker.find('.customs-variant-row').exists()).toBe(false)
+  w.unmount()
+})
+
+it('limits new declaration edits to whole units and kilograms, with two decimal places for price',async()=>{
+  const w=render({document:source})
+  await flushPromises()
+  const input=(name:string)=>w.get<HTMLInputElement>(`input[aria-label="商品 1 ${name}"]`)
+  for(const name of ['成交数量','箱数','总毛重（kg）','总净重（kg）']){
+    const field=input(name)
+    expect(field.attributes('inputmode')).toBe('numeric')
+    await field.setValue('12')
+    for(const invalid of ['12.5','-2','1e2','1,200']){
+      await field.setValue(invalid)
+      expect(field.element.value).toBe('12')
+    }
+    await field.setValue('')
+    expect(field.element.value).toBe('')
+    await field.setValue('5')
+  }
+  const price=input('申报单价')
+  await price.trigger('focus')
+  await price.setValue('3.1')
+  await price.setValue('3.141')
+  expect(price.element.value).toBe('3.1')
+  await price.trigger('blur')
+  expect(price.element.value).toBe('3.10')
+  expect(w.get('.customs-paper-total').text()).toContain('15.50')
+  await saveReady(w)
+  expect(api.save).toHaveBeenCalledWith(expect.objectContaining({
+    items:[expect.objectContaining({quantity:'5',grossWeight:'5',netWeight:'5',price:'3.1'})],
+  }),'syn')
+  w.unmount()
+})
+
+it('keeps precise historic strings untouched when using more details and changing sections',async()=>{
+  const row={...source.items[0],quantity:'2.5',unit:'件',price:'1.2345',grossWeight:'5.001',netWeight:'3.2',cartons:'1'}
+  const w=render({document:{...source,items:[row],fields:{...source.fields,freight:'USD/11'}}})
+  await flushPromises()
+  await w.get('.customs-focus-toggle').trigger('click')
+  expect(w.get('.customs-paper').classes()).toContain('customs-details-only')
+  await w.get('.line-actions .text-action').trigger('click')
+  const editor=w.get('.customs-line-editor')
+  const price=editor.get<HTMLInputElement>('[aria-label="申报单价"]')
+  await price.trigger('focus')
+  await price.trigger('blur')
+  expect(price.element.value).toBe('1.2345')
+  await editor.get('[aria-label="总毛重（kg）"]').setValue('6.4')
+  await editor.findAll('button').find(b=>b.text()==='保存到本票')!.trigger('click')
+  await w.get('.customs-focus-toggle').trigger('click')
+  await saveReady(w)
+  expect(api.save).toHaveBeenCalledWith(expect.objectContaining({items:[expect.objectContaining({
+    quantity:'2.5',price:'1.2345',grossWeight:'5.001',netWeight:'3.2',
+  })]}),'syn')
+  w.unmount()
+})
+
+it('uses the same input precision in manual entry without changing secondary quantities',async()=>{
+  const w=render()
+  await flushPromises()
+  await w.get('.customs-add-item').trigger('click')
+  const editor=w.get('.customs-line-editor')
+  for(const name of ['成交数量','总毛重（kg）','总净重（kg）','申报单价']){
+    const field=editor.get<HTMLInputElement>(`input[aria-label="${name}"]`)
+    await field.setValue('2.123')
+    expect(field.element.value).toBe('')
+  }
+  const secondary=editor.findAll('label').find(l=>l.text().startsWith('第二数量'))!.get<HTMLInputElement>('input')
+  await secondary.setValue('2.1234')
+  expect(secondary.element.value).toBe('2.1234')
+  w.unmount()
+})
+
+describe('报关资料分组提示', () => {
+  const details = '请完善后导出或标记已核对：收货人地址、商品1：品名、商品1：商品编号、商品1：申报要素、商品2：品名、商品2：商品编号、商品2：申报要素、商品2：附加数量与单位需同时填写'
+  const items = ['SYN-A', 'SYN-B'].map(sku => ({
+    ...blankItem(), sku, unit: '件', quantity: '10', price: '1', grossWeight: '5', netWeight: '4', cartons: '1', origin: '中国',
+  }))
+  it('按项号及 SKU 展示服务端检查，保留单据和组合校验，支持直接完善对应行', async () => {
+    const w = render({ document: { ...source, items } })
+    await flushPromises()
+    await w.get('[aria-label="运费金额"]').setValue('10')
+    await w.get('.customs-reviewed input').setValue(true)
+    api.save.mockRejectedValueOnce(new Error(details))
+    await w.findAll('button').find(b => b.text() === '保存已核对资料')!.trigger('click')
+    await flushPromises()
+    expect(w.text()).not.toContain('商品1：')
+    const checks = w.get('.customs-checks[role="alert"]')
+    expect(checks.get('.check-document').text()).toContain('收货人地址')
+    const rows = checks.findAll('.check-product')
+    expect(rows).toHaveLength(2)
+    expect(rows[0]!.text()).toContain('SYN-A')
+    expect(rows[0]!.get('.check-fields').text()).toBe('中文申报品名、商品编号（HS）、申报要素')
+    expect(rows[1]!.text()).toContain('SYN-B')
+    expect(rows[1]!.text()).toContain('附加数量与单位需同时填写')
+    await rows[1]!.get('button').trigger('click')
+    expect(w.get('.customs-line-editor h2').text()).toContain('商品 2')
+    expect((w.get('.customs-line-editor input').element as HTMLInputElement).value).toBe('SYN-B')
+    await w.get('.customs-line-editor').get('button[aria-label="关闭"]').trigger('click')
+    await w.get('.customs-item-row .line-actions .danger').trigger('click')
+    await flushPromises()
+    expect(w.get('.customs-checks').text()).not.toContain('附加数量与单位需同时填写')
+    expect(w.findAll('.check-product')).toHaveLength(1)
+    expect(w.get('.check-product').text()).toContain('SYN-B')
+    w.unmount()
+  })
+  it('编辑弹窗导出时展示只有服务端能识别的组合校验', async () => {
+    const fields = {
+      ...source.fields, contractNo: 'SYN', invoiceNo: 'SYN', date: '2026-12-01', currency: 'USD',
+      sellerAddress: '合成地址', buyer: '合成收货人', buyerAddress: '合成地址', producer: '合成单位',
+      destination: '美国', packaging: '纸箱', terms: 'c&f', freight: 'USD/10',
+    }
+    const line = { ...items[0], sku: 'SYN-A', name: '合成商品', hsCode: '00000000', declarationElements: '合成要素', quantity3: '2' }
+    const w = mount(Editor, { props: { document: { ...source, fields, items: [line] }, writable: true, exportable: true } })
+    await flushPromises()
+    api.export.mockRejectedValueOnce(new Error('请完善后导出或标记已核对：商品1：附加数量与单位需同时填写'))
+    await w.findAll('button').find(b => b.text() === '导出 Excel')!.trigger('click')
+    await flushPromises()
+    expect(w.get('.check-product').text()).toContain('SYN-A')
+    expect(w.get('.check-fields').text()).toBe('附加数量与单位需同时填写')
+    expect(w.findAll('[role="alert"]')).toHaveLength(1)
+    w.unmount()
+  })
+  it('手动导出检查按项号区分相同 SKU，无 SKU 时显示品名，只读单据无编辑入口', async () => {
+    const w = render({ writable: false, document: { ...source, items: [items[0], items[0], { sku: '', name: '合成商品' }] } })
+    await flushPromises()
+    await w.get('.customs-checkbar button').trigger('click')
+    expect(w.findAll('.check-product')).toHaveLength(3)
+    expect(w.findAll('.check-identity').map(row => row.text())).toEqual([
+      expect.stringContaining('第 1 项'), expect.stringContaining('第 2 项'), expect.stringContaining('合成商品'),
+    ])
+    expect(w.get('.customs-checks').text()).toContain('中文申报品名')
+    expect(w.find('.check-action').exists()).toBe(false)
+    w.unmount()
+  })
 })

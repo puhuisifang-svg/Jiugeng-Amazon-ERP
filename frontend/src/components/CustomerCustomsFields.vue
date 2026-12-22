@@ -1,17 +1,19 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import CustomsFields from './CustomsFields.vue'
+import CustomsOptionPicker from './CustomsOptionPicker.vue'
 import AccessDialog from './AccessDialog.vue'
 import ListPagination from './ListPagination.vue'
 import { vSingleSelect } from '@/directives/singleSelect'
-import { customersApi, type CustomsHistoryItem } from '@/api/customers'
+import { customersApi, type CustomsHistoryItem, type CustomsOption } from '@/api/customers'
 import { profileElements, profileFields, serializeElements, type CustomsProfile } from '@/api/customs'
 import { beijingDateTime } from '@/utils/dateTime'
 const model = defineModel<CustomsProfile>({ required: true })
 const props = withDefaults(defineProps<{ disabled?: boolean; active?: boolean; excludeId?: string }>(), { disabled: false, active: true, excludeId: '' })
 const rows = ref<CustomsHistoryItem[]>([]), total = ref(0), page = ref(1), pageSize = ref(20)
 const loading = ref(false), error = ref(''), notice = ref(''), open = ref(false), automatic = ref(false), code = ref('')
-const chosenId = ref(''), checked = ref(false)
+const chosenId = ref(''), checked = ref(false), picking = ref(false)
+const selectedName = ref('')
 const draft = ref({ nameZh: '', measurementUnit: '', elements: {} as Record<string, string> })
 let sequence = 0, timer: ReturnType<typeof setTimeout> | undefined
 const enabled = computed(() => props.active && !props.disabled)
@@ -27,10 +29,12 @@ function selectSource() {
   checked.value = false
   if (!chosen.value) return
   const profile = chosen.value.customs, values = profileElements(profile)
-  draft.value = { nameZh: profile.nameZh || '', measurementUnit: profile.measurementUnit || model.value.measurementUnit || '', elements: Object.fromEntries(fields.value.map(([key]) => [key, values[key] || ''])) }
+  draft.value = { nameZh: selectedName.value || profile.nameZh || '', measurementUnit: profile.measurementUnit || model.value.measurementUnit || '', elements: Object.fromEntries(fields.value.map(([key]) => [key, values[key] || ''])) }
 }
 function close() { open.value = false; automatic.value = false; checked.value = false }
 function invalidate() {
+  picking.value = false
+  selectedName.value = ''
   sequence++; clearTimeout(timer); loading.value = false; close(); rows.value = []; chosenId.value = ''; notice.value = ''; error.value = ''; code.value = ''
 }
 async function search(target = model.value.chinaCode, requestedPage = 1) {
@@ -38,11 +42,19 @@ async function search(target = model.value.chinaCode, requestedPage = 1) {
   const request = ++sequence
   code.value = target; page.value = requestedPage; loading.value = true; error.value = ''; notice.value = ''; checked.value = false
   try {
-    const result = await customersApi.customsHistory(target, props.excludeId, requestedPage - 1, pageSize.value)
+    const result = await customersApi.customsHistory(target, props.excludeId, requestedPage - 1, pageSize.value, selectedName.value)
     if (request !== sequence || !enabled.value || model.value.chinaCode !== target) return
+    if (selectedName.value && result.items.some(item =>
+      item.customs.chinaCode?.trim() !== target || item.customs.nameZh?.trim() !== selectedName.value
+    )) throw new Error('返回的资料与所选 HS 和品名不一致，请重试。')
     rows.value = result.items; total.value = result.totalCount; page.value = requestedPage
     chosenId.value = rows.value[0]?.id || ''
-    if (!rows.value.length) notice.value = '没有找到相同 HS 的历史资料，可继续手动填写。'
+    if (!rows.value.length) {
+      automatic.value = false
+      notice.value = selectedName.value
+        ? '其他商品中没有相同 HS 和品名的资料。可手动填写，或查看同 HS 历史资料。'
+        : '没有找到相同 HS 的历史资料，可继续手动填写。'
+    }
     if (schemaReady.value && rows.value.length) selectSource()
   } catch (e) {
     if (request === sequence) { rows.value = []; chosenId.value = ''; error.value = e instanceof Error ? e.message : '历史资料查询失败，请重试' }
@@ -54,13 +66,38 @@ function entered(value: string) {
   automatic.value = true
   timer = setTimeout(() => void search(value), 350)
 }
-function manualSearch() { automatic.value = true; void search() }
+function showOptions() {
+  if (!enabled.value) return
+  invalidate()
+  picking.value = true
+}
+function useOption(pair: CustomsOption) {
+  if (!enabled.value || !picking.value) return
+  invalidate()
+  const current = model.value
+  if (current.chinaCode !== pair.chinaCode || current.nameZh !== pair.nameZh) {
+    model.value = { ...current, chinaCode: pair.chinaCode, nameZh: pair.nameZh, state: 'DRAFT' }
+  }
+  // The picker does not fire the manual HS input event. Re-selecting the same pair
+  // must also start a fresh review, even when the field schema is already present.
+  selectedName.value = pair.nameZh
+  automatic.value = true
+  void search(pair.chinaCode)
+}
+function manualSearch() {
+  invalidate()
+  automatic.value = true
+  void search()
+}
 watch([schemaReady, rows, loading], () => {
   if (automatic.value && schemaReady.value && rows.value.length && !loading.value && enabled.value) {
     selectSource(); open.value = true; automatic.value = false
   }
 })
 watch(() => model.value.chinaCode, value => { if (code.value && value !== code.value) invalidate() })
+watch(() => model.value.nameZh, value => {
+  if (selectedName.value && (automatic.value || loading.value) && value !== selectedName.value) invalidate()
+})
 watch([enabled, () => props.excludeId], () => invalidate())
 onBeforeUnmount(invalidate)
 function apply(event: Event) {
@@ -75,33 +112,80 @@ function apply(event: Event) {
 </script>
 <template>
   <div class="customer-customs-fields">
-    <CustomsFields
-      v-model="model"
-      :disabled="disabled"
-      @hs-input="entered"
-    />
     <div
+      v-if="!open && (error || notice || (rows.length && !schemaReady))"
       class="customs-history-status"
       aria-live="polite"
     >
-      <button
-        type="button"
-        class="text-action"
-        :disabled="!enabled || loading || !/^[0-9]{10}$/.test(model.chinaCode || '')"
-        @click="manualSearch"
-      >
-        {{ loading ? '正在查找历史资料…' : '查看同 HS 历史资料' }}
-      </button>
       <span
         v-if="error"
         role="alert"
         class="error"
-      >{{ error }}</span>
+      >{{ error }}
+        <button
+          v-if="selectedName"
+          type="button"
+          class="text-action"
+          @click="search(code)"
+        >重新查询所选品名</button>
+      </span>
       <span v-else-if="rows.length && !schemaReady">请先完成 HS 字段查询，再核对历史资料。</span>
       <span v-else>{{ notice }}</span>
     </div>
+    <CustomsFields
+      v-model="model"
+      :disabled="disabled"
+      @hs-input="entered"
+    >
+      <template #toolbar>
+        <div
+          v-if="!disabled"
+          class="customs-actions"
+        >
+          <button
+            type="button"
+            class="customs-choose"
+            :disabled="!enabled"
+            @click="showOptions"
+          >
+            <svg
+              viewBox="0 0 20 20"
+              width="15"
+              height="15"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.7"
+              aria-hidden="true"
+            >
+              <circle
+                cx="8"
+                cy="8"
+                r="5.6"
+              />
+              <path d="m12.5 12.5 5 5" />
+            </svg>
+            选择已有 HS 和品名
+          </button>
+          <button
+            v-if="/^[0-9]{10}$/.test(model.chinaCode || '')"
+            type="button"
+            class="customs-reference"
+            :disabled="!enabled || loading"
+            @click="manualSearch"
+          >
+            {{ loading ? '正在查找历史资料…' : '查看同 HS 历史资料' }}
+          </button>
+        </div>
+      </template>
+    </CustomsFields>
     <!-- Keep teleported controls inside the shared #app theme scope. -->
     <Teleport to="#app">
+      <CustomsOptionPicker
+        v-if="picking && enabled"
+        :current-code="model.chinaCode"
+        @close="picking = false"
+        @use="useOption"
+      />
       <AccessDialog
         v-if="open && enabled"
         title="核对历史报关资料"
@@ -110,6 +194,10 @@ function apply(event: Event) {
       >
         <div class="history-context">
           <span class="history-hs">HS {{ code }}</span>
+          <strong
+            v-if="selectedName"
+            class="history-pair-name"
+          >{{ selectedName }}</strong>
           <span>核对下方资料，可直接修改</span>
         </div>
         <section
@@ -262,9 +350,23 @@ function apply(event: Event) {
   </div>
 </template>
 <style scoped>
-.customer-customs-fields { min-width:0; }
-.customs-history-status { display:flex; align-items:center; flex-wrap:wrap; gap:6px; margin-top:6px; color:var(--muted); font-size:12px; }
+.customer-customs-fields { min-width:0; container-type:inline-size; }
+.customs-actions { display:flex; align-items:center; gap:6px 12px; flex-wrap:wrap; }
+#app .customs-actions button {
+  display:inline-flex; align-items:center; justify-content:center; gap:6px; padding:4px 10px;
+  border:1px solid #c3d6f0; color:#235fb3; background:#f1f6fe; border-radius:5px;
+  font-size:13px; min-height:32px; cursor:pointer; white-space:nowrap;
+}
+#app .customs-actions button.customs-reference { border-color:transparent; background:transparent; padding-inline:2px; }
+#app .customs-actions button:hover:enabled { color:#144791; background:#e5effe; }
+#app .customs-actions button:disabled { opacity:.6; cursor:wait; }
+@container (max-width:460px) {
+  .customs-actions { gap:4px 8px; }
+  #app .customs-actions button { padding-inline:6px; font-size:12px; }
+}
+.customs-history-status { display:flex; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:8px; color:var(--muted); font-size:12px; }
 .history-context { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-bottom:10px; color:var(--muted); font-size:12px; }
+.history-pair-name { color:#284766; overflow-wrap:anywhere; font-size:13px; }
 .history-hs { padding:3px 7px; border:1px solid #dce7f4; border-radius:4px; background:#f1f6fc; color:#32649b; font-variant-numeric:tabular-nums; font-weight:500; }
 .history-source { min-width:0; padding:9px 11px; margin-bottom:12px; border:1px solid #e2e8f0; border-radius:6px; background:#f8fafc; }
 .history-source-heading { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:4px 12px; margin-bottom:6px; font-size:11px; line-height:1.5; }

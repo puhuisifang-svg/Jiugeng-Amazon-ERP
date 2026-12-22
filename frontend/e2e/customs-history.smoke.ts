@@ -12,7 +12,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 800, height: 600 
     const errors: string[] = [], unexpected: string[] = [], writes: { path: string; body: typeof product }[] = []
     let failHistory = false, queries = 0
     page.on('pageerror', error => errors.push(error.message))
-    await page.route('**/api/**', route => {
+    await page.route('**/api/v1/**', route => {
       const request = route.request(), url = new URL(request.url()), path = url.pathname
       if (path === '/api/v1/auth/me') return route.fulfill({ json: user })
       if (request.method() === 'PUT' && path === `/api/v1/customers/products/${product.id}`) {
@@ -35,8 +35,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 800, height: 600 
     })
     await page.addInitScript(account => { localStorage.setItem('jiugeng.session.user', JSON.stringify(account)); localStorage.setItem('jiugeng.session.token', 'synthetic-ui-fixture') }, user)
     await page.goto('/customers/products')
-    await page.getByRole('button', { name: '展开合成父体', exact: true }).click()
-    await page.getByRole('button', { name: `${product.productName}更多操作`, exact: true }).click()
+    await expect(page.getByRole('button', { name: '收起合成父体', exact: true })).toBeVisible()
     await page.getByRole('button', { name: '报关资料', exact: true }).click()
     const editor = page.getByRole('dialog', { name: '编辑客户商品', exact: true }), dialog = page.getByRole('dialog', { name: '核对历史报关资料', exact: true })
     await expect(editor).toBeVisible(); expect(queries).toBe(0)

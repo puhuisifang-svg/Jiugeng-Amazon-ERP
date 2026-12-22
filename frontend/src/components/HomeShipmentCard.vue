@@ -95,157 +95,264 @@ const logistics = computed(() => props.item.fba?.details ?? props.item.fba?.batc
         :format="item.remarkFormat"
       /></span><span v-if="requirements">特殊需求：{{ requirements }}</span>
     </p>
-    <div class="shipment-card-deadline">
-      <div class="shipment-card-dates">
-        <span class="shipment-card-planned">{{ scope === 'pending-shipments' ? '计划' : '发货' }} {{ plannedDate }}</span><strong class="shipment-card-latest">最晚 {{ beijingDate(item.latestShipAt) }}</strong><span
-          v-if="Date.now() > new Date(item.latestShipAt).getTime()"
-          class="is-late"
-        >已超时</span>
-      </div>
-      <button
-        v-if="scope === 'pending-shipments' && canTransfer"
-        type="button"
-        class="home-transfer-button"
-        :disabled="disabled || item.status !== 'PENDING' || !item.variantId || !item.customerProduct"
-        :title="!item.variantId || !item.customerProduct ? '请先在待发货管理中补选客户商品' : '转入今天的发货安排'"
-        @click="requestTransfer"
-      >
-        <svg
-          viewBox="0 0 24 24"
-          aria-hidden="true"
-          focusable="false"
+    <div class="shipment-card-bottom">
+      <div class="shipment-card-deadline">
+        <div class="shipment-card-dates">
+          <span class="shipment-card-planned">{{ scope === 'pending-shipments' ? '计划' : '发货' }} {{ plannedDate }}</span><strong class="shipment-card-latest">最晚 {{ beijingDate(item.latestShipAt) }}</strong><span
+            v-if="Date.now() > new Date(item.latestShipAt).getTime()"
+            class="is-late"
+          >已超时</span>
+        </div>
+        <button
+          v-if="scope === 'pending-shipments' && canTransfer"
+          type="button"
+          class="home-transfer-button"
+          :disabled="disabled || item.status !== 'PENDING' || !item.variantId || !item.customerProduct"
+          :title="!item.variantId || !item.customerProduct ? '请先在待发货管理中补选客户商品' : '转入今天的发货安排'"
+          @click="requestTransfer"
         >
-          <path d="M3 6h11v11H3zM14 10h4l3 4v3h-7" />
-          <circle
-            cx="7"
-            cy="18"
-            r="2"
-          />
-          <circle
-            cx="18"
-            cy="18"
-            r="2"
-          />
-        </svg>
-        <span>今日发货</span>
-      </button>
+          <svg
+            viewBox="0 0 24 24"
+            aria-hidden="true"
+            focusable="false"
+          >
+            <path d="M3 6h11v11H3zM14 10h4l3 4v3h-7" />
+            <circle
+              cx="7"
+              cy="18"
+              r="2"
+            />
+            <circle
+              cx="18"
+              cy="18"
+              r="2"
+            />
+          </svg>
+          <span>今日发货</span>
+        </button>
+      </div>
+      <ShipmentDocuments
+        :key="`${item.id}:${item.variantId}:${item.customerProduct?.id}`"
+        compact
+        class="shipment-card-documents"
+        :shipment-id="item.id"
+        :scope="scope"
+        :product="product ?? undefined"
+        :variant-id="item.variantId"
+        :product-error="error ? '无法读取说明书' : ''"
+      />
     </div>
-    <ShipmentDocuments
-      :key="`${item.id}:${item.variantId}:${item.customerProduct?.id}`"
-      compact
-      class="shipment-card-documents"
-      :shipment-id="item.id"
-      :scope="scope"
-      :product="product ?? undefined"
-      :variant-id="item.variantId"
-      :product-error="error ? '无法读取说明书' : ''"
-    />
   </article>
 </template>
 <style scoped>
-.home-shipment-card{position:relative;box-sizing:border-box;min-width:0;min-height:var(--shipment-row-height,108px);display:grid;grid-template-columns:18px 52px minmax(0,1fr) minmax(0,1fr) auto;grid-template-areas:'select image name remark counts' 'select image date date date' 'select files files files files';column-gap:8px;row-gap:4px;padding:9px 10px;background:#fff;border-bottom:1px solid var(--line);align-content:center}
-.home-shipment-card.is-selected{background:#f4f8ff}
-.shipment-card-select{grid-area:select;align-self:center;justify-self:start;margin:0;width:14px;height:14px}
-.shipment-card-image{grid-area:image;width:52px;height:52px;align-self:center;display:flex;align-items:center;justify-content:center;background:#f7f9fc;border:1px solid #edf0f5;border-radius:5px;overflow:hidden;font-size:11px;color:var(--muted);text-align:center}
-.shipment-card-image :deep(.image-button),.shipment-card-image :deep(.catalog-image){width:100%;height:100%;max-width:none;max-height:none;object-fit:contain}.shipment-card-image :deep(img){width:100%;height:100%;object-fit:contain}
-.shipment-card-name{grid-area:name;min-width:0;overflow-wrap:anywhere;font-size:13px;font-weight:600;line-height:18px}
-.shipment-card-customer{display:flex;flex-wrap:wrap;gap:2px 12px;margin-top:3px;font-size:11px;font-weight:400;color:#64748b;line-height:16px}
-.shipment-card-counts{grid-area:counts;display:grid;grid-template-columns:repeat(2,minmax(0,max-content));gap:14px;align-self:center;min-width:0}
-.home-shipment-card:not(.home-shipment-card--fba) .shipment-card-counts {
-  grid-template-columns: 80px 78px;
-  gap: 0;
-  align-self: start;
+.home-shipment-card {
+  --photo: 60px;
+  --counts: 184px;
+  display: grid;
+  grid-template-columns: 16px var(--photo) minmax(0, 1fr) var(--counts);
+  grid-template-areas: 'select image name counts' 'select image remark counts' 'select bottom bottom bottom';
+  grid-template-rows: auto 1fr auto;
+  align-items: start;
+  gap: 4px 11px;
+  min-width: 0;
+  padding: 11px 14px;
+  border-bottom: 1px solid #e8ebf3;
+  background: white;
+  color: var(--ink);
+  scroll-margin-block: 48px 8px;
 }
-.home-shipment-card:not(.home-shipment-card--fba) .shipment-card-metric--quantity { padding-right: 8px; }
-.shipment-card-box-total { max-width: 100%; }
-.shipment-card-box-total strong { min-width: 0; }
-.shipment-card-metric{min-width:0;display:flex;flex-direction:column;gap:2px}.shipment-card-metric+.shipment-card-metric{padding-left:12px;border-left:1px solid #e5ebf2}
-.shipment-card-metric-label{color:#7a879b;font-size:11px;font-weight:400;line-height:15px}
-.shipment-card-metric-value{display:flex;align-items:baseline;gap:4px;flex-wrap:wrap;line-height:25px;min-width:0}
-.shipment-card-metric-value strong{font-size:22px;font-weight:750;color:#182b49;font-variant-numeric:tabular-nums;letter-spacing:-.3px;overflow-wrap:anywhere}
-.shipment-card-metric--quantity strong{color:#245fb1}.shipment-card-metric-value>span{font-size:11px;color:#64748b}
-.shipment-card-box-total{display:inline-flex;align-items:baseline;gap:4px}.shipment-card-pack-size{max-width:100%;margin-left:2px;font-size:11px;color:#64748b;line-height:16px;overflow-wrap:anywhere}
-.shipment-card-remark{grid-area:remark;min-width:0;margin:0;color:#356087;font-size:12px;line-height:18px;overflow-wrap:anywhere}
-.shipment-card-remark > span { display:block; white-space:pre-wrap; }
-.home-shipment-card:not(.home-shipment-card--fba) .shipment-card-remark{align-self:center}
-.shipment-card-dates{display:contents}
-.shipment-card-deadline{grid-area:date;display:flex;gap:4px 10px;flex-wrap:wrap;align-items:center;font-size:11px;line-height:16px;color:var(--muted)}
-.home-shipment-card:not(.home-shipment-card--fba) .shipment-card-deadline{min-height:var(--ui-control-height,32px)}
-.shipment-card-latest{color:#b42318;font-weight:700}.shipment-card-deadline .is-late{color:#a76513}.shipment-card-documents{grid-area:files}
-/* Foreign shipments share one full-width frame per parent. The lane may be
-   half the desktop viewport or the entire mobile viewport. */
-.home-shipment-card--fba {
-  grid-template-columns: 16px 56px minmax(0,1fr) 204px;
-  grid-template-areas: 'select image name counts' 'select image date counts' 'select remark remark remark' 'select files files files';
-  align-content: start; column-gap: 12px; row-gap: 0; padding: 11px 14px 9px; min-height: 0;
-  border-bottom: 1px solid #e5ebf1;
+.home-shipment-card--pending {
+  grid-template-columns: var(--photo) minmax(0, 1fr) var(--counts);
+  grid-template-areas: 'image name counts' 'image remark counts' 'bottom bottom bottom';
 }
-.home-shipment-card--fba.home-shipment-card--pending {
-  grid-template-columns: 56px minmax(0,1fr) 96px 96px;
-  grid-template-areas: 'image name counts counts' 'image date counts counts' 'remark remark remark remark' 'files files files action';
+.home-shipment-card:hover { background: #fafbff; }
+.home-shipment-card.is-selected {
+  background: color-mix(in srgb, var(--lane-tone) 5%, white);
+  box-shadow: inset 3px 0 var(--lane-tone);
 }
-.home-shipment-card--fba:first-child { border-radius: 6px 6px 0 0; }
-.home-shipment-card--fba:last-child { border-bottom: 0; border-radius: 0 0 6px 6px; }
-.home-shipment-card--fba:only-child { border-radius: 6px; }
-.home-shipment-card--fba .shipment-card-select { align-self: start; margin-top: 21px; width: 16px; height: 16px; accent-color: var(--accent); }
-.home-shipment-card--fba .shipment-card-image { box-sizing: border-box; width: 56px; height: 56px; align-self: start; border-color: #e5ebf1; background: #fafbfd; }
-.home-shipment-card--fba .shipment-card-name { align-self: start; min-width: 0; font-size: 14px; line-height: 21px; }
-.shipment-card-meta { display: flex; flex-wrap: wrap; gap: 2px 14px; margin-top: 3px; font-size: 12px; font-weight: 400; line-height: 18px; color: #6a7b92; }
+.home-shipment-card.is-located { outline: 2px solid #e3a046; outline-offset: -2px; }
+.shipment-card-select {
+  grid-area: select;
+  width: 16px;
+  height: 16px;
+  min-height: 0;
+  margin: calc(var(--photo) / 2 - 8px) 0 0;
+  accent-color: var(--lane-tone);
+  cursor: pointer;
+}
+.shipment-card-select:disabled { cursor: not-allowed; }
+.shipment-card-image {
+  grid-area: image;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--photo);
+  height: var(--photo);
+  box-sizing: border-box;
+  overflow: hidden;
+  border-radius: 10px;
+  background: #f6f7fb;
+  border: 1px solid #e7ebf1;
+  font-size: 11px;
+  color: var(--muted);
+  text-align: center;
+}
+.shipment-card-image :deep(.image-button), .shipment-card-image :deep(.catalog-image), .shipment-card-image :deep(img) {
+  width: 100%; height: 100%; max-width: none; object-fit: contain;
+}
+.shipment-card-name {
+  grid-area: name;
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+.shipment-card-customer, .shipment-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  margin-top: 3px;
+  color: #616e87;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 17px;
+}
 .shipment-card-meta > span { display: flex; align-items: baseline; gap: 5px; min-width: 0; }
 .shipment-card-meta > span > :first-child { flex: none; }
 .shipment-card-label strong, .shipment-card-logistics span + span { min-width: 0; color: #36506d; overflow-wrap: anywhere; }
 .shipment-card-label strong { font-weight: 600; font-variant-numeric: tabular-nums; }
 .shipment-card-label.is-missing strong { color: #a76513; }
-.home-shipment-card--fba .shipment-card-counts { grid-template-columns: 90px minmax(0,1fr); align-self: start; gap: 0; }
-.home-shipment-card--fba .shipment-card-metric--quantity { padding-right: 8px; }
-.home-shipment-card--fba .shipment-card-metric-label { color: #667892; font-size: 12px; line-height: 16px; }
-.home-shipment-card--fba .shipment-card-metric-value { gap: 1px 4px; }
-.home-shipment-card--fba .shipment-card-metric-value strong { font-size: 21px; line-height: 25px; font-weight: 700; }
-.home-shipment-card--fba .shipment-card-pack-size { margin: 0; line-height: 16px; }
-.home-shipment-card--fba .shipment-card-remark { margin-top: 6px; padding-left: 9px; border-left: 2px solid #bfd3ed; color: #355578; }
-.home-shipment-card--fba .shipment-card-deadline {
-  display: contents; color: #64748b; line-height: 18px; font-size: 12px; font-variant-numeric: tabular-nums;
+.shipment-card-counts {
+  grid-area: counts;
+  display: grid;
+  grid-template-columns: 48% 52%;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
 }
-.home-shipment-card--fba .shipment-card-dates { grid-area: date; display: flex; align-items: center; flex-wrap: wrap; gap: 2px 12px; margin-top: 3px; }
-.home-shipment-card--fba .home-transfer-button { grid-area: action; align-self: center; margin-top: 6px; }
-.home-shipment-card--fba .shipment-card-dates > span, .home-shipment-card--fba .shipment-card-latest { white-space: nowrap; }
-.home-shipment-card--fba .shipment-card-latest { font-weight: 600; }
-.home-shipment-card--fba .shipment-card-documents { margin-top: 6px; align-self: center; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 3px 12px; }
-.home-shipment-card--fba .shipment-card-documents.shipment-documents--has-manual { grid-template-columns: repeat(3, minmax(0,1fr)); }
-.home-shipment-card--fba .shipment-card-documents :deep(.shipment-document-group) { display: grid; grid-template-columns: 40px minmax(0,1fr); gap: 4px; align-items: baseline; }
-.home-shipment-card--fba .shipment-card-documents :deep(.shipment-document-kind) { color: #60748c; }
-.home-shipment-card--fba .shipment-card-documents :deep(.muted) { color: #7a879a; }
-@container shipment-family (max-width: 530px) {
-  .home-shipment-card--fba {
-    grid-template-columns: 16px 48px minmax(0,1fr);
-    grid-template-areas: 'select image name' 'select counts counts' 'select remark remark' 'select date date' 'select files files';
-    column-gap: 9px; padding: 10px;
+.shipment-card-metric { min-width: 0; }
+.shipment-card-metric + .shipment-card-metric { padding-left: 12px; border-left: 1px solid #e3e6f1; }
+.shipment-card-metric--quantity { padding-right: 6px; }
+.shipment-card-metric-label { display: block; font-size: 11px; color: #68748c; line-height: 16px; }
+.shipment-card-metric-value, .shipment-card-box-total {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 4px;
+  min-width: 0;
+  color: #64748b;
+  font-size: 12px;
+  line-height: 24px;
+}
+.shipment-card-metric-value strong {
+  color: #1c2947;
+  font-size: 20px;
+  line-height: 24px;
+  font-weight: 700;
+  letter-spacing: -.3px;
+  overflow-wrap: anywhere;
+}
+.shipment-card-metric--quantity strong { color: var(--home-accent, #5d48cb); }
+.shipment-card-pack-size { flex-basis: 100%; margin-left: -6px; font-size: 11px; line-height: 16px; overflow-wrap: anywhere; }
+.shipment-card-remark {
+  grid-area: remark;
+  min-width: 0;
+  margin: 0;
+  color: #375779;
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+.shipment-card-remark > span { display: block; white-space: pre-wrap; }
+.shipment-card-bottom {
+  grid-area: bottom;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: 'dates action' 'files action';
+  align-items: center;
+  gap: 2px 10px;
+  min-width: 0;
+  margin-top: 2px;
+}
+.shipment-card-deadline { display: contents; }
+.shipment-card-dates {
+  grid-area: dates;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 10px;
+  color: #62718a;
+  font-size: 12px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+}
+.shipment-card-dates > * { white-space: nowrap; }
+.shipment-card-latest { color: #b42318; font-weight: 700; }
+.shipment-card-dates .is-late { padding: 0 5px; border-radius: 4px; background: #fff1df; color: #975109; }
+.shipment-card-documents { grid-area: files; min-width: 0; }
+.shipment-card-documents :deep(.shipment-document-group) {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 5px;
+  align-items: baseline;
+}
+.shipment-card-documents :deep(.shipment-document-kind) { color: #596c82; }
+.shipment-card-documents :deep(.shipment-files) { overflow-wrap: anywhere; }
+.home-transfer-button {
+  grid-area: action;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  justify-self: end;
+  gap: 5px;
+  min-height: var(--ui-control-height, 32px);
+  padding: 4px 10px;
+  border: 1px solid #dedafc;
+  border-radius: 7px;
+  background: #efedff;
+  color: var(--home-accent, #5d48cb);
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.home-transfer-button svg { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.home-transfer-button:hover:not(:disabled) { color: #fff; background: var(--home-accent, #5d48cb); }
+.home-transfer-button:focus-visible { outline: 2px solid var(--home-accent, #5d48cb); outline-offset: 2px; }
+.home-transfer-button:disabled { opacity: .55; cursor: not-allowed; }
+@container shipment-lane (max-width: 550px) {
+  .home-shipment-card {
+    --photo: 56px;
+    --counts: 158px;
+    column-gap: 8px;
+    padding: 10px;
+    grid-template-areas: 'select image name counts' 'select remark remark remark' 'select bottom bottom bottom';
   }
-  .home-shipment-card--fba.home-shipment-card--pending {
-    grid-template-columns: 48px minmax(0,1fr);
-    grid-template-areas: 'image name' 'counts counts' 'remark remark' 'date date' 'files files';
+  .home-shipment-card--pending { grid-template-areas: 'image name counts' 'remark remark remark' 'bottom bottom bottom'; }
+  .shipment-card-metric + .shipment-card-metric { padding-left: 8px; }
+  .shipment-card-metric-value strong { font-size: 18px; }
+  .shipment-card-bottom { grid-template-areas: 'dates action' 'files files'; }
+  .shipment-card-customer, .shipment-card-meta { font-size: 11px; gap: 1px 8px; }
+}
+@container shipment-lane (max-width: 420px) {
+  .home-shipment-card {
+    grid-template-columns: 16px var(--photo) minmax(0, 1fr);
+    grid-template-areas: 'select image name' 'select image counts' 'select remark remark' 'select bottom bottom';
+    grid-template-rows: auto;
   }
-  .home-shipment-card--fba .shipment-card-select { margin-top: 16px; }
-  .home-shipment-card--fba .shipment-card-image { width: 48px; height: 48px; }
-  .home-shipment-card--fba .shipment-card-counts { margin-top: 8px; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
-  .home-shipment-card--fba .shipment-card-metric-value strong { font-size: 20px; }
-  .home-shipment-card--fba .shipment-card-deadline { display: flex; gap: 2px 8px; margin-top: 6px; }
-  .home-shipment-card--fba .shipment-card-dates { display: contents; }
-  .home-shipment-card--fba .home-transfer-button { margin-top: 0; }
-  .home-shipment-card--fba.home-shipment-card--pending .shipment-card-deadline { display: grid; grid-template-columns: minmax(0,1fr) auto; }
-  .home-shipment-card--fba .shipment-card-dates > :is(span,strong) { grid-column: 1; }
-  .home-shipment-card--fba .home-transfer-button { grid-area: 1 / 2 / span 3 / 3; }
-  .home-shipment-card--fba .shipment-card-documents.shipment-documents--has-manual { grid-template-columns: repeat(2,minmax(0,1fr)); }
-  .home-shipment-card--fba .shipment-card-documents :deep(.shipment-manual-group) { grid-column: 1 / -1; }
+  .home-shipment-card--pending {
+    grid-template-columns: var(--photo) minmax(0, 1fr);
+    grid-template-areas: 'image name' 'image counts' 'remark remark' 'bottom bottom';
+  }
+  .shipment-card-counts { grid-template-columns: minmax(0, 42%) minmax(0, 58%); }
+  .shipment-card-documents.shipment-documents--has-manual { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .shipment-card-documents :deep(.shipment-manual-group) { grid-column: 1 / -1; }
+  .shipment-card-dates { font-size: 11px; gap: 2px 7px; }
+  .shipment-card-bottom { column-gap: 5px; }
 }
-@container shipment-family (max-width: 265px) {
-  .home-shipment-card--fba.home-shipment-card--pending .shipment-card-deadline { display: flex; }
-  .home-shipment-card--fba .home-transfer-button { margin-left: 0; }
-  .home-shipment-card--fba .shipment-card-documents,
-  .home-shipment-card--fba .shipment-card-documents.shipment-documents--has-manual { grid-template-columns: minmax(0, 1fr); }
+@container shipment-lane (max-width: 300px) {
+  .shipment-card-bottom { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'dates' 'action' 'files'; }
+  .shipment-card-documents, .shipment-card-documents.shipment-documents--has-manual { grid-template-columns: minmax(0, 1fr); }
 }
-.home-transfer-button{display:inline-flex;align-items:center;justify-content:center;gap:5px;box-sizing:border-box;margin-left:auto;min-height:var(--ui-control-height,32px);padding:3px 8px;border:1px solid #21834a;border-radius:4px;background:#21834a;color:#fff;font-size:12px;line-height:18px;white-space:nowrap;cursor:pointer}
-.home-transfer-button svg{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}.home-transfer-button:hover:not(:disabled){background:#196c3b}.home-transfer-button:focus-visible{outline:2px solid #21834a;outline-offset:2px}.home-transfer-button:disabled{opacity:.55;cursor:not-allowed}
-@media(max-width:1100px){.home-shipment-card:not(.home-shipment-card--fba){grid-template-columns:18px 52px minmax(0,1fr) auto;grid-template-areas:'select image name counts' 'select image remark counts' 'select image date date' 'select files files files'}}
-@media(max-width:900px) and (min-width:601px),(max-width:420px){.home-shipment-card:not(.home-shipment-card--fba){grid-template-columns:16px 52px minmax(0,1fr);grid-template-areas:'select image name' 'select image counts' 'select remark remark' 'select date date' 'select files files'}.home-shipment-card:not(.home-shipment-card--fba) .shipment-card-counts{justify-content:start}}
 </style>

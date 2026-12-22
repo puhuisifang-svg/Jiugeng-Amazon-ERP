@@ -1,7 +1,7 @@
 import type { PdfImage } from './pdfTools'
 export const MAX_PDF_IMAGE_TOTAL = 100 * 1024 * 1024
 export const MAX_PDF_IMAGE_PIXELS = 100_000_000
-export type NormalizedPdfImage = PdfImage & { url: string; pixels: number; sourceSize: number }
+export type NormalizedPdfImage = PdfImage & { url: string; pixels: number; sourceSize: number; aspect: number }
 function encode(canvas: HTMLCanvasElement, type: string) {
   return new Promise<Blob>((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('图片转换失败，请重新选择该图片')), type, .92))
 }
@@ -47,6 +47,8 @@ export async function normalizePdfImage(file: File, thumbnail = true): Promise<N
     const original = new Uint8Array(await file.arrayBuffer())
     const jpeg = original[0] === 0xff && original[1] === 0xd8 && original[2] === 0xff
     const png = original[0] === 0x89 && original[1] === 0x50 && original[2] === 0x4e && original[3] === 0x47
+    // pdf-lib decodes PNG to RGBA8. Do not silently discard high-bit-depth samples.
+    if (png && original[24] === 16) throw new Error('暂不支持无损嵌入 16 位 PNG，请使用原始 PDF 或普通 8 位 PNG')
     const keepOriginal = (jpeg && !needsOrientation(original)) || png
     const format = jpeg && keepOriginal ? 'jpg' : 'png'
     const ctx = canvas.getContext('2d')
@@ -68,6 +70,6 @@ export async function normalizePdfImage(file: File, thumbnail = true): Promise<N
       ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
       preview = await encode(canvas, jpeg ? 'image/jpeg' : 'image/png')
     }
-    return { bytes, format, url: URL.createObjectURL(preview), pixels, sourceSize: file.size }
+    return { bytes, format, url: URL.createObjectURL(preview), pixels, sourceSize: file.size, aspect: bitmap.width / bitmap.height }
   } finally { bitmap.close(); canvas.width = 0; canvas.height = 0 }
 }

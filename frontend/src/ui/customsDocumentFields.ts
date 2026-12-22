@@ -29,3 +29,9 @@ export function cartonTotal(items:Record<string,string>[]){return items.reduce((
 
 export const brokerFields=new Set(['customsPort','exportDate','declarationDate','recordNo','voyage','billNo','license','destinationPort','exitPort'])
 export const shipmentDefaults={payment:'T/T',tolerance:'5',terms:'c&f',packaging:'纸制或纤维板制盒/箱',destination:'美国',transport:'水路运输',supervision:'跨境电商出口海外仓',taxNature:'一般征税',tradeCountry:'美国',documents:'随附单证1：跨境B2B出口单证\n随附单证2：代理报关委托协议（电子）\n随附单证3：合同；发票；装箱单'}
+
+// CustomsDocuments.complete returns a single detail string for both READY and export.
+export function customsValidationIssues(message: string) {
+  const prefix = '请完善后导出或标记已核对：'
+  return message.startsWith(prefix) ? message.slice(prefix.length).split('、').map(s => s.trim()).filter(Boolean) : []
+}

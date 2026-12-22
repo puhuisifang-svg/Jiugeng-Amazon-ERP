@@ -42,5 +42,7 @@ final class CustomerTypes {
         Status status, long version, Instant updatedAt, String specification, CustomsProfile customs) {}
     record CustomsHistoryView(String id, String customerName, String productName, String skuCode,
         Status status, Instant updatedAt, CustomsProfile customs) {}
+    @com.fasterxml.jackson.annotation.JsonIgnoreProperties(ignoreUnknown = true)
+    record CustomsOption(String chinaCode, String nameZh) {}
     record Page<T>(List<T> items, long totalCount, int page, int size) {}
 }

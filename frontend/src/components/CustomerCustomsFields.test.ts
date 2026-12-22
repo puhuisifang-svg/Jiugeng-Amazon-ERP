@@ -22,7 +22,7 @@ it('opens on entered HS, stages edits and requires explicit confirmation before 
   const save = vi.spyOn(customersApi, 'saveProduct')
   const w = setup(); expect(customersApi.customsHistory).not.toHaveBeenCalled()
   await enter(w)
-  expect(customersApi.customsHistory).toHaveBeenCalledWith('6307909000', 'current', 0, 20)
+  expect(customersApi.customsHistory).toHaveBeenCalledWith('6307909000', 'current', 0, 20, '')
   expect(w.find('[role=dialog]').exists()).toBe(true)
   expect(w.emitted('update:modelValue')).toBeUndefined()
   await w.get('#customs-history-review').trigger('submit')
@@ -55,7 +55,7 @@ it('retains user input on lookup failure and permits a manual retry', async () =
   const w = setup(); await enter(w)
   expect(w.get('[role=alert]').text()).toBe('历史查询失败')
   expect(w.emitted('update:modelValue')).toBeUndefined()
-  await w.get('.customs-history-status button').trigger('click'); await flushPromises()
+  await w.get('.customs-reference').trigger('click'); await flushPromises()
   expect(w.find('[role=dialog]').exists()).toBe(true)
 })
 it('clears confirmation after an edit and does not search in read-only mode', async () => {
@@ -79,4 +79,110 @@ it('keeps the teleported reference dialog inside the application control theme',
     expect(dialog?.closest('#app')).toBe(app)
     expect(w.element.contains(dialog)).toBe(false)
   } finally { w.unmount(); app.remove() }
+})
+
+it('opens a matched review for the chosen HS and name without copying unconfirmed answers', async () => {
+  const historical = source()
+  historical.customs.nameZh = '合成桌垫'
+  vi.mocked(customersApi.customsHistory).mockResolvedValueOnce({ items: [historical], totalCount: 1, page: 0, size: 20 })
+  const pairs = [{ chinaCode: '6307909000', nameZh: '合成靠垫' }, { chinaCode: '6307909000', nameZh: '合成桌垫' }]
+  const options = vi.spyOn(customersApi, 'customsOptions').mockResolvedValue(pairs)
+  const w = setup()
+  expect(options).not.toHaveBeenCalled()
+  await w.get('.customs-choose').trigger('click')
+  await flushPromises()
+  expect(w.findAll('.option-row')).toHaveLength(2)
+  await w.get('.option-search input').setValue('6307 桌垫')
+  expect(w.findAll('.option-row')).toHaveLength(1)
+  await w.get('.option-row input').setValue(true)
+  expect(w.emitted('update:modelValue')).toBeUndefined()
+  await w.get('.ui-button-primary').trigger('click')
+  expect(w.emitted('update:modelValue')?.[0]?.[0]).toMatchObject({
+    chinaCode: '6307909000', nameZh: '合成桌垫', measurementUnit: '千克', elements: { brandType: '当前值' }, version: 7, state: 'DRAFT',
+  })
+  await flushPromises()
+  expect(customersApi.customsHistory).toHaveBeenCalledWith('6307909000', 'current', 0, 20, '合成桌垫')
+  expect(w.get('.history-pair-name').text()).toBe('合成桌垫')
+  expect(w.get('#customs-history-review input').element).toHaveProperty('value', '合成桌垫')
+  await w.get('[aria-label="关闭历史"]').trigger('click')
+  expect(w.emitted('update:modelValue')).toHaveLength(1)
+  expect(options).toHaveBeenCalledTimes(1)
+})
+
+async function reselect(w: ReturnType<typeof mount>) {
+  await w.get('.customs-choose').trigger('click')
+  await flushPromises()
+  await w.get('.option-row input').setValue(true)
+  await w.get('.ui-button-primary').trigger('click')
+  await flushPromises()
+}
+
+it('reopens the same HS and name, retries a failed match, and leaves an empty match for manual lookup', async () => {
+  const pair = { chinaCode: profile().chinaCode, nameZh: profile().nameZh }
+  vi.spyOn(customersApi, 'customsOptions').mockResolvedValue([pair])
+  const historical = source()
+  historical.customs.nameZh = pair.nameZh
+  vi.mocked(customersApi.customsHistory)
+    .mockRejectedValueOnce(new Error('配对查询失败'))
+    .mockResolvedValueOnce({ items: [historical], totalCount: 1, page: 0, size: 20 })
+    .mockResolvedValueOnce({ items: [], totalCount: 0, page: 0, size: 20 })
+  const w = setup()
+  await reselect(w)
+  expect(w.get('[role=alert]').text()).toContain('配对查询失败')
+  await w.get('[role=alert] button').trigger('click')
+  await flushPromises()
+  expect(customersApi.customsHistory).toHaveBeenLastCalledWith(pair.chinaCode, 'current', 0, 20, pair.nameZh)
+  expect(w.get('.history-pair-name').text()).toBe(pair.nameZh)
+  await w.get('[aria-label="关闭历史"]').trigger('click')
+  await reselect(w)
+  expect(w.find('[role=dialog]').exists()).toBe(false)
+  expect(w.text()).toContain('没有相同 HS 和品名')
+  expect(w.emitted('update:modelValue')).toBeUndefined()
+  await w.get('.customs-reference').trigger('click')
+  await flushPromises()
+  expect(customersApi.customsHistory).toHaveBeenLastCalledWith(pair.chinaCode, 'current', 0, 20, '')
+  expect(w.get('#customs-history-review input').element).toHaveProperty('value', '历史品名')
+})
+
+it('rejects mismatched HS names and ignores a late response after changing the draft name', async () => {
+  const pair = { chinaCode: profile().chinaCode, nameZh: profile().nameZh }
+  vi.spyOn(customersApi, 'customsOptions').mockResolvedValue([pair])
+  const w = setup()
+  await reselect(w)
+  expect(w.get('[role=alert]').text()).toContain('不一致')
+  expect(w.find('#customs-history-review').exists()).toBe(false)
+  let resolve!: (value: Awaited<ReturnType<typeof customersApi.customsHistory>>) => void
+  vi.mocked(customersApi.customsHistory).mockImplementationOnce(() => new Promise(done => { resolve = done }))
+  await reselect(w)
+  await w.setProps({ modelValue: { ...profile(), nameZh: '手工修订' } })
+  const historical = source()
+  historical.customs.nameZh = pair.nameZh
+  resolve({ items: [historical], totalCount: 1, page: 0, size: 20 })
+  await flushPromises()
+  expect(w.find('[role=dialog]').exists()).toBe(false)
+  expect(w.emitted('update:modelValue')).toBeUndefined()
+})
+
+it('preserves the draft on HS option failure, cancellation or switching product and hides read-only actions', async () => {
+  const options = vi.spyOn(customersApi, 'customsOptions').mockRejectedValueOnce(new Error('合成加载失败'))
+    .mockResolvedValue([{ chinaCode: '1234567890', nameZh: '合成垫' }])
+  const w = setup()
+  await w.get('.customs-choose').trigger('click')
+  await flushPromises()
+  expect(w.get('[role=alert]').text()).toContain('合成加载失败')
+  await w.get('.option-empty button').trigger('click')
+  await flushPromises()
+  await w.get('.option-row input').setValue(true)
+  expect(w.get('.option-help').text()).toContain('仅保留')
+  await w.get('.option-search input').setValue('未匹配')
+  expect(w.get('.ui-button-primary').attributes('disabled')).toBeDefined()
+  await w.findAll('button').find(button => button.text() === '取消')!.trigger('click')
+  expect(w.find('.option-search').exists()).toBe(false)
+  await w.get('.customs-choose').trigger('click')
+  await w.setProps({ excludeId: 'changed' })
+  expect(w.find('.option-search').exists()).toBe(false)
+  await w.setProps({ disabled: true })
+  expect(w.find('.customs-choose').exists()).toBe(false)
+  expect(w.emitted('update:modelValue')).toBeUndefined()
+  expect(options).toHaveBeenCalledTimes(3)
 })

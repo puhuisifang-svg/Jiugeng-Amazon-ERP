@@ -9,11 +9,11 @@ import SuccessToast from '@/components/SuccessToast.vue'
 import { normalizePdfImage, MAX_PDF_IMAGE_TOTAL, MAX_PDF_IMAGE_PIXELS } from '@/utils/pdfImageInput'
 import { drawPdfText } from '@/utils/pdfTextLayout'
 import { vSingleSelect } from '@/directives/singleSelect'
-import { downloadPdf, ensurePrintable, imagesToPdf, loadPdf, MAX_PDF_BYTES, MM, overlayPdf, pageGroups, splitPdf, squareLabels, type PdfImage, type PdfOverlay } from '@/utils/pdfTools'
+import { DEFAULT_MARGIN_MM, downloadPdf, ensurePrintable, visiblePageBox, imagesToPdf, loadPdf, MAX_PDF_BYTES, MM, overlayPdf, pageGroups, splitPdf, squareLabels, type PdfImage, type PdfOverlay } from '@/utils/pdfTools'
 
 type Tab = 'split' | 'images' | 'edit' | 'fba'
 type ImageItem = PdfImage & { id: number; name: string; url: string; pixels: number; sourceSize: number }
-type Layer = { id: number; page: number; kind: 'text' | 'image' | 'highlight' | 'rectangle'; x: number; y: number; width: number; height: number; text: string; color: string; fontSize: number; filled?: boolean; url?: string }
+type Layer = { id: number; page: number; kind: 'text' | 'image' | 'highlight' | 'rectangle'; x: number; y: number; width: number; height: number; text: string; color: string; fontSize: number; filled?: boolean; url?: string; image?: PdfImage & { aspect: number } }
 const tabs: { id: Tab; title: string; description: string }[] = [
   { id: 'split', title: '拆分PDF', description: '按范围拆分，或提取指定页面' },
   { id: 'images', title: '图片转PDF', description: '支持JPG、PNG，多张图片按顺序合并' },
@@ -26,7 +26,7 @@ function createTabState() {
   return {
     source: shallowRef<Uint8Array>(), result: shallowRef<Uint8Array>(), name: ref(''), pageCount: ref(0), page: ref(0),
     message: ref(''), error: ref(''), ranges: ref(''), splitMode: ref('merge'),
-    fitContent: ref(true), margin: ref(2), imageMargin: ref(2), paper: ref<'a4' | 'square' | 'original'>('original'), landscape: ref(false),
+    fitContent: ref(false), margin: ref(DEFAULT_MARGIN_MM), imageMargin: ref(DEFAULT_MARGIN_MM), paper: ref<'a4' | 'square' | 'original'>('original'), landscape: ref(false),
     pageSizes: ref<{ width: number; height: number }[]>([]), images: ref<ImageItem[]>([]), layers: ref<Layer[]>([]), selectedId: ref<number>(), dimensions: ref({ width: 595, height: 842 }),
   }
 }
@@ -42,7 +42,6 @@ const margin = activeRef(s => s.margin), imageMargin = activeRef(s => s.imageMar
 const images = activeRef<ImageItem[]>(s => s.images), layers = activeRef<Layer[]>(s => s.layers), selectedId = activeRef(s => s.selectedId), dimensions = activeRef(s => s.dimensions)
 const pageSizes = activeRef(s => s.pageSizes)
 const fbaPageSizes = computed(() => result.value ? Array.from({ length: pageCount.value }, () => ({ width: 100 * MM, height: 100 * MM })) : pageSizes.value)
-const editorSize = computed(() => pageSizes.value[page.value] || dimensions.value)
 const extraction = computed(() => tab.value === 'split' && splitMode.value === 'merge')
 const selectedPages = computed(() => { try { return [...new Set(pageGroups(ranges.value, pageCount.value).flat())].sort((a,b) => a-b) } catch { return [] } })
 const splitSummary = computed(() => {
@@ -114,12 +113,13 @@ async function acceptFiles(files: File[]) {
       if (files.length !== 1 || !/\.pdf$/i.test(file.name) || file.size > MAX_PDF_BYTES) throw new Error('每次请选择一个PDF文件，最大50 MB')
       const bytes = new Uint8Array(await file.arrayBuffer()), doc = await loadPdf(bytes)
       ensurePrintable(doc)
-      resetResult()
-      source.value = bytes; pageCount.value = doc.getPageCount(); page.value = 0; name.value = file.name
-      pageSizes.value = doc.getPages().map(p => {
-        const box = p.getCropBox(), rotated = Math.abs(p.getRotation().angle % 180) === 90
+      const sizes = doc.getPages().map(p => {
+        const box = visiblePageBox(p), rotated = Math.abs(p.getRotation().angle % 180) === 90
         return { width: rotated ? box.height : box.width, height: rotated ? box.width : box.height }
       })
+      resetResult()
+      source.value = bytes; pageCount.value = doc.getPageCount(); page.value = 0; name.value = file.name
+      pageSizes.value = sizes
       ranges.value = `1-${pageCount.value}`; clearLayers()
       if (tab.value === 'fba') result.value = await convertLabels(bytes)
     }
@@ -136,17 +136,25 @@ function addLayer(kind: Layer['kind']) {
   layers.value.push(layer); selectedId.value = layer.id
   return layer
 }
+// Width and height are fractions of *different* page axes. Refit on cross-page copy.
+function fitImage(layer: Layer, width: number, maxHeight = 1 - layer.y) {
+  const size = pageSizes.value[layer.page]!
+  const ratio = size.width / size.height / layer.image!.aspect
+  layer.width = Math.min(width, 1 - layer.x, maxHeight / ratio)
+  layer.height = layer.width * ratio
+}
+function resizeImage(layer: Layer, event: Event) {
+  fitImage(layer, (event.target as HTMLInputElement).valueAsNumber)
+}
 async function addOverlay(event: Event) {
   const input = event.target as HTMLInputElement, file = input.files?.[0]; input.value = ''
   if (!file) return
   await run(async () => {
     const image = await normalizePdfImage(file, false)
-    try {
-      const bitmap = await createImageBitmap(new Blob([new Uint8Array(image.bytes)]))
-      try {
-        const layer = addLayer('image'); layer.url = image.url; layer.height = Math.min(.8, layer.width * editorSize.value.width / editorSize.value.height * bitmap.height / bitmap.width)
-      } finally { bitmap.close() }
-    } catch (error) { URL.revokeObjectURL(image.url); throw error }
+    const layer = addLayer('image')
+    layer.url = image.url
+    layer.image = { bytes: image.bytes, format: image.format, aspect: image.aspect }
+    fitImage(layer, layer.width, .8)
   })
 }
 function deleteSelectedLayer(event: KeyboardEvent) {
@@ -173,6 +181,7 @@ async function duplicateLayer(targetPage = page.value) {
     const url = original.url ? URL.createObjectURL(await (await fetch(original.url)).blob()) : undefined
     const copy: Layer = { ...original, id: ++sequence, page: targetPage }
     if (url) copy.url = url
+    if (copy.image && targetPage !== original.page) fitImage(copy, original.width)
     if (targetPage === original.page) layers.value.splice(layers.value.indexOf(original) + 1, 0, copy)
     else layers.value.push(copy)
     copiedId = copy.id; resetResult()
@@ -228,10 +237,9 @@ function resizeLayer(event: PointerEvent, layer: Layer, corner: Corner) {
 async function renderLayers() {
   if (layers.value.some(l => l.kind === 'text' && (!Number.isFinite(l.fontSize) || l.fontSize < 6 || l.fontSize > 120))) throw new Error('字号应为6～120pt')
   await document.fonts?.ready
-  const doc = await loadPdf(source.value!), output: PdfOverlay[] = []
+  const output: PdfOverlay[] = []
   for (const pageIndex of new Set(layers.value.map(l => l.page))) {
-    const pdfPage = doc.getPage(pageIndex), box = pdfPage.getCropBox(), swap = Math.abs(pdfPage.getRotation().angle % 180) === 90
-    const w = swap ? box.height : box.width, h = swap ? box.width : box.height
+    const { width: w, height: h } = pageSizes.value[pageIndex]!
     const scale = Math.min(3, 4000 / Math.max(w, h))
     const canvas = document.createElement('canvas'); canvas.width = Math.ceil(w * scale); canvas.height = Math.ceil(h * scale)
     try {
@@ -247,6 +255,12 @@ async function renderLayers() {
         rasterDrawn = false
       }
       for (const l of layers.value.filter(i => i.page === pageIndex)) {
+        if (l.kind === 'image') {
+          if (!l.image) throw new Error('图片图层缺失，请重新添加图片')
+          await flushRaster()
+          output.push({ page: pageIndex, image: l.image, placement: { x: l.x, y: l.y, width: l.width, height: l.height } })
+          continue
+        }
         if (l.kind === 'rectangle') {
           await flushRaster()
           output.push({ page: pageIndex, rectangle: { x: l.x, y: l.y, width: l.width, height: l.height, color: l.color, filled: l.filled !== false } })
@@ -255,8 +269,6 @@ async function renderLayers() {
         ctx.save(); ctx.fillStyle = l.color; ctx.strokeStyle = l.color
         if (l.kind === 'text') {
           drawPdfText(ctx, l, l.x * w, l.y * h)
-        } else if (l.kind === 'image' && l.url) {
-          const img = new Image(); img.src = l.url; await img.decode(); ctx.drawImage(img, l.x * w, l.y * h, l.width * w, l.height * h)
         } else if (l.kind === 'highlight') { ctx.globalAlpha = .4; ctx.fillRect(l.x * w, l.y * h, l.width * w, l.height * h) }
         ctx.restore()
         rasterDrawn = true
@@ -455,7 +467,7 @@ onBeforeUnmount(() => { endDrag?.(); window.removeEventListener('paste', paste);
             :disabled="busy"
           ></label>
           <p class="pdf-hint">
-            每张图片一页，可调整顺序。保留原图像素，不做有损重压缩；跟随尺寸按96 DPI换算纸张大小，不降低分辨率。打印A4可选A4纸张或在打印窗口适合纸张。最多50张，每张20 MB；原文件与转换后各不超过100 MB，累计不超过1亿像素。
+            每张图片一页，可调整顺序。保留原图像素，不做有损重压缩；跟随尺寸按96 DPI换算纸张大小，不降低分辨率。条码请按实际大小打印，避免二次缩放。最多50张，每张20 MB；原文件与转换后各不超过100 MB，累计不超过1亿像素。
           </p>
           <button
             v-if="result"
@@ -491,12 +503,13 @@ onBeforeUnmount(() => { endDrag?.(); window.removeEventListener('paste', paste);
             预览转换效果
           </button>
           <p class="pdf-hint">
-            自动识别内容并保留安全留白，等比缩放，不拉伸条码。可切换保留完整页面。打印选择“实际大小 / 100%”，建议先试打一张确认扫码。
+            {{ fitContent ? '自动去白边会改变标签大小，请逐页核对条码及四周留白。' : '保留原页和条码留白，按比例适配。若大纸张上的标签过小，可选自动去白边。' }}
+            0 毫米表示不额外加边。请按实际大小（100%）试印并扫码，确认无裁切后再批量打印。
           </p>
         </template>
         <template v-if="tab === 'edit'">
           <p class="pdf-hint">
-            拖动内容调整位置，拖动矩形四角调整大小。支持中英文；新增内容以高清图层保存，原有文字不可直接改写。
+            拖动内容调整位置，拖动矩形四角调整大小。图片按原像素等比嵌入。请勿遮挡条码及四周留白，打印前先试扫。
           </p>
           <div
             v-if="visibleLayers.length"
@@ -601,7 +614,15 @@ onBeforeUnmount(() => { endDrag?.(); window.removeEventListener('paste', paste);
               v-model="selected.filled"
               v-single-select
             ><option :value="true">实心填充</option><option :value="false">空心边框</option></select></label>
-            <template v-if="selected.kind !== 'text'">
+            <label v-if="selected.kind === 'image'">图片大小（等比缩放）<input
+              :value="selected.width"
+              type="range"
+              :min="Math.min(.02, selected.width)"
+              :max="Math.min(1 - selected.x, (1 - selected.y) * selected.width / selected.height)"
+              step="any"
+              @input="resizeImage(selected, $event)"
+            ></label>
+            <template v-else-if="selected.kind !== 'text'">
               <label>宽度<input
                 v-model.number="selected.width"
                 type="range"
@@ -716,14 +737,31 @@ onBeforeUnmount(() => { endDrag?.(); window.removeEventListener('paste', paste);
               @keydown.enter.self.prevent="!busy && togglePage(index)"
               @keydown.space.self.prevent="!busy && togglePage(index)"
             >
-              <span class="page-check">{{ selectedPages.includes(index) ? '✓' : '' }}</span>
               <PdfPagePreview
                 :bytes="source"
                 :page="index"
                 :size="pageSizes[index]"
                 thumbnail
               />
-              <span>第 {{ index + 1 }} 页</span>
+              <span class="page-caption">
+                <span
+                  class="page-check"
+                  aria-hidden="true"
+                >
+                  <svg
+                    v-if="selectedPages.includes(index)"
+                    viewBox="0 0 16 16"
+                    width="16"
+                    height="16"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2.2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  ><path d="m3 8 3.3 3.3L13 4.7" /></svg>
+                </span>
+                第 {{ index + 1 }} 页
+              </span>
             </div>
           </div>
         </template>
@@ -876,12 +914,21 @@ onBeforeUnmount(() => { endDrag?.(); window.removeEventListener('paste', paste);
   </section>
 </template>
 <style scoped>
-.pdf-thumbnail-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(160px,1fr)); gap:8px; padding:8px; max-height:calc(100vh - 310px); overflow:auto; }
-.pdf-tools .pdf-thumbnail { cursor:pointer; position:relative; display:flex; flex-direction:column; align-items:center; gap:6px; min-width:0; padding:28px 8px 6px; border:2px solid transparent; border-radius:8px; background:white; color:#526078; }
-.pdf-tools .pdf-thumbnail.checked { border-color:#36a776; background:#f4fcf8; }
+.pdf-content:has(.pdf-thumbnail-grid) { container-type:inline-size; }
+.pdf-thumbnail-grid { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:10px; padding:10px; max-height:max(240px,calc(100dvh - 310px)); overflow:auto; align-items:stretch; }
+@container (min-width:1320px) { .pdf-thumbnail-grid { grid-template-columns:repeat(8,minmax(0,1fr)); } }
+@container (max-width:919px) { .pdf-thumbnail-grid { grid-template-columns:repeat(4,minmax(0,1fr)); } }
+@container (max-width:579px) { .pdf-thumbnail-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; padding:8px; } }
+.pdf-tools .pdf-thumbnail { cursor:pointer; position:relative; display:flex; flex-direction:column; align-items:center; gap:8px; min-width:0; padding:10px 9px 8px; border:1px solid #d8e0eb; border-radius:8px; background:white; color:#526078; font-variant-numeric:tabular-nums; }
+.pdf-tools .pdf-thumbnail.checked { border-color:#279164; background:#f3fbf7; color:#166340; box-shadow:inset 0 0 0 1px #279164; }
+.pdf-tools .pdf-thumbnail:hover { border-color:#23825c; }
+.pdf-tools .pdf-thumbnail:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.pdf-thumbnail :deep(.pdf-preview) { margin-block:auto; }
 .pdf-thumbnail :deep(canvas) { pointer-events:none; }
-.page-check { position:absolute; z-index:1; top:4px; left:4px; width:22px; height:22px; border:1px solid #bcc7d4; border-radius:50%; background:white; line-height:20px; }
-.checked .page-check { background:#36a776; border-color:#36a776; color:white; }
+.page-check { display:grid; place-items:center; flex:none; width:20px; height:20px; box-sizing:border-box; border:1px solid #99a9bf; border-radius:5px; background:white; }
+.page-check svg { display:block; }
+.checked .page-check { background:#198455; border-color:#198455; color:white; }
+.page-caption { display:flex; align-items:center; justify-content:center; gap:7px; min-height:24px; font-weight:600; }
 .pdf-tools { display:flex; flex-direction:column; gap:8px; color:#26364d; font-size:13px; }
 .pdf-tabs { display:flex; align-items:center; gap:16px; padding:0 10px; background:#fff; border:1px solid #e4e9f0; border-radius:8px; flex-wrap:wrap; }
 .pdf-tabs button { border:0; border-bottom:2px solid transparent; border-radius:0; background:none; color:#64748b; min-height:var(--ui-control-height,32px); padding:0 2px; font-size:13px; }
@@ -940,7 +987,6 @@ onBeforeUnmount(() => { endDrag?.(); window.removeEventListener('paste', paste);
 .editor-workspace { grid-template-columns:minmax(0,1fr) 224px; }
 .editor-workspace>.pdf-settings { grid-column:2; grid-row:1; }
 .editor-workspace>.pdf-content { grid-column:1; grid-row:1; }
-.pdf-thumbnail-grid { align-items:start; }
 @media(max-width:850px) {
   .editor-workspace { grid-template-columns:1fr; }
   .editor-workspace>.pdf-settings { grid-column:1; grid-row:auto; }

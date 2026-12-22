@@ -23,6 +23,64 @@ class CustomerControllerTest {
     @Autowired ObjectMapper mapper;
     @Autowired JdbcTemplate jdbc;
 
+    @Test void customsOptionsKeepDistinctCodeNamePairsOnlyAndRequireReadAccess() throws Exception {
+        String token = login("ADMIN"), url = "/api/v1/customers/products/customs-options";
+        String[] item = sku();
+        for (String[] pair : new String[][] {
+            {"1234567890", "合成甲"}, {"1234567890", " 合成甲 "}, {"1234567890", "合成乙"},
+            {"1234567891", "合成甲"}, {"123456789", "短编码"}, {"1234567892", " "}, {"1234567893", "已删除"}
+        }) {
+            String id = body(write(token, "/products", null, quote(createCustomer(token), item, "1"))
+                .andExpect(status().isOk())).path("id").asText();
+            String snapshot = mapper.writerWithDefaultPrettyPrinter().writeValueAsString(
+                Map.of("chinaCode", pair[0], "nameZh", pair[1], "remark", "仅限来源", "elements", Map.of("nameZh","忽略")));
+            jdbc.update("UPDATE customer_product SET customs_data=? WHERE id=?", snapshot, id);
+            if (pair[1].equals("已删除")) jdbc.update("UPDATE customer_product SET deleted_at=CURRENT_TIMESTAMP WHERE id=?", id);
+        }
+        var options = body(mvc.perform(get(url).header("Authorization",token)).andExpect(status().isOk()));
+        var pairs = new ArrayList<String>();
+        options.forEach(option -> {
+            assertThat(option.size()).isEqualTo(2);
+            if (option.path("chinaCode").asText().startsWith("123456789"))
+                pairs.add(option.path("chinaCode").asText() + option.path("nameZh").asText());
+        });
+        assertThat(pairs).containsExactlyInAnyOrder("1234567890合成甲", "1234567890合成乙", "1234567891合成甲");
+        mvc.perform(get(url).header("Authorization",login("SELECTION"))).andExpect(status().isForbidden());
+        mvc.perform(get(url)).andExpect(status().isUnauthorized());
+    }
+
+    @Test void customsHistoryMatchesSelectedNameBeforePagingAndExcludesCurrentProduct() throws Exception {
+        String token = login("ADMIN"), url = "/api/v1/customers/products/customs-history";
+        String[] item = sku();
+        String name = "合成垫 (A+) \"蓝\"";
+        var ids = new ArrayList<String>();
+        for (String label : List.of(name, "  " + name + "  ", "同 HS 其他品名", name + "加长", name)) {
+            var row = quote(createCustomer(token), item, "1");
+            row.put("customs", Map.of("chinaCode", "1234567890", "nameZh", label, "state", "DRAFT",
+                "elements", Map.of("brandType", "待核对"), "version", 0));
+            String id = body(write(token, "/products", null, row).andExpect(status().isOk())).path("id").asText();
+            jdbc.update("UPDATE customer_product SET updated_at=? WHERE id=?",
+                java.sql.Timestamp.valueOf("2026-01-01 10:00:0" + ids.size()), id);
+            ids.add(id);
+        }
+        jdbc.update("UPDATE customer_product SET deleted_at=CURRENT_TIMESTAMP WHERE id=?", ids.get(4));
+        for (int page = 0; page < 2; page++) {
+            mvc.perform(get(url).header("Authorization", token).param("hsCode", "1234567890").param("nameZh", name)
+                    .param("page", String.valueOf(page)).param("size", "1"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalCount").value(2))
+                .andExpect(jsonPath("$.items[0].id").value(ids.get(1-page)))
+                .andExpect(jsonPath("$.items[0].customs.elements.brandType").value("待核对"));
+        }
+        mvc.perform(get(url).header("Authorization", token).param("hsCode", "1234567890").param("nameZh", name)
+                .param("excludeId", ids.get(1)))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.totalCount").value(1))
+            .andExpect(jsonPath("$.items[0].id").value(ids.get(0)));
+        mvc.perform(get(url).header("Authorization", token).param("hsCode", "1234567890").param("nameZh", "合成垫"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.totalCount").value(0));
+        mvc.perform(get(url).header("Authorization", token).param("hsCode", "1234567890").param("nameZh", "甲".repeat(201)))
+            .andExpect(status().isBadRequest());
+    }
+
     @Test void sameHsCustomsHistoryIsPagedExactReadOnlyAndPermissionProtected() throws Exception {
         String token=login("ADMIN");String[] item=sku();
         var profile=new HashMap<String,Object>(Map.of("nameZh","合成历史品名","chinaCode","6307909000","schemaCode","6307909000",
@@ -296,6 +354,35 @@ class CustomerControllerTest {
         input.put("version",1);input.put("exportEnabled",true);input.put("exportProfile",Map.of("name","合成出口公司","prefix","bad1"));write(token,"",id,input).andExpect(status().isBadRequest());
         input.put("exportProfile",Map.of("name","合成出口公司","prefix","SYN","phone","中文电话"));write(token,"",id,input).andExpect(status().isBadRequest());
         mvc.perform(get("/api/v1/customers/"+id).header("Authorization",login("SELECTION"))).andExpect(status().isForbidden());
+    }
+    @Test void customsPickerGroupsSameNameParentsBeforePagingAndSortsByCustomerSku() throws Exception {
+        String token=login("ADMIN"),customer=createCustomer(token);
+        jdbc.update("UPDATE customer SET export_enabled=TRUE,export_company_name=name,export_company_prefix='SYN' WHERE id=?",customer);
+        String[] first=sku(),second=sku(),last=sku();
+        if (first[0].compareTo(second[0])>0) { String[] swap=first; first=second; second=swap; }
+        jdbc.update("UPDATE product SET product_name='B family' WHERE id=?",last[0]);
+        jdbc.update("UPDATE product SET product_name='A family' WHERE id IN (?,?)",first[0],second[0]);
+        String sibling=UUID.randomUUID().toString();
+        jdbc.update("INSERT INTO product_variant(id,product_id,sku_code,sku_code_normalized,variant_name,status,attribute_signature) VALUES(?,?,?,?,'合成SKU红色','ACTIVE',?)",
+            sibling,first[0],sibling,sibling,sibling);
+        var rows=List.of(last,first,second,new String[]{first[0],sibling});
+        var codes=List.of("AA","ZZ","BC","AB");
+        for(int i=0;i<rows.size();i++){
+            var row=rows.get(i);
+            jdbc.update("UPDATE product_variant SET sku_code_normalized=? WHERE id=?","SYN-ORDER-"+i,row[1]);
+            var input=quote(customer,row,"1");
+            input.put("skuCode",codes.get(i));
+            write(token,"/products",null,input).andExpect(status().isOk());
+        }
+        String url="/api/v1/product-customs";
+        mvc.perform(get(url).param("customerId",customer).param("size","2").header("Authorization",token))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.totalCount").value(4))
+            .andExpect(jsonPath("$.items[0].variantId").value(sibling)).andExpect(jsonPath("$.items[1].variantId").value(first[1]));
+        mvc.perform(get(url).param("customerId",customer).param("size","2").param("page","1").header("Authorization",token))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].productId").value(second[0]))
+            .andExpect(jsonPath("$.items[1].productId").value(last[0]));
+        mvc.perform(get(url).param("customerId",customer).param("q","A family").param("size","1").param("page","1").header("Authorization",token))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.totalCount").value(3)).andExpect(jsonPath("$.items[0].skuCode").value("ZZ"));
     }
     @Test void customsSkuLookupFiltersCustomerParentAndDeletedQuotesBeforePagination() throws Exception {
         String token=login("ADMIN"),a=createCustomer(token),b=createCustomer(token);String[] first=sku(),second=sku();

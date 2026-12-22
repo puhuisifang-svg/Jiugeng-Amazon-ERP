@@ -1,5 +1,5 @@
 import { expect, test, type Page, type Download } from '@playwright/test'
-import { PDFDocument, degrees } from 'pdf-lib'
+import { PDFDocument, PDFName, PDFRawStream, decodePDFRawStream, degrees } from 'pdf-lib'
 import JSZip from 'jszip'
 import { readFile } from 'node:fs/promises'
 
@@ -25,7 +25,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 800, height: 600 
     await page.setViewportSize(viewport)
     const errors: string[] = [], unexpected: string[] = []
     page.on('pageerror', error => errors.push(error.message))
-    await page.route('**/api/**', route => {
+    await page.route(/^https?:\/\/[^/]+\/api\//, route => {
       if (new URL(route.request().url()).pathname === '/api/v1/auth/me') return route.fulfill({ json: user })
       unexpected.push(route.request().method()); return route.abort()
     })
@@ -116,10 +116,16 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 800, height: 600 
     expect(pictures.suggestedFilename()).toBe('Second.pdf')
     const imagePdf = await PDFDocument.load(await bytes(pictures))
     expect(imagePdf.getPageCount()).toBe(2)
-    expect(imagePdf.getPage(0).getWidth()).toBeCloseTo(64 * 72 / 96 + 4 * 72 / 25.4)
-    expect(imagePdf.getPage(0).getHeight()).toBeCloseTo(48 * 72 / 96 + 4 * 72 / 25.4)
+    const originalJpeg = imagePdf.context.enumerateIndirectObjects().find(([, obj]) =>
+      obj instanceof PDFRawStream && obj.dict.get(PDFName.of('Filter')) === PDFName.of('DCTDecode'))
+    expect(Buffer.from((originalJpeg![1] as PDFRawStream).getContents()).equals(jpg)).toBe(true)
+    expect(imagePdf.getPage(0).getWidth()).toBeCloseTo(64 * 72 / 96)
+    expect(imagePdf.getPage(0).getHeight()).toBeCloseTo(48 * 72 / 96)
+    expect(imagePdf.catalog.getOrCreateViewerPreferences().getPrintScaling()).toBe('None')
 
     await page.locator('.pdf-tabs button').nth(3).click()
+    await expect(page.locator('.pdf-settings input[type=number]')).toHaveValue('0')
+    await expect(page.locator('.pdf-settings select')).toHaveValue('false')
     await page.locator('input[type=file]').first().setInputFiles(upload)
     await expect(page.locator('.pdf-actions .primary')).toBeEnabled()
     await expect(page.locator('.pdf-document-page .pdf-preview').first()).toHaveAttribute('aria-busy', 'false')
@@ -138,14 +144,28 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 800, height: 600 
 }
 
 test('all 15 pages remain selectable and distant editor pages release their canvas', async ({ page }) => {
-  await page.route('**/api/**', route => new URL(route.request().url()).pathname === '/api/v1/auth/me' ? route.fulfill({ json: user }) : route.abort())
+  await page.route(/^https?:\/\/[^/]+\/api\//, route => new URL(route.request().url()).pathname === '/api/v1/auth/me' ? route.fulfill({ json: user }) : route.abort())
   await page.addInitScript(account => { localStorage.setItem('jiugeng.session.user', JSON.stringify(account)); localStorage.setItem('jiugeng.session.token', 'synthetic-ui-fixture') }, user)
   const doc = await PDFDocument.create()
-  for (let index = 0; index < 15; index++) doc.addPage([300, 450]).drawText(`Synthetic page ${index + 1}`, { x: 20, y: 200 })
+  for (let index = 0; index < 15; index++) doc.addPage(index === 1 ? [450, 300] : [300, 450]).drawText(`Synthetic page ${index + 1}`, { x: 20, y: 200 })
   const upload = { name: 'Synthetic15.pdf', mimeType: 'application/pdf', buffer: Buffer.from(await doc.save()) }
   await page.goto('/tools/pdf')
   await page.locator('input[type=file]').first().setInputFiles(upload)
   await expect(page.locator('.pdf-thumbnail')).toHaveCount(15)
+  const grid = page.locator('.pdf-thumbnail-grid')
+  const mark = grid.locator('.page-check').first()
+  for (const [width, columns] of [[1680, 8], [1280, 6], [800, 4], [360, 2]] as const) {
+    await page.setViewportSize({ width, height: 800 })
+    await expect.poll(() => grid.evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length)).toBe(columns)
+    expect(await mark.evaluate(el => {
+      const outer = el.getBoundingClientRect(), inner = el.querySelector('svg')!.getBoundingClientRect()
+      return Math.max(Math.abs(outer.left + outer.right - inner.left - inner.right), Math.abs(outer.top + outer.bottom - inner.top - inner.bottom))
+    })).toBeLessThan(1)
+    expect(await grid.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+    const tops = await grid.locator('.page-check').evaluateAll(elements => elements.slice(0, 2).map(el => el.getBoundingClientRect().top))
+    expect(Math.abs(tops[0]! - tops[1]!)).toBeLessThan(1)
+  }
+  await page.setViewportSize({ width: 1280, height: 800 })
   await expect(page.getByRole('button', { name: '下一组', exact: true })).toHaveCount(0)
   const last = page.getByRole('button', { name: '选择第15页', exact: true })
   await last.click(); await expect(last).toHaveAttribute('aria-pressed', 'false')
@@ -159,4 +179,38 @@ test('all 15 pages remain selectable and distant editor pages release their canv
   await expect(page.getByLabel('编辑页码', { exact: true })).toHaveValue('15')
   await expect.poll(() => pages.last().locator('.pdf-preview canvas').evaluate(el => (el as HTMLCanvasElement).width)).toBeGreaterThan(0)
   await expect.poll(() => pages.first().locator('.pdf-preview canvas').evaluate(el => (el as HTMLCanvasElement).width)).toBe(0)
+})
+
+test('keeps the inserted bar pattern at full resolution across different page rotations', async ({ page }) => {
+  await page.route(/^https?:\/\/[^/]+\/api\//, route => new URL(route.request().url()).pathname === '/api/v1/auth/me' ? route.fulfill({ json: user }) : route.abort())
+  await page.addInitScript(account => { localStorage.setItem('jiugeng.session.user', JSON.stringify(account)); localStorage.setItem('jiugeng.session.token', 'synthetic-ui-fixture') }, user)
+  await page.goto('/tools/pdf')
+  await page.locator('.pdf-tabs button').nth(2).click()
+  await page.locator('input[type=file]').first().setInputFiles({ name: 'Label.pdf', mimeType: 'application/pdf', buffer: await pdf() })
+  await expect(page.locator('.pdf-document-page')).toHaveCount(3)
+  const bars = await page.evaluate(() => {
+    const canvas = document.createElement('canvas')
+    canvas.width = 1200; canvas.height = 240
+    const ctx = canvas.getContext('2d')!
+    ctx.fillStyle = 'white'; ctx.fillRect(0, 0, 1200, 240)
+    ctx.fillStyle = 'black'
+    for (let x = 20; x < 1180; x += 4) ctx.fillRect(x, 0, 1, 240)
+    return canvas.toDataURL('image/png').split(',')[1]!
+  })
+  await page.locator('input[type=file]').nth(1).setInputFiles({ name: 'Pattern.png', mimeType: 'image/png', buffer: Buffer.from(bars, 'base64') })
+  await page.locator('.layer-settings input[type=range]').fill('0.6')
+  await page.getByRole('button', { name: '复制到该页', exact: true }).click()
+  await expect(page.locator('.pdf-layer.image')).toHaveCount(2)
+  for (const layer of await page.locator('.pdf-layer.image').all()) {
+    const box = await layer.boundingBox()
+    expect(box!.width / box!.height).toBeCloseTo(5, 1)
+  }
+  const output = await PDFDocument.load(await bytes(await download(page)))
+  const streams = output.context.enumerateIndirectObjects().map(([, obj]) => obj).filter((obj): obj is PDFRawStream =>
+    obj instanceof PDFRawStream && obj.dict.get(PDFName.of('Subtype')) === PDFName.of('Image'))
+  expect(streams).toHaveLength(1)
+  const pixels = decodePDFRawStream(streams[0]!).decode()
+  const row = Buffer.alloc(1200 * 3, 255)
+  for (let x = 20; x < 1180; x += 4) row.fill(0, x * 3, x * 3 + 3)
+  expect(Buffer.from(pixels).equals(Buffer.concat(Array(240).fill(row)))).toBe(true)
 })

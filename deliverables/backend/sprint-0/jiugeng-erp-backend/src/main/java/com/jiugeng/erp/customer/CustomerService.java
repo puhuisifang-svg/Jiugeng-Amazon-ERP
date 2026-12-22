@@ -51,20 +51,70 @@ class CustomerService implements CustomerProductLookup {
             " ORDER BY p.updated_at DESC,p.id LIMIT :size OFFSET :offset").params(params).query(this::product).list();
         return new Page<>(items,count,page,size);
     }
+    private static final com.fasterxml.jackson.databind.ObjectReader OPTION_READER =
+        new com.fasterxml.jackson.databind.ObjectMapper().readerFor(CustomsOption.class);
+
     @Transactional(readOnly=true)
-    Page<CustomsHistoryView> customsHistory(String hsCode,String excludeId,int page,int size) {
-        if(!hsCode.matches("[0-9]{10}")) throw new CustomerException(400,"HS_CODE_INVALID","请输入10位HS编码");
-        // customs_data is the existing server-serialized JSON snapshot. Bound REGEXP supports legacy whitespace.
-        String pattern="\"chinaCode\"\\s*:\\s*\""+hsCode+"\"";
-        String from=PRODUCT_FROM+" WHERE p.deleted_at IS NULL AND p.id<>:exclude AND REGEXP_LIKE(p.customs_data,:pattern) ";
-        var params=new HashMap<String,Object>();params.put("exclude",excludeId);params.put("pattern",pattern);
-        long count=jdbc.sql("SELECT COUNT(*) "+from).params(params).query(Long.class).single();
-        params.put("size",size);params.put("offset",page*size);
-        var items=jdbc.sql("SELECT p.id,p.product_name,p.sku_code,p.status,p.version,p.updated_at,p.customs_data,c.name customer_name "+from+
-            " ORDER BY p.updated_at DESC,p.id DESC LIMIT :size OFFSET :offset").params(params).query((r,n)->new CustomsHistoryView(
-                r.getString("id"),r.getString("customer_name"),r.getString("product_name"),r.getString("sku_code"),Status.valueOf(r.getString("status")),
-                r.getTimestamp("updated_at").toInstant(),CustomsProfiles.decode(r.getString("customs_data"),r.getLong("version")))).list();
-        return new Page<>(items,count,page,size);
+    List<CustomsOption> customsOptions() {
+        // The snapshot is TEXT on both H2 and MySQL. Read only the two top-level fields,
+        // keeping the most recently used pair first, without loading product entities.
+        var options = new LinkedHashSet<CustomsOption>();
+        jdbc.sql("""
+            SELECT customs_data FROM customer_product
+            WHERE deleted_at IS NULL AND customs_data IS NOT NULL AND customs_data <> ''
+            ORDER BY updated_at DESC, id DESC
+            """).query((ResultSet row) -> {
+                var pair = customsOption(row.getString(1));
+                if (pair != null) options.add(pair);
+            });
+        return List.copyOf(options);
+    }
+
+    private static CustomsOption customsOption(String snapshot) {
+        try {
+            CustomsOption pair = OPTION_READER.readValue(snapshot);
+            if (pair == null || pair.chinaCode() == null || pair.nameZh() == null) return null;
+            String code = pair.chinaCode().strip(), name = pair.nameZh().strip();
+            return code.matches("[0-9]{10}") && !name.isBlank() && name.length() <= 200
+                ? new CustomsOption(code, name) : null;
+        } catch (com.fasterxml.jackson.core.JsonProcessingException ignored) {
+            // A malformed legacy snapshot cannot be offered as a reference.
+            return null;
+        }
+    }
+
+    @Transactional(readOnly=true)
+    Page<CustomsHistoryView> customsHistory(String hsCode, String excludeId, String nameZh, int page, int size) {
+        if (!hsCode.matches("[0-9]{10}")) throw new CustomerException(400,"HS_CODE_INVALID","请输入10位HS编码");
+        String pattern = "\"chinaCode\"\\s*:\\s*\"\\s*" + hsCode + "\\s*\"";
+        String from = PRODUCT_FROM + " WHERE p.deleted_at IS NULL AND p.id<>:exclude AND REGEXP_LIKE(p.customs_data,:pattern) ";
+        String query = "SELECT p.id,p.product_name,p.sku_code,p.status,p.version,p.updated_at,p.customs_data,c.name customer_name "
+            + from + " ORDER BY p.updated_at DESC,p.id DESC";
+        var params = Map.of("exclude", excludeId, "pattern", pattern);
+        if (!nameZh.isBlank()) {
+            // Compare decoded names before paging. A name may contain quotes, whitespace or regex characters.
+            var selected = new CustomsOption(hsCode, nameZh.strip());
+            return jdbc.sql(query).params(params).query((ResultSet rs) -> {
+                long count = 0;
+                var items = new ArrayList<CustomsHistoryView>();
+                while (rs.next()) {
+                    if (!selected.equals(customsOption(rs.getString("customs_data")))) continue;
+                    if (count++ >= (long) page * size && items.size() < size) items.add(historyItem(rs));
+                }
+                return new Page<>(items, count, page, size);
+            });
+        }
+        long count = jdbc.sql("SELECT COUNT(*) " + from).params(params).query(Long.class).single();
+        var items = jdbc.sql(query + " LIMIT :size OFFSET :offset").params(params)
+            .param("size", size).param("offset", page * size).query((rs, n) -> historyItem(rs)).list();
+        return new Page<>(items, count, page, size);
+    }
+
+    private static CustomsHistoryView historyItem(ResultSet r) throws SQLException {
+        return new CustomsHistoryView(
+            r.getString("id"), r.getString("customer_name"), r.getString("product_name"), r.getString("sku_code"),
+            Status.valueOf(r.getString("status")), r.getTimestamp("updated_at").toInstant(),
+            CustomsProfiles.decode(r.getString("customs_data"), r.getLong("version")));
     }
     private Map<String,Object> filters(String q,Status status) {
         var params=new HashMap<String,Object>(); String term=q.trim().toLowerCase(Locale.ROOT);

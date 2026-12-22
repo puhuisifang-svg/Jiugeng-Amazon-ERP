@@ -1,3 +1,11 @@
+## ERP-157–162 已发布并核验（2026-12-22，PJM）
+
+- 完整功能提交 `678cece0b1258d1978c08f1b4d89f59090cd9dcc`（44 个授权文件）；[PR #64](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/pull/64) 在精确候选 preflight 与五项必需 CI 成功后按保护合入。应用 main SHA：`1caa133aa5d6b6879f82f21c6118ff158ea7ab63`。下方“本地/未提交/未上线”均为历史交接状态。
+- [Production 51002234250 attempt 1](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/actions/runs/51002234250) success，实际 deploy success、非 skipped；北京时间 15:38:51–15:44:51，共 6 分钟，deploy 2 分 13 秒。前后端同批，无迁移、依赖或导入契约变更。
+- 发布后 `ok=true`、`issues=[]`，11 项主机检查全部通过，118 项迁移与应用要求集合完全一致；三供应商 configured，文件安全及全部运行时配置一致。双公网入口独立 HTTP 200、revision 均匹配上述应用 SHA。SMS accepted，仅受理不代表送达。
+- 上传 83,200,219 字节、80 块、1 次状态查询、0 重试；传输 80.257 秒、客户端总耗时 120.677 秒。[完整证据与门禁链接](../../deliverables/pjm/ERP157_162_RELEASE_EVIDENCE_2026-12-22.md)。[独立结果报告](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/actions/runs/51003233974) verified。
+- 保留 PR #63 的 ERP-156 历史归档，一并通过文档保护 PR 收尾；不为文档 SHA 重复部署。未重启本地服务、未改预算/凭据/配置/备份/锁。实体打印扫码、外部存储、真实规模 HS 查询与业务验收边界保留。
+
 ## ERP-157 至 ERP-162 统一验证与生产发布交接（2026-12-22，Codex）
 
 - 用户明确要求“部署线上”，本节更新下方本地记录的授权及验证状态。分支 `fix/ERP-157-pdf-tools-quality`，HEAD 和本地 origin/main 均为 `b958a4c2d71b46c47ba3c7c30ebd12b1e4023d66`。共 38 个已跟踪文件修改、6 个未跟踪新文件，均未提交、未暂存，无无关改动。交接后由 PJM 独占工作区，负责复核、提交、合并、部署和线上核验。此记录不代表已经上线或业务验收。
@@ -64,6 +72,14 @@
 - 前端目录执行 `pnpm exec playwright test -c node_modules/.tmp/erp157-pdf.config.cjs -g 'all 15 pages|inserted bar pattern|1280px'`，本地 5173 三个针对性场景全部通过，核对四种下载、不同旋转页的 1200×240 细条纹原始像素，以及 1680、1280、800、360 像素宽下的 8、6、4、2 列和勾选框居中、横竖页对齐。
 - 根目录执行 `sh .local/erp157-pdf/runpy .local/erp157-pdf/fixtures.py`、`node .local/erp157-pdf/check.cjs`、`sh .local/erp157-pdf/runpy .local/erp157-pdf/decode.py`。仅使用本地合成数据。Chromium 实际下载拆分、编辑、插图、图片转 PDF 和三种 FBA 设置的文件，含四种旋转及偏移裁剪框。Poppler 按 203 和 300 DPI 渲染，ZXing 在两种分辨率分别解出 46 个预期码值，合计 92 次匹配（Code 128 与二维码）。拆分页像素、编辑未标注区域、普通 JPEG 字节和 PNG 像素对比通过。仅作软件验证，未使用真实业务标签、实体打印机或扫码枪。
 - 本地沿用 jiugeng-mvp 的 Vite 热更新，5173 工具页及修改模块 HTTP 200，8080 健康检查返回 UP，无后端重启或数据迁移。`git diff --check` 和新增文档链接路径检查通过。交接前待统一执行 `pnpm quality`、完整 Playwright 回归和多视口验收。大纸张适配到 100×100 毫米会改变物理尺寸，原稿清晰度、打印边界、读码设备和人工标注遮挡仍影响实物识读。
+
+## ERP-156 已发布并核验（2026-12-18，PJM）
+
+- 16项交付文件已原子提交 `d26b41f3ead29d0f356d477a3cecfbc8b02a3bf7`；[PR #62](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/pull/62) 五项保护检查通过并合入，应用 main SHA 为 `b958a4c2d71b46c47ba3c7c30ebd12b1e4023d66`。下方未提交/未上线描述仅为历史交接状态。
+- [精确候选预检](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/actions/runs/50097805571) SHA匹配且 `ok:true、issues:[]`；[Production 50098848117 attempt 1](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/actions/runs/50098848117) completed/success，实际 `Deploy through restricted SSH command` success，非跳过。北京时间00:21:12–00:23:19执行deploy，共2分07秒；完整流水线00:17:20–00:23:22，共6分02秒。
+- 发布日志确认数据库备份完成及 Deployment verified；发布后回执 `ok:true、issues:[]`，11项主机检查全部true，118项迁移集合匹配（本轮无迁移）。三个供应商configured，文件和运行时配置匹配；本轮未改预算、来源、凭据或主机工具。
+- PJM 独立带no-cache读取 HTTPS ERP域名和 IP:8081 的 `/version.json`，均HTTP200、revision均为上述应用SHA。短信 `accepted`，仅供应商受理，不代表手机送达；未手动重发。83,179,224字节，80块、1次status query、0重试；传输72.735秒，客户端总耗时113.589秒。
+- [完整发布记录](../../deliverables/pjm/ERP156_RELEASE_EVIDENCE_2026-12-18.md)。真实订单写入、真实外部图片存储及业务验收未额外执行；复杂装箱表述保留原文。只追加归档文档，不为文档SHA重复部署。本地持久服务、数据与采集隔离未改。
 
 ## ERP-156 统一验证及生产发布交接（2026-12-18，Codex）
 

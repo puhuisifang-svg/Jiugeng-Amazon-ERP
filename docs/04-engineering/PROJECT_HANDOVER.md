@@ -1,3 +1,9 @@
+## ERP-157–162 生产发布交还（2026-12-22，PJM）
+
+- 本轮 PDF、客户 UI、报关选品/滚动/数字输入/历史核对和首页晨光双栏已通过受保护 PR #64 发布。线上应用 SHA 为 `1caa133aa5d6b6879f82f21c6118ff158ea7ab63`；两公网入口独立版本匹配，健康、备份、118 项迁移集合及三供应商运行时配置通过。SMS accepted，不代表送达。
+- [发布证据](../../deliverables/pjm/ERP157_162_RELEASE_EVIDENCE_2026-12-22.md)记录完整功能 SHA、PR/CI/preflight/Production/独立报告、耗时与上传数据。前后端同批，无迁移/依赖/导入契约变更；最终文档 main SHA 不是线上应用 SHA，不重复部署归档。
+- 下方本轮“本地”段落保留实现和排查路径，当前发布状态以上述证据为准。ERP-156 历史证据已保留，生产业务接受及实体打印扫码等边界见状态报告。
+
 ## ERP-162 首页双栏与提醒定位（2026-12-22，本地）
 
 - [首页](../../frontend/src/views/DashboardView.vue)的 `reminders` 读取现有清单。今日截止按北京时间与接口业务日比较，待发超时沿用商品行的最晚发货时间判断。提醒数量只覆盖已加载记录，页签总数取接口汇总。没有新增轮询或请求。
@@ -28,6 +34,12 @@
 - [PdfToolsView](../../frontend/src/views/PdfToolsView.vue) 初始化图片和 FBA 边距为 0 毫米，FBA 默认保留完整页面。手选自动去白边才调用 [labelContentBounds](../../frontend/src/utils/labelContentBounds.ts)。探测仅用于估算裁剪区域，检测留白在源页面坐标内，不代表成品的实际留白。拆分缩略图和 PDF.js 显示画布不参与文件输出。
 - [pdfTools](../../frontend/src/utils/pdfTools.ts) 拆分复制原页，FBA 按可见区域、旋转和非零原点等比嵌入源页，空白页保留页序。四种导出给阅读器写入按实际尺寸打印的偏好。检查表单时先判断 XFA，避免库读取时丢弃其内容。打印机驱动仍可能缩放或裁切。
 - [pdfImageInput](../../frontend/src/utils/pdfImageInput.ts) 在输入时记录原始宽高比，普通 JPEG 使用原字节，需旋转或镜像的 JPEG 以全分辨率 PNG 校正。现有 PNG 嵌入器只保留 8 位通道，遇到 16 位 PNG 明确报错。编辑器的新增图片与矩形按原图层顺序独立嵌入，复制和缩放保持图像比例，文字和高亮仍为独立透明图层。排查时用 [PDF 浏览器测试](../../frontend/e2e/pdf-closeout.smoke.ts) 核对样本像素、旋转和勾选位置。导出条码仍须按实际打印机、纸张和扫码设备试印确认。
+
+## ERP-156 发布交还（2026-12-18，PJM）
+
+- ERP-156 已通过受保护PR #62及实际Production部署，线上应用为 `b958a4c2d71b46c47ba3c7c30ebd12b1e4023d66`，两公网入口独立HTTP200版本匹配。备份、健康、118项迁移集合及供应商配置文件/进程匹配检查通过；短信accepted，不代表送达。
+- 详细运行链接、时间、传输和验收边界见[发布证据](../../deliverables/pjm/ERP156_RELEASE_EVIDENCE_2026-12-18.md)及[状态报告](../08-project-management/STATUS_REPORT.md)。本轮仅前端/文档，无迁移或生产配置变化；不得为纯文档归档SHA重新部署。
+- 以下ERP-156及此前“本地”段落描述实现与历史交接，当前发布状态以上述证据为准。未额外写入真实业务单据或测试外部图片存储。
 
 ## ERP-156 发货备注和图片装量（2026-12-17，本地）
 

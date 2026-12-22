@@ -24,6 +24,49 @@ function home() { const wrapper = mount(DashboardView, { global: { stubs: { Rout
 beforeEach(() => { HTMLDialogElement.prototype.showModal = function () { this.open = true }; HTMLDialogElement.prototype.close = function () { this.open = false }; state.manage = true; state.shipped = false; state.transferred = false; state.foreign = false; state.remark = '小心轻放'; vi.mocked(dashboardApi.transferToToday).mockReset(); vi.mocked(dashboardApi.dispatch).mockReset(); state.count = 1; state.route.query = {}; vi.clearAllMocks() })
 afterEach(() => wrappers.splice(0).forEach(w => w.unmount()))
 describe('homepage transfer to today', () => {
+  it('locates deadlines across both lanes without filtering the selection or sending shipments', async () => {
+    const base = (await dashboardApi.home('today-shipments')).items[0]!
+    const rows = [
+      { ...base, id: 'tomorrow', boxCount: 8, latestShipAt: '2026-10-16T16:00:00Z' },
+      { ...base, id: 'local', boxCount: 2, latestShipAt: '2026-10-16T15:59:59Z' },
+      { ...base, id: 'foreign', boxCount: 11, shipmentType: 'FBA', latestShipAt: '2026-10-15T16:00:00Z' },
+    ]
+    vi.mocked(dashboardApi.home).mockResolvedValueOnce({
+      items: rows, totalCount: 12, truncated: true, businessDate: '2026-10-16',
+    } as never)
+    const wrapper = home()
+    await flushPromises()
+    expect(wrapper.get('#tab-today-shipments').text()).toContain('今日发货 12')
+    expect(wrapper.get('.shipment-lane--domestic .shipment-lane-heading').text()).toContain('2 项 · 10 箱')
+    expect(wrapper.get('.shipment-lane--foreign .shipment-lane-heading').text()).toContain('1 项 · 11 箱')
+    await wrapper.get('[aria-label="全选国内今日发货"]').setValue(true)
+    const reminder = wrapper.get('.dashboard-deadline')
+    expect(reminder.text()).toBe('本页今天截止 2')
+    for (const id of ['local', 'foreign', 'local']) {
+      await reminder.trigger('click')
+      await flushPromises()
+      expect(wrapper.get('.home-shipment-card.is-located').attributes('data-shipment-id')).toBe(id)
+      expect(wrapper.findAll('.home-shipment-card')).toHaveLength(3)
+      expect(wrapper.findAll('.home-shipment-card.is-selected')).toHaveLength(2)
+    }
+    expect(dashboardApi.dispatch).not.toHaveBeenCalled()
+    expect(createShipmentImage).not.toHaveBeenCalled()
+  })
+  it('opens an overdue pending row for a read-only user without adding transfer controls', async () => {
+    state.manage = false
+    const pending = await dashboardApi.home('pending-shipments')
+    vi.mocked(dashboardApi.home)
+      .mockResolvedValueOnce({ ...pending, items: [], totalCount: 0 } as never)
+      .mockResolvedValueOnce({ ...pending, items: [{ ...pending.items[0], latestShipAt: '2000-01-01T12:00:00Z' }] } as never)
+    const wrapper = home()
+    await flushPromises()
+    await wrapper.get('.dashboard-deadline.is-late').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('#tab-pending-shipments').attributes('aria-selected')).toBe('true')
+    expect(wrapper.get('.home-shipment-card.is-located').text()).toContain('已超时')
+    expect(wrapper.find('.home-transfer-button, .shipment-card-select, .shipment-export-button').exists()).toBe(false)
+    expect(dashboardApi.transferToToday).not.toHaveBeenCalled()
+  })
   async function pendingHome() {
     const wrapper = home(); await flushPromises()
     await wrapper.get('#tab-pending-shipments').trigger('click'); await flushPromises()

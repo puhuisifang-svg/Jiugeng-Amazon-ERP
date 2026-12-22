@@ -2,11 +2,13 @@
 import { beijingDateTime } from '@/utils/dateTime'
 
 
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { vSingleSelect } from '@/directives/singleSelect'
 import { session } from '@/state/session'
 import { confirmAction } from '@/state/uiConfirmation'
 import { customsDocumentsApi, type CustomsDocument, type CustomsSummary } from '@/api/customsDocuments'
+import CustomsDocumentChecks from '@/components/CustomsDocumentChecks.vue'
+import { customsValidationIssues } from '@/ui/customsDocumentFields'
 import CustomsDocumentEditor from '@/components/CustomsDocumentEditor.vue'
 import TableViewport from '@/components/TableViewport.vue'
 import ListPagination from '@/components/ListPagination.vue'
@@ -24,7 +26,29 @@ function search(){applied.value={q:query.value.trim(),status:status.value,fba:fb
 async function open(row?:CustomsSummary,duplicate=false){if(busy.value)return;error.value='';busy.value=true;try{current.value=row?await customsDocumentsApi.get(row.id):undefined;copy.value=duplicate;editor.value=true}catch(e){error.value=message(e)}finally{busy.value=false}}
 async function cancel(row:CustomsSummary){if(!await confirmAction('作废这票报关资料？历史资料保留，作废后不可修改或导出。'))return;busy.value=true;try{await customsDocumentsApi.void(row.id,row.version);success.value='单据已作废';await load()}catch(e){error.value=message(e)}finally{busy.value=false}}
 async function remove(row:CustomsSummary){if(busy.value)return;if(!await confirmAction(`确定删除报关单据「${row.documentNo}」？删除后将从列表移除，不能再查看、编辑或导出；产品资料及审计记录保留。`))return;busy.value=true;deleting.value=row.id;error.value='';try{await customsDocumentsApi.remove(row.id,row.version);success.value='单据已删除';await load()}catch(e){error.value=message(e)}finally{busy.value=false;deleting.value=''}}
-async function exportFile(row:CustomsSummary){busy.value=true;error.value='';try{await customsDocumentsApi.export(row.id,row.documentNo);success.value='五张报关单证已导出'}catch(e){error.value=message(e)}finally{busy.value=false}}
+const exportRow=shallowRef<CustomsSummary>()
+const exportItems=shallowRef<CustomsDocument['items']>([])
+const exportIssues=computed(()=>customsValidationIssues(error.value))
+watch(exportIssues, (issues, _, onCleanup)=>{
+  exportItems.value=[]
+  const row=exportRow.value
+  if(!row || !issues.some(issue=>/^商品\s*\d+/.test(issue)) || !session.canAccess(['products.read']))return
+  // 列表摘要没有 SKU。先显示项号，仅读取出错的单据，同一版本才补上商品标识。
+  let active=true
+  onCleanup(()=>{active=false})
+  void customsDocumentsApi.get(row.id).then(doc=>{
+    if(active && doc.id===row.id && doc.version===row.version)exportItems.value=doc.items
+  }).catch(()=>{ /* 资料读取失败时保留原导出提示。 */ })
+})
+async function exportFile(row:CustomsSummary){
+  busy.value=true
+  error.value=''
+  exportRow.value=row
+  try{
+    await customsDocumentsApi.export(row.id,row.documentNo)
+    success.value='五张报关单证已导出'
+  }catch(e){error.value=message(e)}finally{busy.value=false}
+}
 onMounted(load);onBeforeUnmount(()=>++sequence)
 </script>
 <template>
@@ -68,8 +92,15 @@ onMounted(load);onBeforeUnmount(()=>++sequence)
         新建报关单据
       </button><span class="muted">按票整理资料，一次导出报关单、申报要素、合同、发票和装箱单。</span>
     </div>
-    <SuccessToast :message="success" /><p
-      v-if="error"
+    <SuccessToast :message="success" />
+    <CustomsDocumentChecks
+      v-if="exportRow && exportIssues.length"
+      :document-no="exportRow.documentNo"
+      :issues="exportIssues"
+      :items="exportItems"
+    />
+    <p
+      v-else-if="error"
       role="alert"
       class="data-state data-state--error"
     >

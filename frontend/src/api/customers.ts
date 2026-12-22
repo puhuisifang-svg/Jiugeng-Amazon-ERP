@@ -41,6 +41,7 @@ export interface CustomerProductGroup {
   productId: string; parentName: string; imageId?: string | null; totalChildCount: number; items: CustomerProductGroupItem[]
 }
 export interface CustomerProductGroupPage extends CustomerPage<CustomerProductGroup> { totalChildCount: number }
+export interface CustomsOption { chinaCode: string; nameZh: string }
 export interface CustomsHistoryItem {
   id: string; customerName: string; productName: string; skuCode: string; status: CustomerStatus; updatedAt: string; customs: CustomsProfile
 }
@@ -58,7 +59,12 @@ export const customersApi = {
   productLinks: (variantIds: string[], page = 0) => apiRequest<ProductCustomerLinks>(`/v1/customers/product-links?${new URLSearchParams({ variantIds: variantIds.join(','), page: String(page), size: '100' })}`),
   productGroups: (filters: Filters & { customerId: string }) => apiRequest<CustomerProductGroupPage>(`/v1/customers/products/groups?${query(filters)}`),
   orderSelection: (customerId: string, ids: string[]) => apiRequest<CustomerProduct[]>('/v1/customers/products/order-selection', { method: 'POST', body: JSON.stringify({ customerId, ids }) }),
-  customsHistory: (hsCode: string, excludeId = '', page = 0, size = 20) => apiRequest<CustomerPage<CustomsHistoryItem>>(`/v1/customers/products/customs-history?${new URLSearchParams({ hsCode, excludeId, page: String(page), size: String(size) })}`),
+  customsOptions: () => apiRequest<CustomsOption[]>('/v1/customers/products/customs-options'),
+  customsHistory: (hsCode: string, excludeId = '', page = 0, size = 20, nameZh = '') => {
+    const params = new URLSearchParams({ hsCode, excludeId, page: String(page), size: String(size) })
+    if (nameZh) params.set('nameZh', nameZh)
+    return apiRequest<CustomerPage<CustomsHistoryItem>>(`/v1/customers/products/customs-history?${params}`)
+  },
   get:(id:string)=>apiRequest<Customer>(`/v1/customers/${encodeURIComponent(id)}`),
   defaultCustomer: () => apiRequest<Customer | null>('/v1/customers/default'),
   list: (filters: Filters = {}) => apiRequest<CustomerPage<Customer>>(`/v1/customers?${query(filters)}`),

@@ -16,7 +16,7 @@ import { beijingDateTime, beijingDate } from '@/utils/dateTime'
 import DashboardPurchaseReceipts from '@/components/DashboardPurchaseReceipts.vue'
 
 import { stateNames } from '@/api/launch'
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 
 import { dashboardApi, loadDashboardSummary, type DashboardHomeItem as DashboardItem, type DashboardKind, type DashboardSummaryItem, type HomeSlice, type HomePendingProduct, type PendingShipment, type TodayShipment } from '@/api/dashboard'
@@ -48,6 +48,32 @@ const tabs: Array<{ kind: DashboardKind; label: string; route: string; empty: st
 const currentTab = computed(() => tabs.find(tab => tab.kind === active.value) ?? tabs[0]!)
 const currentSlice = computed(() => slices.value[active.value])
 const shipmentItems = computed(() => (currentSlice.value?.items ?? []) as (TodayShipment | PendingShipment)[])
+const shipmentBoard = ref<InstanceType<typeof HomeShipmentBoard>>()
+// Reminders only navigate the loaded list. Selection and export still use the entire tab.
+const reminders = computed(() => {
+  const today = slices.value['today-shipments']
+  const pending = slices.value['pending-shipments']
+  const now = Date.now()
+  return {
+    'today-shipments': {
+      label: '今天截止',
+      ids: new Set(today?.items.filter(item => 'latestShipAt' in item && beijingDate(item.latestShipAt) === today.businessDate).map(item => item.id)),
+    },
+    'pending-shipments': {
+      label: '已超时',
+      ids: new Set(pending?.items.filter(item => 'latestShipAt' in item && now > new Date(item.latestShipAt).getTime()).map(item => item.id)),
+    },
+    'pending-products': null,
+  }
+})
+async function locateDeadline(kind: DashboardKind) {
+  const reminder = reminders.value[kind]
+  if (!reminder?.ids.size || purchaseBusy.value || loading.value) return
+  purchaseActive.value = false
+  active.value = kind
+  await nextTick()
+  shipmentBoard.value?.locate(reminder.ids)
+}
 let loadSequence = 0
 const canDispatch = computed(() => session.canAccess(['dashboard.shipments.manage']))
 const selectedIds = ref<string[]>([])
@@ -248,53 +274,69 @@ onBeforeUnmount(() => { window.removeEventListener('focus', onFocus) })
             role="tablist"
             aria-label="首页工作清单"
           >
-            <button
+            <div
               v-for="tab in tabs"
-              :id="`tab-${tab.kind}`"
               :key="tab.kind"
-              type="button"
-              role="tab"
-              :aria-selected="!purchaseActive && active === tab.kind"
-              :disabled="purchaseBusy"
-              :class="{ 'is-active': !purchaseActive && active === tab.kind }"
-              @click="purchaseActive = false; active = tab.kind"
+              class="dashboard-task"
+              role="presentation"
             >
-              <svg
-                viewBox="0 0 24 24"
-                aria-hidden="true"
-                focusable="false"
+              <button
+                :id="`tab-${tab.kind}`"
+                type="button"
+                role="tab"
+                :aria-selected="!purchaseActive && active === tab.kind"
+                :disabled="purchaseBusy"
+                :class="{ 'is-active': !purchaseActive && active === tab.kind }"
+                @click="purchaseActive = false; active = tab.kind"
               >
-                <template v-if="tab.kind === 'today-shipments'">
-                  <path d="M3 6h11v11H3zM14 10h4l3 4v3h-7" />
-                  <circle
-                    cx="7"
-                    cy="18"
-                    r="2"
+                <svg
+                  viewBox="0 0 24 24"
+                  aria-hidden="true"
+                  focusable="false"
+                >
+                  <template v-if="tab.kind === 'today-shipments'">
+                    <path d="M3 6h11v11H3zM14 10h4l3 4v3h-7" />
+                    <circle
+                      cx="7"
+                      cy="18"
+                      r="2"
+                    />
+                    <circle
+                      cx="18"
+                      cy="18"
+                      r="2"
+                    />
+                  </template>
+                  <template v-else-if="tab.kind === 'pending-shipments'">
+                    <circle
+                      cx="12"
+                      cy="12"
+                      r="9"
+                    />
+                    <path d="M12 7v5l3 2" />
+                  </template>
+                  <path
+                    v-else
+                    d="M9 3h6M10 3v7l-6 9a1.3 1.3 0 0 0 1 2h14a1.3 1.3 0 0 0 1-2l-6-9V3M8 15h8"
                   />
-                  <circle
-                    cx="18"
-                    cy="18"
-                    r="2"
-                  />
-                </template>
-                <template v-else-if="tab.kind === 'pending-shipments'">
-                  <circle
-                    cx="12"
-                    cy="12"
-                    r="9"
-                  />
-                  <path d="M12 7v5l3 2" />
-                </template>
-                <path
-                  v-else
-                  d="M9 3h6M10 3v7l-6 9a1.3 1.3 0 0 0 1 2h14a1.3 1.3 0 0 0 1-2l-6-9V3M8 15h8"
-                />
-              </svg>
-              {{ tab.label }} <span
-                class="dashboard-tab-count"
-                :class="{ 'is-empty': !slices[tab.kind]?.totalCount }"
-              >{{ slices[tab.kind]?.totalCount ?? 0 }}</span>
-            </button>
+                </svg>
+                {{ tab.label }} <span
+                  class="dashboard-tab-count"
+                  :class="{ 'is-empty': !slices[tab.kind]?.totalCount }"
+                >{{ slices[tab.kind]?.totalCount ?? 0 }}</span>
+              </button>
+              <button
+                v-if="reminders[tab.kind]?.ids.size"
+                type="button"
+                class="dashboard-deadline"
+                :class="{ 'is-late': tab.kind === 'pending-shipments' }"
+                :disabled="purchaseBusy || loading"
+                :title="`逐条定位首页清单中${reminders[tab.kind]?.label}的商品，不改变清单范围`"
+                @click="locateDeadline(tab.kind)"
+              >
+                {{ slices[tab.kind]?.truncated ? '本页' : '' }}{{ reminders[tab.kind]?.label }} {{ reminders[tab.kind]?.ids.size }}
+              </button>
+            </div>
             <button
               id="tab-pending-purchases"
               type="button"
@@ -334,22 +376,6 @@ onBeforeUnmount(() => { window.removeEventListener('focus', onFocus) })
             </svg>
             {{ purchaseActive ? '核对实物后确认收货' : '查看待开发项目与当前进度' }}
           </p>
-          <button
-            class="dashboard-refresh"
-            type="button"
-            :disabled="loading || purchaseBusy"
-            :aria-busy="loading"
-            @click="load(); purchaseList?.reload()"
-          >
-            <svg
-              viewBox="0 0 24 24"
-              aria-hidden="true"
-              focusable="false"
-            >
-              <path d="M20 7v5h-5M4 17v-5h5M6.1 7a7 7 0 0 1 11.5-1L20 9M4 15l2.4 3A7 7 0 0 0 17.9 17" />
-            </svg>
-            {{ loading ? '刷新中…' : '刷新' }}
-          </button>
         </header>
         <DashboardPurchaseReceipts
           ref="purchaseList"
@@ -376,6 +402,7 @@ onBeforeUnmount(() => { window.removeEventListener('focus', onFocus) })
               class="shipment-home-viewport"
             >
               <HomeShipmentBoard
+                ref="shipmentBoard"
                 :items="shipmentItems"
                 :scope="active"
                 :selected-ids="selectedIds"
@@ -703,28 +730,184 @@ onBeforeUnmount(() => { window.removeEventListener('focus', onFocus) })
 .home-transfer-form dt{color:var(--muted)}
 .home-transfer-form dd{margin:0;white-space:pre-wrap}
 .home-dispatch-form{font-size:13px;line-height:1.6;overflow-wrap:anywhere}.home-dispatch-form .shipment-transfer-summary{margin:0 0 10px;white-space:pre-wrap}.home-dispatch-form .shipment-transfer-summary strong{color:var(--ink)}
-.dashboard-worklist-header{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:12px;padding:6px 10px;border-bottom:1px solid var(--line);background:#fff;flex-shrink:0;min-width:0}
-.shipment-home-page .dashboard-worklist-header{grid-template-columns:minmax(0,1fr) auto}
-.dashboard-toolbar-tabs{display:flex;align-items:center;gap:3px;width:fit-content;max-width:100%;min-width:0;padding:3px;box-sizing:border-box;border:1px solid #e4e9f0;border-radius:7px;background:#f4f6fa;overflow-x:auto;scrollbar-width:thin}
-.dashboard-toolbar-tabs>button{display:inline-flex;align-items:center;justify-content:center;flex:none;gap:7px;min-height:var(--ui-control-height,32px);padding:4px 10px;border:1px solid transparent;border-radius:4px;background:transparent;color:#64748b;font-size:13px;line-height:20px;font-weight:500;white-space:nowrap;cursor:pointer}
-.dashboard-toolbar-tabs>button:hover:not(:disabled):not(.is-active){background:#e8edf5;color:var(--ink)}
-.dashboard-toolbar-tabs>button.is-active{color:#fff;background:var(--accent,#2864c5);border-color:var(--accent,#2864c5);box-shadow:0 1px 3px #2864c51a;font-weight:600}
-.dashboard-toolbar-tabs svg,.dashboard-refresh svg{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
-.dashboard-tab-count{display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:20px;box-sizing:border-box;padding:0 5px;border-radius:4px;background:#e5eaf2;color:#52647d;font-size:12px;line-height:20px;font-variant-numeric:tabular-nums;font-weight:600}
-.dashboard-tab-count.is-empty{background:#edf0f5;color:#8793a5;font-weight:400}
-.dashboard-toolbar-tabs>button.is-active .dashboard-tab-count{background:#ffffff29;color:#fff}
-.dashboard-context-note{display:flex;align-items:center;gap:6px;min-width:0;margin:0;color:#7a879b;font-size:12px;line-height:18px}
-.dashboard-context-note svg{width:14px;height:14px;flex:none;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round}
-.dashboard-refresh{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:var(--ui-control-height,32px);padding:4px 10px;border:1px solid var(--line);border-radius:var(--ui-field-radius,4px);background:#fff;color:#52647d;font-size:13px;line-height:20px;white-space:nowrap;cursor:pointer}
-.dashboard-refresh:hover:not(:disabled){border-color:#b9cbea;background:#f5f8fd;color:var(--accent)}
-.dashboard-toolbar-tabs>button:focus-visible,.dashboard-refresh:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
-.dashboard-toolbar-tabs>button:disabled,.dashboard-refresh:disabled{opacity:.5;cursor:not-allowed}
-@media(max-width:1100px){.dashboard-worklist-header{grid-template-columns:minmax(0,1fr) auto;gap:6px 10px}.dashboard-toolbar-tabs{grid-column:1;grid-row:1}.dashboard-refresh{grid-column:2;grid-row:1}.dashboard-context-note{grid-column:1 / -1;grid-row:2;padding-left:4px}}
-@media(max-width:600px){.dashboard-worklist-header{padding:6px 8px;gap:5px 8px}.dashboard-toolbar-tabs>button{padding:4px 8px;gap:5px}.dashboard-context-note{font-size:11px}}
+.dashboard-worklist-panel {
+  --home-accent: #5d48cb;
+  --home-radius: 12px;
+  --home-canvas: #f3f4fa;
+}
+.shipment-home-page .dashboard-worklist-panel {
+  background: var(--home-canvas);
+  border: none;
+}
+.dashboard-worklist-header {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-section-gap, 6px);
+  padding: 0 0 10px;
+  background: var(--home-canvas);
+  min-width: 0;
+  flex-shrink: 0;
+}
+.dashboard-toolbar-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  min-width: 0;
+}
+.dashboard-task, .dashboard-toolbar-tabs > [role="tab"] {
+  min-width: 0;
+  border: 1px solid #e9eaf3;
+  border-radius: var(--home-radius);
+  background: white;
+  box-shadow: 0 2px 6px #29285d04;
+}
+.dashboard-task {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-content: center;
+}
+.dashboard-toolbar-tabs [role="tab"] {
+  --icon-start: #aaa1ff;
+  --icon-end: #6249e6;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  align-items: center;
+  align-content: center;
+  gap: 2px 11px;
+  min-height: 68px;
+  text-align: left;
+  box-sizing: border-box;
+  padding: 9px 15px;
+  color: #525c79;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 550;
+  cursor: pointer;
+}
+.dashboard-task [role="tab"] {
+  flex: 1 0 max-content;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+}
+.dashboard-task:has(.dashboard-deadline) [role="tab"] { padding-right: 4px; }
+/* Keep blank space clickable while the reminder can wrap below long counts. */
+.dashboard-task [role="tab"]::after { content: ""; position: absolute; inset: 0; }
+#tab-pending-shipments { --icon-start: #ffc57e; --icon-end: #f08230; }
+#tab-pending-products { --icon-start: #74dfce; --icon-end: #089a94; }
+#tab-pending-purchases { --icon-start: #91bffc; --icon-end: #3976ed; }
+.dashboard-task:has(.is-active), .dashboard-toolbar-tabs > [role="tab"].is-active {
+  background: linear-gradient(115deg, white, #f6f4ff);
+  border-color: #aa9df4;
+  box-shadow: 0 2px 8px #6147d410;
+}
+.dashboard-task:has([role="tab"]:hover:enabled), .dashboard-toolbar-tabs > [role="tab"]:hover:enabled { border-color: #b5abea; }
+.dashboard-toolbar-tabs [role="tab"]:is(.is-active, :hover:enabled) { color: var(--home-accent); }
+.dashboard-toolbar-tabs svg, .dashboard-context-note svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.dashboard-toolbar-tabs svg {
+  grid-column: 1;
+  grid-row: 1 / 3;
+  width: 34px;
+  height: 34px;
+  box-sizing: border-box;
+  padding: 7px;
+  background: linear-gradient(145deg, var(--icon-start), var(--icon-end) 82%);
+  border-radius: 10px;
+  box-shadow: inset 0 1px 2px #fff9, 0 4px 7px #27305f16;
+  color: white;
+  transform: rotate(-8deg);
+}
+.dashboard-tab-count {
+  grid-column: 2;
+  font-size: 22px;
+  font-weight: 650;
+  line-height: 24px;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.is-active .dashboard-tab-count { color: var(--home-accent); }
+.dashboard-tab-count.is-empty { color: #838da2; font-weight: 500; }
+.dashboard-deadline {
+  position: relative;
+  margin: auto 10px 10px auto;
+  min-height: 24px;
+  padding: 3px 7px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: #fff1df;
+  color: #99500e;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 16px;
+  cursor: pointer;
+}
+.dashboard-deadline.is-late { color: #b23a32; background: #ffefed; }
+.dashboard-deadline:not(:disabled):hover { border-color: currentColor; }
+.dashboard-context-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding-inline: 6px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 18px;
+}
+.dashboard-toolbar-tabs button:focus-visible { outline: 2px solid var(--home-accent); outline-offset: -2px; }
+.dashboard-toolbar-tabs button:disabled { opacity: .55; cursor: not-allowed; }
+@media (max-width: 1040px) {
+  .dashboard-toolbar-tabs { gap: var(--ui-section-gap, 6px); }
+  .dashboard-toolbar-tabs [role="tab"] { padding: 8px 10px; column-gap: 9px; min-height: 62px; }
+  .dashboard-toolbar-tabs svg { width: 30px; height: 30px; padding: 6px; }
+  .dashboard-tab-count { font-size: 19px; line-height: 22px; }
+  .dashboard-deadline { margin: auto 6px 8px auto; padding-inline: 4px; }
+}
+@media (max-width: 850px) {
+  .dashboard-toolbar-tabs { grid-template-columns: repeat(4, minmax(182px, 1fr)); overflow-x: auto; scrollbar-width: thin; }
+}
+@media (max-width: 600px) {
+  .dashboard-worklist-header { gap: 5px; padding-bottom: var(--ui-section-gap, 6px); }
+  .dashboard-toolbar-tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dashboard-toolbar-tabs [role="tab"] { min-height: 54px; padding: 6px; gap: 0 5px; font-size: 12px; }
+  .dashboard-toolbar-tabs svg { width: 24px; height: 24px; padding: 4px; border-radius: 7px; }
+  .dashboard-tab-count { font-size: 17px; line-height: 20px; }
+  .dashboard-deadline { margin: auto 4px 5px auto; padding-inline: 3px; }
+}
+@media (max-width: 420px) and (min-height: 511px) {
+  .dashboard-task:has(.dashboard-deadline) [role="tab"] {
+    flex-basis: 100%;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-rows: auto;
+    min-height: 34px;
+    padding: 5px 8px;
+  }
+  .dashboard-task:has(.dashboard-deadline) svg { grid-row: 1; }
+  .dashboard-task:has(.dashboard-deadline) .dashboard-tab-count { grid-column: 3; }
+  .dashboard-deadline { margin: 0 6px 5px auto; padding-inline: 6px; }
+}
+@media (max-height: 510px) {
+  .dashboard-toolbar-tabs { grid-template-columns: repeat(4, minmax(max-content, 1fr)); overflow-x: auto; scrollbar-width: thin; }
+  .dashboard-toolbar-tabs [role="tab"] { grid-template-columns: auto auto auto; grid-template-rows: auto; justify-content: start; min-height: 40px; padding-block: 4px; }
+  .dashboard-toolbar-tabs svg { grid-row: 1; width: 24px; height: 24px; padding: 4px; border-radius: 7px; }
+  .dashboard-tab-count { grid-column: 3; font-size: 15px; }
+  .dashboard-deadline { margin: auto 6px; }
+}
 .shipment-home-page{display:flex;flex-direction:column;height:100%;min-height:0}
 .shipment-home-page>.dashboard-worklist-panel{display:flex;flex-direction:column;flex:1;min-height:0}
 .shipment-home-page .shipment-home-viewport{flex:1;min-height:0;max-height:none!important}
-.shipment-home-footer{flex:none;min-height:0;gap:8px 16px;padding:8px 10px;background:#fff;box-sizing:border-box}
+.shipment-home-footer{border-radius:var(--home-radius);border:1px solid var(--line);flex:none;min-height:0;gap:8px 16px;padding:8px 10px;background:#fff;box-sizing:border-box}
 .shipment-footer-leading{display:flex;align-items:center;gap:16px;min-width:0;flex-wrap:wrap}
 .shipment-selection-summary{display:flex;align-items:center;gap:12px;font-size:12px}
 
@@ -739,7 +922,7 @@ onBeforeUnmount(() => { window.removeEventListener('focus', onFocus) })
 .shipment-home-footer .shipment-export-button{background:#fff;color:#52647d}
 .shipment-home-footer .shipment-export-button.is-selected{background:#f1f8f4;border-color:#badcc8;color:#21834a}
 .shipment-home-footer .shipment-export-button.is-selected:hover:not(:disabled){background:#e6f3eb;border-color:#90c6a7;color:#196c3b}
-.shipment-home-footer .shipment-dispatch-button{background:var(--accent);border-color:var(--accent);color:#fff}
+.shipment-home-footer .shipment-dispatch-button{background:var(--home-accent);border-color:var(--home-accent);color:#fff}
 .shipment-home-footer .shipment-dispatch-button:hover:not(:disabled){filter:brightness(.95)}
 .shipment-home-footer .shipment-footer-tools button:disabled{background:#f5f7fa;color:#9aa5b5;border-color:#e6ebf2;opacity:1;cursor:not-allowed}
 .shipment-home-footer svg{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}

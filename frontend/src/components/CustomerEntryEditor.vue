@@ -12,7 +12,7 @@ const emit=defineEmits<{apply:[InvoiceTitle|CustomerAddress];close:[]}>()
 const modal=ref<InstanceType<typeof AccessDialog>>()
 const invoice=ref<InvoiceTitle>({invoiceTitle:'',taxNumber:'',registeredAddress:'',registeredPhone:'',bankName:'',bankAccount:'',...(props.kind==='invoice'?props.value as InvoiceTitle:{})})
 const address=ref<CustomerAddress>({contactPerson:'',phone:'',address:'',defaultAddress:false,...(props.kind==='address'?props.value as CustomerAddress:{})})
-const fields=[['invoiceTitle','开票抬头',200],['taxNumber','纳税人识别号',64],['registeredAddress','注册地址',500],['registeredPhone','注册电话',32],['bankName','开户银行',200],['bankAccount','银行账号',64]] as const
+const fields=[['invoiceTitle','开票抬头',200],['taxNumber','纳税人识别号',64],['registeredPhone','注册电话',32],['registeredAddress','注册地址',500],['bankName','开户银行',200],['bankAccount','银行账号',64]] as const
 const snapshot=()=>JSON.stringify(props.kind==='invoice'?invoice.value:address.value)
 const initiallyDefault=props.kind==='address'&&(props.value as CustomerAddress).defaultAddress
 const initial=snapshot(),dirty=computed(()=>initial!==snapshot()),error=ref('')
@@ -64,6 +64,7 @@ defineExpose({requestClose})
         >{{ label }}{{ key==='invoiceTitle'?' *':'' }}<input
           v-model="invoice[key]"
           v-phone="key==='registeredPhone'?'contact':false"
+          :placeholder="key==='invoiceTitle'?'请输入发票上的完整抬头':undefined"
           :maxlength="max"
           :required="key==='invoiceTitle'"
           :disabled="busy"
@@ -99,6 +100,10 @@ defineExpose({requestClose})
           type="checkbox"
           :disabled="busy||initiallyDefault"
         >设为默认收货地址</label>
+        <small
+          v-if="initiallyDefault"
+          class="customer-entry-wide customer-entry-hint"
+        >需要更换时，请将其他收货地址设为默认。</small>
       </template>
     </form>
     <template #footer>
@@ -128,5 +133,10 @@ defineExpose({requestClose})
 .customer-entry-form :deep(.address-recognition textarea){min-height:64px;border:1px solid var(--line);border-radius:4px;padding:8px 10px;background:#fff;color:var(--ink);font:inherit;line-height:1.6}
 .customer-entry-form input:not([type=checkbox]){height:40px;min-height:40px}.customer-entry-form textarea{resize:vertical;line-height:1.6}
 .customer-entry-form>label.customer-entry-default{display:flex;align-items:center;gap:8px}.customer-entry-default input{width:16px;height:16px;min-height:0;margin:0}
+.customer-entry-form .customer-entry-default{min-height:26px;cursor:pointer}
+.customer-entry-default+small{margin-top:-10px}
+.customer-entry-default input{accent-color:#2864c5}
+.customer-entry-form :deep(.address-recognition label){font-size:13px}
+.customer-entry-form :deep(.address-recognition button){background:#fff;border:1px solid #c9daf5;color:#2864c5;font-size:13px}
 @media(max-width:520px){.customer-entry-form{grid-template-columns:minmax(0,1fr)}}
 </style>

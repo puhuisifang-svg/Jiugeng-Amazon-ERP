@@ -1,3 +1,34 @@
+## ERP-162 首页双栏与提醒定位（2026-12-22，本地）
+
+- [首页](../../frontend/src/views/DashboardView.vue)的 `reminders` 读取现有清单。今日截止按北京时间与接口业务日比较，待发超时沿用商品行的最晚发货时间判断。提醒数量只覆盖已加载记录，页签总数取接口汇总。没有新增轮询或请求。
+- 定位顺序见[发货双栏](../../frontend/src/components/HomeShipmentBoard.vue)的 `locate`，按国内和国外父体分组后的实际显示顺序滚动。排查字段换行和附件布局看[首页商品行](../../frontend/src/components/HomeShipmentCard.vue)。原勾选、转入、导出和发货逻辑仍在首页，管理页与全局菜单不受此改动影响。
+
+## ERP-161 客户商品页面（2026-12-22，本地）
+
+- 12 月 22 日修正。选择或重选已有 HS 和品名时，[客户商品报关资料](../../frontend/src/components/CustomerCustomsFields.vue)的 `useOption` 主动查询历史，并等待当前 HS 字段就绪再打开核对弹窗。历史接口的可选参数 `nameZh` 在分页前精确匹配去除首尾空白的品名。手输 HS 和“查看同 HS 历史资料”不传品名。若未弹出，先检查当前商品以外是否有未删除的同编码同品名记录，再查字段查询和历史请求的状态。
+- 同轮追加后，父体默认展开，`collapsedGroups` 仅记住手动收起项。报关页按当前变体复用[商品图片](../../frontend/src/components/CustomerProductImage.vue)。新增时取所选 SKU，编辑时取分组明细，图片与报关草稿同步切换。
+- [HS 选择器](../../frontend/src/components/CustomsOptionPicker.vue)打开后调用 `GET /api/v1/customers/products/customs-options`，由 [CustomerService](../../deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/java/com/jiugeng/erp/customer/CustomerService.java) 从未删除的客户商品中提取有效编码和品名，按配对去重，前端在本次返回结果内搜索和分页。若手工输入正常但列表不可用，先核对本地后端是否已更新和 `customers.read` 权限，再排查来源记录是否同时有完整编码与品名。
+- 客户管理 → 客户商品入口见[客户管理视图](../../frontend/src/views/CustomerManagementView.vue)及[页面样式](../../frontend/src/styles/customerProducts.css)。翻页按 `appliedProducts` 已提交条件取数。同客户编辑保存后，`load(true)` 保留当前页、勾选、展开和滚动位置。切换客户通过 `resetProductFilters` 清除旧上下文。新增仍预选系统默认客户，归属与当前客户不同时可显式切换。
+- [父子体表格](../../frontend/src/components/CustomerProductGroupTable.vue)负责父体摘要、分组展开、标签和报关资料入口。[选品弹窗](../../frontend/src/components/CustomerSkuPicker.vue)的批量模式支持跨页选择和本页全选。批量新增移除行及分批保存时由 `removeBatchRow` 同步修正报关资料对应行。定位回归可查[列表与批量录入用例](../../frontend/e2e/customer-products.smoke.ts)及[报关历史用例](../../frontend/e2e/customs-history.smoke.ts)。
+
+## ERP-160 报关单据编辑（2026-12-21，本地）
+
+- [CustomsDocumentEditor](../../frontend/src/components/CustomsDocumentEditor.vue) 由单一正文视口承载单据与明细，五个单证页签和底部操作留在视口外。detailsOnly 只控制报关单资料显隐。SKU 选品确认后由 addSelected 调用 showSelectedItems，待完整单据渲染后将正文滚到商品明细，追加时定位到本次新增的第一行。点击“返回单据资料”仍由 showDocument 定位到页首。手动新增仍由 keepItem 调用 focusNewItem 定位新增明细。已选明细与前一轮的选品弹窗是两个独立界面。
+- 明细、手动新增与更多资料复用 [CustomsLineNumber](../../frontend/src/components/CustomsLineNumber.vue)，整数及单价输入限制仅作用前端。价格显示补零不写回业务值，未编辑的历史或复制数据保持原始字符串。第二、第三数量继续沿用原字段精度。联动及历史兼容见[组件测试](../../frontend/src/components/CustomsDocumentEditor.test.ts)，滚动及连续输入见[浏览器测试](../../frontend/e2e/customer-customs-picker.smoke.ts)。验证记录见[状态报告](../08-project-management/STATUS_REPORT.md)。
+
+- [报关检查提示](../../frontend/src/components/CustomsDocumentChecks.vue) 按项号合并字段，区分单据资料和商品资料。手动检查使用 missingFields，服务端导出及核对错误由 [customsValidationIssues](../../frontend/src/ui/customsDocumentFields.ts) 识别 CustomsDocuments.complete 的文案前缀和分隔符，其他错误保留原文。编辑器可跳转至对应商品，修改草稿后重新按当前内容检查。[列表导出](../../frontend/src/views/CustomsDocumentsView.vue) 先展示项号，有读取权限时按需加载出错单据的详情，单据 ID 和版本一致才显示 SKU。
+
+## ERP-158 / ERP-159 客户资料与报关选品（2026-12-21，本地）
+
+- [客户管理](../../frontend/src/views/CustomerManagementView.vue) 的客户信息分支通过 customerSection 切换基本资料、收货地址、发票抬头及出口资料。各分区保留草稿，客户表单先检查原生字段的有效性并切到首个错误字段，再用 validateEntries 打开不完整的抬头或地址。报关跳入的 section=export 直接定位出口区。[单项编辑](../../frontend/src/components/CustomerEntryEditor.vue) 仍只合并本地草稿。[客户卡片](../../frontend/src/components/CustomerInfoCard.vue) 复用原地址、权限、名片及更多菜单。客户商品独立表单路径保持。
+- [报关 SKU 选择](../../frontend/src/components/CustomsDocumentEditor.vue) 通过 customsApi.customerList 读取发货人关联商品。[ProductCustomsService](../../deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/java/com/jiugeng/erp/product/ProductCustomsService.java) 仅在指定客户时先按父体名称、父体 ID、客户 SKU、变体 ID 排序，再筛选分页。前端在每页按 productId 分组，仍按变体计数与选择。单一滚动区、分区定位和勾选检查见[浏览器用例](../../frontend/e2e/customer-customs-picker.smoke.ts)。本地包及剩余门禁见[状态报告](../08-project-management/STATUS_REPORT.md)。
+
+## ERP-157 PDF 工具与条码复核（2026-12-21，本地）
+
+- [PdfToolsView](../../frontend/src/views/PdfToolsView.vue) 初始化图片和 FBA 边距为 0 毫米，FBA 默认保留完整页面。手选自动去白边才调用 [labelContentBounds](../../frontend/src/utils/labelContentBounds.ts)。探测仅用于估算裁剪区域，检测留白在源页面坐标内，不代表成品的实际留白。拆分缩略图和 PDF.js 显示画布不参与文件输出。
+- [pdfTools](../../frontend/src/utils/pdfTools.ts) 拆分复制原页，FBA 按可见区域、旋转和非零原点等比嵌入源页，空白页保留页序。四种导出给阅读器写入按实际尺寸打印的偏好。检查表单时先判断 XFA，避免库读取时丢弃其内容。打印机驱动仍可能缩放或裁切。
+- [pdfImageInput](../../frontend/src/utils/pdfImageInput.ts) 在输入时记录原始宽高比，普通 JPEG 使用原字节，需旋转或镜像的 JPEG 以全分辨率 PNG 校正。现有 PNG 嵌入器只保留 8 位通道，遇到 16 位 PNG 明确报错。编辑器的新增图片与矩形按原图层顺序独立嵌入，复制和缩放保持图像比例，文字和高亮仍为独立透明图层。排查时用 [PDF 浏览器测试](../../frontend/e2e/pdf-closeout.smoke.ts) 核对样本像素、旋转和勾选位置。导出条码仍须按实际打印机、纸张和扫码设备试印确认。
+
 ## ERP-156 发货备注和图片装量（2026-12-17，本地）
 
 - 客户订单选品可能把特殊需求带入行备注，安排发货后原备注和客户商品快照分别保留。首页、管理列表和图片使用 [separateRequirements](../../frontend/src/ui/shipmentRemark.ts) 比较两段原文，仅忽略首尾空白和换行符差异。富文本样式仍对应原备注的字符位置。详情、历史、编辑和转单保留原字段。

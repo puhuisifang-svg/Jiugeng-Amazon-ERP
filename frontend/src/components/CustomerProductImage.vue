@@ -3,10 +3,22 @@ import ImagePreviewDialog from './ImagePreviewDialog.vue'
 import { computed, ref, watch } from 'vue'
 import { domainApi, type ProductDetailDto } from '@/api/domain'
 import AuthenticatedCatalogImage from './AuthenticatedCatalogImage.vue'
-const props=defineProps<{productId:string;variantId:string;alt:string}>()
+const props=defineProps<{productId:string;variantId:string;alt:string;image?:{imageAssetId?:string|null|undefined;imageUrl?:string|null|undefined}}>()
 const product=ref<ProductDetailDto>(),loading=ref(false),preview=ref(false)
-watch(()=>props.productId,async (id,_old,onCleanup)=>{let active=true;onCleanup(()=>{active=false});product.value=undefined;if(!id)return;loading.value=true;try{const result=await domainApi.product(id);if(active)product.value=result}catch{/* Missing or inaccessible images use the placeholder. */}finally{if(active)loading.value=false}},{immediate:true})
-const variant=computed(()=>product.value?.variants.find(v=>v.id===props.variantId))
+watch(() => [props.productId, props.image] as const, async ([id, image], _old, cleanup) => {
+  product.value = undefined
+  loading.value = false
+  if (!id || image) return
+  let active = true
+  cleanup(() => { active = false })
+  loading.value = true
+  try {
+    const result = await domainApi.product(id)
+    if (active) product.value = result
+  } catch { /* Missing or inaccessible images use the placeholder. */ }
+  finally { if (active) loading.value = false }
+}, { immediate: true })
+const variant=computed(()=>props.image ?? product.value?.variants.find(v=>v.id===props.variantId))
 const hasImage=computed(()=>Boolean(variant.value?.imageAssetId||variant.value?.imageUrl))
 </script>
 <template>
@@ -24,7 +36,7 @@ const hasImage=computed(()=>Boolean(variant.value?.imageAssetId||variant.value?.
     />
     <AuthenticatedCatalogImage
       v-else
-      :image-url="variant?.imageUrl"
+      :image-url="variant?.imageUrl ?? undefined"
       :alt="alt"
     />
   </button>
@@ -47,7 +59,7 @@ const hasImage=computed(()=>Boolean(variant.value?.imageAssetId||variant.value?.
     <AuthenticatedCatalogImage
       v-else
       variant="original"
-      :image-url="variant?.imageUrl"
+      :image-url="variant?.imageUrl ?? undefined"
       :alt="alt"
     />
   </ImagePreviewDialog>

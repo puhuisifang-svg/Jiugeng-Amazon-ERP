@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, shallowReactive, shallowRef, watch, type ShallowRef } from 'vue'
+import { computed, ref, shallowReactive, shallowRef, watch, type ShallowRef } from 'vue'
 import { domainApi, type ProductDetailDto } from '@/api/domain'
 import { foreignShipmentFamilies } from '@/utils/homeShipmentGroups'
 import type { PendingShipment, TodayShipment, ShipmentType } from '@/api/dashboard'
@@ -10,6 +10,28 @@ const emit = defineEmits<{ select: [id: string]; selectAll: [type: ShipmentType]
 const domestic = computed(() => props.items.filter(item => item.shipmentType !== 'FBA'))
 const families = computed(() => foreignShipmentFamilies(props.items))
 const foreign = computed(() => families.value.flatMap(family => family.items))
+const board = ref<HTMLElement>()
+const locatedId = ref('')
+watch(() => props.scope, () => { locatedId.value = '' })
+
+function locate(ids: Set<string>) {
+  // Use the displayed order, including the original foreign parent grouping.
+  const cards = Array.from(board.value?.querySelectorAll<HTMLElement>('[data-shipment-id]') ?? [])
+    .filter(card => ids.has(card.dataset.shipmentId!))
+  if (!cards.length) return
+  const previous = cards.findIndex(card => card.dataset.shipmentId === locatedId.value)
+  const card = cards[(previous + 1) % cards.length]!
+  locatedId.value = card.dataset.shipmentId!
+  card.scrollIntoView?.({ block: 'center', inline: 'nearest' })
+}
+defineExpose({ locate })
+
+function boxSummary(items: Shipment[]) {
+  if (!items.length || items.some(item => !Number.isFinite(item.boxCount))) return ''
+  return items.reduce((sum, item) => sum + item.boxCount, 0).toLocaleString('zh-CN') + ' 箱'
+}
+const domesticBoxes = computed(() => boxSummary(domestic.value))
+const foreignBoxes = computed(() => boxSummary(foreign.value))
 
 // One product lookup supplies the parent name and every variant image in the group.
 const products = shallowReactive(new Map<string, ShallowRef<ProductDetailDto | null | undefined>>())
@@ -37,13 +59,32 @@ const domesticSelection = computed(() => selection(domestic.value))
 const foreignSelection = computed(() => selection(foreign.value))
 </script>
 <template>
-  <div class="home-shipment-board">
+  <div
+    ref="board"
+    class="home-shipment-board"
+  >
     <section
       class="shipment-lane shipment-lane--domestic"
       aria-label="国内"
     >
       <header class="shipment-lane-heading">
-        <h2>国内</h2><small>{{ domestic.length }} 项</small>
+        <svg
+          viewBox="0 0 24 24"
+          aria-hidden="true"
+        >
+          <path d="M2 5h12v12H8m-4 0H2V5m12 4h4l4 5v3h-2m-4 0h-2" />
+          <circle
+            cx="6"
+            cy="17"
+            r="2"
+          />
+          <circle
+            cx="18"
+            cy="17"
+            r="2"
+          />
+        </svg>
+        <h2>国内</h2><small>{{ domestic.length }} 项<span v-if="domesticBoxes"> · {{ domesticBoxes }}</span></small>
         <label
           v-if="scope === 'today-shipments'"
           class="shipment-lane-select-all"
@@ -69,6 +110,8 @@ const foreignSelection = computed(() => selection(foreign.value))
         <HomeShipmentCard
           v-for="item in domestic"
           :key="item.id"
+          :data-shipment-id="item.id"
+          :class="{ 'is-located': locatedId === item.id }"
           :item="item"
           :product="products.get(item.productId)?.value"
           :scope="scope"
@@ -85,7 +128,18 @@ const foreignSelection = computed(() => selection(foreign.value))
       aria-label="国外"
     >
       <header class="shipment-lane-heading">
-        <h2>国外</h2><small>{{ foreign.length }} 项</small>
+        <svg
+          viewBox="0 0 24 24"
+          aria-hidden="true"
+        >
+          <circle
+            cx="12"
+            cy="12"
+            r="9"
+          />
+          <path d="M3 12h18M12 3c-6 5-6 13 0 18 6-5 6-13 0-18" />
+        </svg>
+        <h2>国外</h2><small>{{ foreign.length }} 项<span v-if="foreignBoxes"> · {{ foreignBoxes }}</span></small>
         <label
           v-if="scope === 'today-shipments'"
           class="shipment-lane-select-all"
@@ -130,6 +184,8 @@ const foreignSelection = computed(() => selection(foreign.value))
           <HomeShipmentCard
             v-for="item in family.items"
             :key="item.id"
+            :data-shipment-id="item.id"
+            :class="{ 'is-located': locatedId === item.id }"
             :item="item"
             :product="products.get(item.productId)?.value"
             :scope="scope"
@@ -145,17 +201,88 @@ const foreignSelection = computed(() => selection(foreign.value))
   </div>
 </template>
 <style scoped>
-.home-shipment-board{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;padding:10px;align-items:stretch;min-width:0;--shipment-row-height:108px}.shipment-lane{min-width:0;border:1px solid var(--line);border-radius:6px;overflow:clip;background:#fff}.shipment-lane-heading{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:8px;height:36px;box-sizing:border-box;padding:0 10px;border-bottom:1px solid var(--line);background:#f2f6fc}.shipment-lane-heading h2{margin:0;font-size:14px}.shipment-lane-heading small{font-size:12px;color:var(--muted)}.shipment-lane--foreign .shipment-lane-heading{background:#edf6f3}.shipment-lane-empty{font-size:13px;color:var(--muted);text-align:center;padding:30px 10px}@media(max-width:600px){.home-shipment-board{grid-template-columns:1fr;padding:8px;gap:10px}}
-.shipment-lane-select-all{display:inline-flex;align-items:center;gap:5px;margin-left:8px;min-height:32px;font-size:12px;color:var(--muted);cursor:pointer}.shipment-lane-select-all input{width:14px;height:14px;min-height:0;margin:0;accent-color:var(--accent)}
-.home-shipment-board{min-height:100%}.shipment-lane{background:#f3f5f8}
-.fba-product-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 8px; }
-.shipment-family { container: shipment-family / inline-size; min-width: 0; border: 1px solid #dfe6ee; border-radius: 7px; background: #fff; }
-.shipment-family-heading {
-  display: flex; align-items: center; gap: 7px; margin: 0; padding: 7px 12px;
-  border-radius: 6px 6px 0 0; border-bottom: 1px solid #e3eaf0; background: #f6f9fb;
-  color: #253a50; font-size: 13px; font-weight: 600; line-height: 18px; overflow-wrap: anywhere;
+.home-shipment-board {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: stretch;
+  gap: 12px;
+  min-width: 0;
+  min-height: 100%;
+  box-sizing: border-box;
+  padding: 0 0 var(--ui-section-gap, 6px);
 }
-.shipment-family-heading svg { width: 15px; height: 15px; flex: none; fill: none; stroke: #367c73; stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; }
-.shipment-family-heading small { margin-left: auto; flex: none; font-size: 12px; font-weight: 400; color: #62738a; }
-@media (max-width: 700px) { .fba-product-grid { padding: 5px; gap: 6px; } }
+.shipment-lane {
+  --lane-tone: var(--home-accent, #604aca);
+  --lane-heading: #f5f4ff;
+  container: shipment-lane / inline-size;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--home-radius, 12px);
+  overflow: clip;
+  background: #f3f5f8;
+}
+.shipment-lane--foreign { --lane-tone: #117d74; --lane-heading: #edf8f6; }
+.shipment-lane-heading {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  min-height: 44px;
+  padding: 4px 14px;
+  box-sizing: border-box;
+  border-bottom: 1px solid var(--line);
+  background: var(--lane-heading);
+}
+.shipment-lane-heading h2 { margin: 0; color: var(--ink); font-size: 15px; }
+.shipment-lane-heading small { color: #5f6884; font-size: 12px; font-variant-numeric: tabular-nums; }
+.shipment-lane-heading span { white-space: nowrap; }
+.shipment-lane-heading svg, .shipment-family-heading svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: var(--lane-tone);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.8;
+}
+.shipment-lane-select-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  min-height: var(--ui-control-height, 32px);
+  color: #535f79;
+  font-size: 12px;
+  cursor: pointer;
+}
+.shipment-lane-select-all:has(:disabled) { opacity: .62; cursor: not-allowed; }
+.shipment-lane-select-all input { width: 16px; height: 16px; min-height: 0; margin: 0; accent-color: var(--lane-tone); }
+.shipment-lane-empty { margin: 0; padding: 34px 10px; color: var(--muted); font-size: 13px; text-align: center; }
+.shipment-family { min-width: 0; }
+.shipment-family-heading {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  padding: 6px 14px;
+  border-bottom: 1px solid #e6eeef;
+  background: #f7fbfb;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 18px;
+  color: #294353;
+  overflow-wrap: anywhere;
+}
+.shipment-family-heading svg { width: 14px; height: 14px; }
+.shipment-family-heading small { flex: none; font-size: 11px; color: #62738a; font-weight: 400; }
+@container shipment-lane (max-width: 420px) {
+  .shipment-lane-heading, .shipment-family-heading { padding-inline: 10px; }
+}
+@media (max-width: 600px) {
+  .home-shipment-board { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+}
 </style>

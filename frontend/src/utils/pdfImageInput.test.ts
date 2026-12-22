@@ -12,6 +12,13 @@ beforeEach(() => {
 })
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.clearAllMocks() })
 describe('PDF image input', () => {
+  it('warns instead of silently reducing 16-bit PNG samples to 8 bits', async () => {
+    const bytes = new Uint8Array(32)
+    bytes.set([137, 80, 78, 71]); bytes[24] = 16
+    await expect(normalizePdfImage(new File([bytes], 'barcode.png'))).rejects.toThrow('16 位 PNG')
+    expect(encode).not.toHaveBeenCalled()
+    expect(close).toHaveBeenCalledOnce()
+  })
   it('keeps original JPEG bytes and only compresses the disposable small preview', async () => {
     const image = await normalizePdfImage(new File([new Uint8Array([255, 216, 255, 1])], 'photo.jpg'))
     expect(image.bytes).toEqual(new Uint8Array([255, 216, 255, 1]))

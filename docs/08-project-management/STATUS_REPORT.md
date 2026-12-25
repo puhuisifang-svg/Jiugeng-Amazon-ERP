@@ -1,3 +1,8 @@
+## ERP-172、ERP-173 已部署（2026-12-25，PJM）
+
+- [PR #68](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/pull/68) 合入，线上应用 `a14c9dda21e898d67f53a0e0c3aa04a2c709f990`。[Production 51744498713](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/actions/runs/51744498713) 实际部署成功，双入口版本、库及本地文件备份、健康和 130 项迁移集合通过。无新增迁移，短信仅确认受理。
+- 两个鸥鹭配置页及相关静态资源已核对，三个视口下用隔离的发布包和合成管理员验证了入口。真实登录权限、私有 OSS 可用性、候选池与新品开发图片实际速度待已授权浏览器核验；未生成密钥、改绑定或额度。见[正式回执](../../deliverables/pjm/ERP172_173_PRODUCTION_RELEASE_2026-12-25.md)。以下交接及本地记录为历史阶段。
+
 ## ERP-172、ERP-173 发布前验证与交接（2026-12-25，Codex）
 
 - 用户明确授权上线，要求发布成功后核验鸥鹭配置入口和图片速度。PJM 接管前分支 `feature/ERP-172-173-oalur-image-delivery`，基线 `97f8b0178f5f0f73913214cb711e5a0449271380`。38 项已跟踪变更和 6 个新增文件，全部未暂存、未提交。范围见下方本地记录。没有依赖、生产开关、导入契约或迁移调整。

@@ -1,3 +1,8 @@
+## ERP-172、ERP-173 已部署（2026-12-25，PJM）
+
+- [PR #68](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/pull/68) 合入，线上应用 `a14c9dda21e898d67f53a0e0c3aa04a2c709f990`。[Production 51744498713](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/actions/runs/51744498713) 实际部署成功，双入口版本、库及本地文件备份、健康和 130 项迁移集合通过。无新增迁移，短信仅确认受理。
+- 两个鸥鹭配置页及相关静态资源已核对，三个视口下用隔离的发布包和合成管理员验证了入口。真实登录权限、私有 OSS 可用性、候选池与新品开发图片实际速度待已授权浏览器核验；未生成密钥、改绑定或额度。见[正式回执](../../deliverables/pjm/ERP172_173_PRODUCTION_RELEASE_2026-12-25.md)。以下交接及本地记录为历史阶段。
+
 ## ERP-172、ERP-173 鸥鹭首次连接与图片读取（2026-12-25，本地）
 
 - 管理员从「选品管理 → 鸥鹭同步 → 连接 API」或「系统管理 → 鸥鹭额度设置 → 密钥与账号」进入同一个配置窗口。已有连接从「密钥与账号」管理。首次生成仅在服务端完成，绑定应用或验证已有令牌需单独操作。访问生产页面须使用 HTTPS。权限沿用 `system.users.manage`。

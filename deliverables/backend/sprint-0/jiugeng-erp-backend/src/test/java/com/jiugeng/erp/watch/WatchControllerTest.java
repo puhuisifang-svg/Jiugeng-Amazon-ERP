@@ -37,6 +37,8 @@ import static org.assertj.core.api.Assertions.assertThat;import static org.sprin
   String response=run(token,store,"run-2","SUCCEEDED",3,1,true,List.of("B0BASE0001","B0BASE0002","B0NEW00001")).andExpect(jsonPath("$.events.length()").value(1)).andReturn().getResponse().getContentAsString();String eventId=json.readTree(response).at("/events/0/id").asText();
   run(token,store,"run-3","SUCCEEDED",3,1,true,List.of("B0BASE0001","B0BASE0002","B0NEW00001")).andExpect(jsonPath("$.events.length()").value(0));assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM watch_new_product_event",Integer.class)).isEqualTo(1);
   String confirmed=mvc.perform(post("/api/v1/watch/events/{id}/confirm",eventId).header("Authorization",bearer(token))).andExpect(status().isOk()).andExpect(jsonPath("$.item.status").value("CONFIRMED")).andReturn().getResponse().getContentAsString();String candidate=json.readTree(confirmed).at("/candidate/id").asText();mvc.perform(post("/api/v1/watch/events/{id}/confirm",eventId).header("Authorization",bearer(token))).andExpect(status().isOk()).andExpect(jsonPath("$.replayed").value(true)).andExpect(jsonPath("$.candidate.id").value(candidate));
+  mvc.perform(get("/api/v1/selection/workbench/"+candidate).header("Authorization",bearer(token)))
+      .andExpect(status().isOk()).andExpect(jsonPath("$.workspace.document.assessmentMode").value("SIMPLE"));
   assertThat(jdbc.queryForMap("SELECT source,source_store,source_run_id,source_event_id FROM selection_candidate WHERE id=?",candidate)).containsEntry("SOURCE","WATCH").containsEntry("SOURCE_STORE","监控店铺").containsEntry("SOURCE_EVENT_ID",eventId);assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM audit_event WHERE resource_type='WATCH'",Integer.class)).isGreaterThanOrEqualTo(6);
  }
  @Test void requestIdAndPermissionsAreEnforced()throws Exception{String writer=user("watcher","SELECTION");String store=createStore(writer,"STORE-B");run(writer,store,"same-key","SUCCEEDED",1,1,true,List.of("B0IDEMP0001")).andExpect(jsonPath("$.replayed").value(false));run(writer,store,"same-key","SUCCEEDED",1,1,true,List.of("B0IDEMP0001")).andExpect(jsonPath("$.replayed").value(true));run(writer,store,"same-key","SUCCEEDED",1,1,true,List.of("B0DIFFER001")).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("WATCH_REQUEST_CONFLICT"));String read=user("product","PRODUCT_MATERIAL");mvc.perform(get("/api/v1/watch/stores").header("Authorization",bearer(read))).andExpect(status().isOk());mvc.perform(post("/api/v1/watch/stores").header("Authorization",bearer(read)).contentType(MediaType.APPLICATION_JSON).content("{\"storeKey\":\"DENIED\",\"storeName\":\"Denied\",\"sourceUrl\":\"https://example.com\"}")).andExpect(status().isForbidden());}
@@ -96,13 +98,40 @@ import static org.assertj.core.api.Assertions.assertThat;import static org.sprin
   mvc.perform(post(endpoint).header("Authorization",bearer(token)).contentType(MediaType.APPLICATION_JSON).content("{\"asin\":\"B0MISSING1\"}")).andExpect(status().isNotFound());
   mvc.perform(post(endpoint).header("Authorization",bearer(token)).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isOk()).andExpect(jsonPath("$.reused").value(false));
   mvc.perform(post(endpoint).header("Authorization",bearer(token)).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isOk()).andExpect(jsonPath("$.reused").value(true));
-  mvc.perform(get("/api/v1/selection/workbench?q=B0TEST1234&source=WATCH").header("Authorization",bearer(token))).andExpect(status().isOk()).andExpect(jsonPath("$.total").value(1)).andExpect(jsonPath("$.items[0].document.imageUrl").value("https://example.com/product.jpg")).andExpect(jsonPath("$.items[0].owner").value("candidate-writer"));
+  mvc.perform(get("/api/v1/selection/workbench?q=B0TEST1234&source=WATCH").header("Authorization",bearer(token))).andExpect(status().isOk()).andExpect(jsonPath("$.total").value(1)).andExpect(jsonPath("$.items[0].document.assessmentMode").value("SIMPLE")).andExpect(jsonPath("$.items[0].document.imageUrl").value("https://example.com/product.jpg")).andExpect(jsonPath("$.items[0].owner").value("candidate-writer"));
   String monitor=UUID.randomUUID().toString();
   try{
    jdbc.update("INSERT INTO monitor_target(id,marketplace,asin,tags_json,remark,baseline_json) VALUES(?,'US','B0TEST1234','[]','',?)",monitor,"{\"imageUrl\":\"https://example.com/observed.jpg\"}");
    mvc.perform(get("/api/v1/selection/workbench?q=B0TEST1234").header("Authorization",bearer(token))).andExpect(status().isOk()).andExpect(jsonPath("$.items[0].observation.imageUrl").value("https://example.com/observed.jpg")).andExpect(jsonPath("$.items[0].document.imageUrl").value("https://example.com/product.jpg"));
   }finally{jdbc.update("DELETE FROM monitor_target WHERE id=?",monitor);}
 
+ }
+ @Autowired WatchMarketImages marketImages;
+ @Test void localPoolCompletesOnlyMissingFieldsAndRestrictsImageAccess()throws Exception{
+  String token=user("supplement-writer","SELECTION"),store=createStore(token,"SYNTHETIC-FILL");
+  String image="https://m.media-amazon.com/images/I/syntheticwatch.jpg";
+  jdbc.update("INSERT INTO watch_presence(store_id,provider,asin,title,first_at,last_at,last_run_id,price,price_type) VALUES(?,'apify-amazon-us','B0TEST0033','Primary',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,'test',0,'OFFER_FROM')",store);
+  var now=java.time.Instant.now().getEpochSecond();
+  try{
+   jdbc.update("INSERT INTO oalur_pool(cache_id,kind,subject,asin,payload,received,image_url) VALUES('watch-test-profile','PROFILE','test','B0TEST0033',?,?,?)",
+       json.writeValueAsString(Map.of("title","Market","imageUrl",image,"listedAt","2026-11-01")),now,image);
+   jdbc.update("INSERT INTO oalur_pool(cache_id,kind,subject,asin,payload,received) VALUES('watch-test-market','MARKET','test','B0TEST0033',?,?)",
+       "{\"price\":99,\"rating\":4.8}",now);
+   mvc.perform(get("/api/v1/watch/stores/{id}",store)).andExpect(status().isUnauthorized());
+   mvc.perform(get("/api/v1/watch/stores/{id}",store).header("Authorization",bearer(token))).andExpect(status().isOk())
+     .andExpect(jsonPath("$.automaticProducts[0].title").value("Primary"))
+     .andExpect(jsonPath("$.automaticProducts[0].price").value(0))
+     .andExpect(jsonPath("$.automaticProducts[0].rating").value("4.8"))
+     .andExpect(jsonPath("$.automaticProducts[0].oalurFields[0]").value("imageUrl"))
+     .andExpect(jsonPath("$.automaticProducts[0].oalurFields[1]").value("rating"))
+     .andExpect(jsonPath("$.automaticProducts[0].oalurListedAt").value("2026-11-01"));
+   assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM watch_presence WHERE store_id=? AND rating IS NULL AND image_url IS NULL",Integer.class,store)).isEqualTo(1);
+   assertThat(marketImages.permission()).isEqualTo("watch.read");
+   assertThat(marketImages.contains(image)).isTrue();
+   assertThat(marketImages.contains(image+"?other")).isFalse();
+   jdbc.update("UPDATE watch_store SET removed=TRUE WHERE id=?",store);
+   assertThat(marketImages.contains(image)).isFalse();
+  }finally{jdbc.update("DELETE FROM oalur_pool WHERE cache_id IN ('watch-test-profile','watch-test-market')");}
  }
  @Test void providerSwitchShowsOneLatestProductAndKeepsFirstDiscovery() throws Exception {
   String token=user("provider-switch","SELECTION"),store=createStore(token,"SYNTHETIC-SWITCH");

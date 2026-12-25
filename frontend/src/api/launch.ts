@@ -12,9 +12,9 @@ export const launchApi = (development: boolean) => {
     list: (q: string, state: string, page: number, size: number) => apiRequest<{items: LaunchItem[]; total: number}>(base + '?' + new URLSearchParams({q,state,page:String(page-1),size:String(size)})),
     get: (id: string) => apiRequest<{workspace: Workspace | Record<string, never>; hasDevelopment?:boolean; legacy: Record<string, unknown>}>(`${base}/${id}`),
     initialize: (id: string) => apiRequest<Workspace>(`${base}/${id}/initialize`,{method:'POST'}),
-    create: (input: Record<string,string>) => apiRequest<{id:string}>(base,{method:'POST',body:JSON.stringify(input)}),
+    create: (input: Record<string,string>) => apiRequest<{id:string;reused?:boolean}>(base,{method:'POST',body:JSON.stringify(input)}),
     save: (id: string, version: number, document: Document) => apiRequest<Workspace>(`${base}/${id}`,{method:'PUT',body:JSON.stringify({version,document})}),
-    action: (id: string, version: number, action: string, reason: string, selfConfirmed: boolean) => apiRequest<Workspace>(`${base}/${id}/action`,{method:'POST',body:JSON.stringify({version,action,reason,selfConfirmed})}),
+    action: (id: string, version: number, action: string, reason: string, selfConfirmed: boolean, transfer?: object) => apiRequest<Workspace>(`${base}/${id}/action`,{method:'POST',body:JSON.stringify({version,action,reason,selfConfirmed,transfer})}),
   }
 }
 export const stateNames: Record<string,string> = {NEW:'待评估',EVALUATING:'评估中',REVIEWING:'评估中',RETURNED:'待补充',REVIEW:'待审核',APPROVED:'已通过',REJECTED:'已淘汰',DRAFT:'待接手',PROJECT_REVIEW:'待立项审核',ACTIVE:'开发中',IN_PROGRESS:'开发中',FINAL_REVIEW:'待完成审核',PAUSED:'已暂停',COMPLETED:'已完成',VOID:'已终止'}
@@ -41,8 +41,12 @@ export async function uploadAttachment(kind:string,id:string,file:File){
  if(!response.ok){const e=await response.json().catch(()=>({}));throw new Error(e.message??'附件上传失败')}
  return response.json() as Promise<{id:string;name:string}>
 }
-export async function downloadAttachment(kind:string,id:string,file:LaunchAttachment){
- const response=await fetch(`${runtimeConfig.apiBaseUrl}/v1/launch/${kind}/${id}/attachments/${file.id}`,{headers:{Authorization:`Bearer ${getSessionToken()}`}})
+export async function readAttachment(kind:string,id:string,file:Pick<LaunchAttachment,'id'>,signal?:AbortSignal,thumbnail=false){
+ const endpoint=thumbnail&&kind==='CANDIDATE'?`/selection/workbench/${id}/pictures/${file.id}`:`/launch/${kind}/${id}/attachments/${file.id}`
+ const response=await fetch(`${runtimeConfig.apiBaseUrl}/v1${endpoint}`,{...(signal?{signal}:{}),headers:{Authorization:`Bearer ${getSessionToken()}`}})
  if(!response.ok)throw new Error('附件下载失败')
- const url=URL.createObjectURL(await response.blob()),a=document.createElement('a');a.href=url;a.download=file.name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)
+ return response.blob()
+}
+export async function downloadAttachment(kind:string,id:string,file:LaunchAttachment){
+ const url=URL.createObjectURL(await readAttachment(kind,id,file)),a=document.createElement('a');a.href=url;a.download=file.name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)
 }

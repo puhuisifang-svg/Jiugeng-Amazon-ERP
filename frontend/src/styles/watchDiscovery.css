@@ -1,0 +1,164 @@
+.watch-desk,.watch-review {
+  --watch-blue:#235cc5; --watch-teal:#08715d; --watch-text:#193555; --watch-muted:#627591;
+  --watch-line:#e2e9f2; --monitor-accent:var(--watch-blue);
+  font-variant-numeric:tabular-nums;
+}
+.watch-desk { container:watch / inline-size }
+:is(.watch-desk,.watch-review) :is(button,a,summary):focus-visible { outline:2px solid #5685e0; outline-offset:2px }
+:is(.watch-desk,.watch-review) button:disabled { opacity:.52; cursor:not-allowed }
+.watch-desk .watch-search { display:flex; gap:8px; align-items:center; flex:1 1 270px }
+.watch-desk .watch-search input:not([type=checkbox]) { flex:1; min-width:0; width:100% }
+.watch-desk .watch-status,.watch-desk .watch-market { font-size:12px; color:var(--watch-muted) }
+.watch-desk .watch-status { margin-right:auto }
+.watch-desk .watch-toolbar { padding:var(--ui-section-gap,8px) var(--ui-page-padding,12px); gap:8px }
+.watch-scopes,.watch-period { display:inline-flex; gap:2px; background:#eff3f8; padding:3px; border-radius:8px }
+.watch-desk .watch-scopes button,.watch-review .watch-period button {
+  color:#536a89; font-weight:550; font-size:13px; min-height:28px; padding:4px 10px; border-radius:6px; border:0; background:transparent
+}
+.watch-desk .watch-scopes b { margin-left:3px; font-size:13px }
+.watch-desk .watch-scopes button[aria-pressed=true],.watch-review .watch-period button[aria-pressed=true] {
+  color:#205abb; background:white; box-shadow:0 1px 4px #2746741e
+}
+:is(.watch-desk,.watch-review) .mw-table { border-collapse:separate; border-spacing:0; table-layout:fixed; width:100% }
+:is(.watch-desk,.watch-review) table.mw-table :is(td,th) {
+  padding:8px; min-width:0; white-space:normal; overflow-wrap:anywhere; vertical-align:middle; line-height:1.5
+}
+:is(.watch-desk,.watch-review) table.mw-table th { background:#f4f7fb; position:sticky; top:0; z-index:2; color:#526781; font-weight:600; font-size:12px }
+:is(.watch-desk,.watch-review) table.mw-table :is(th,td):first-child { width:37px; text-align:center }
+:is(.watch-desk,.watch-review) .mw-table small { color:var(--watch-muted); line-height:1.5; margin-top:3px; font-size:12px }
+:is(.watch-desk,.watch-review) table.mw-table tr.watch-checked td { background:#eff6ff }
+:is(.watch-desk,.watch-review) table.mw-table td:last-child { background-color:white }
+:is(.watch-desk,.watch-review) table.mw-table tr:hover td { background:#f6faff }
+:is(.watch-desk,.watch-review) table.mw-table :is(td,th):last-child { position:sticky; right:0; text-align:center }
+:is(.watch-desk,.watch-review) table.mw-table th:last-child { z-index:3 }
+:is(.watch-desk,.watch-review) table.mw-table td.mw-empty { position:static; padding:40px 8px; text-align:center }
+.watch-desk table.watch-stores { min-width:970px }
+.watch-desk .watch-stores th:nth-child(2) { width:52px }
+.watch-desk .watch-stores th:is(:nth-child(4),:nth-child(5)) { width:92px }
+.watch-desk .watch-stores th:nth-child(6) { width:145px }
+.watch-desk .watch-stores th:nth-child(7) { width:115px }
+.watch-desk .watch-stores th:nth-child(8) { width:17% }
+.watch-desk .watch-stores th:last-child { width:108px }
+.watch-desk .watch-stores td:nth-child(3) :is(a,span) { color:var(--watch-text); font-size:14px; font-weight:600; padding:0; white-space:normal; text-decoration:none }
+.watch-desk .watch-stores td:nth-child(3) a:hover,.watch-review .watch-products .mw-cell-product a:hover { text-decoration:underline; color:var(--watch-blue) }
+.watch-desk .watch-stores button.sort-button { padding:0; min-height:22px; font-size:12px; color:inherit }
+.watch-desk .watch-stores [aria-sort=descending] button,.watch-desk .watch-stores [aria-sort=ascending] button { color:var(--watch-blue) }
+.watch-desk .watch-stores button.mw-count-link { min-width:38px; padding:4px 8px; color:#74849a; text-decoration:none; border-radius:7px; font-size:15px; font-weight:650 }
+.watch-desk .watch-stores button.has-count { color:var(--watch-blue); background:#edf4ff }
+.watch-desk .watch-stores button.has-count.novel { color:var(--watch-teal); background:#e3f6ef }
+.watch-desk .watch-stores button.mw-count-link:hover { text-decoration:underline }
+.watch-desk .watch-stores button.mw-switch { min-height:20px; height:20px }
+.watch-desk .watch-stores td:last-child button:last-child:not(:only-child) { color:#6a7c95 }
+.watch-desk .watch-stores td:last-child button:last-child:not(:only-child):hover { color:#b52522 }
+.watch-review.store-detail { width:min(1320px,calc(100vw - 24px)); height:min(900px,calc(100dvh - 24px)); color:var(--watch-text) }
+.watch-review .store-detail-header { padding:12px 18px; border-bottom:0; background:white }
+.watch-review .store-identity h2 { font-size:17px; line-height:1.4; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden }
+.watch-review .store-identity h2 small { display:inline-block; margin-left:5px; font-weight:500; font-size:12px; color:var(--watch-muted) }
+.watch-review .store-avatar { flex-shrink:0; color:#375b9b; background:#edf3fc }
+.watch-review .store-subtitle { margin:2px 0 0; color:var(--watch-muted) }
+.watch-review .watch-last { font-size:12px; color:var(--watch-muted); margin-left:auto; white-space:nowrap }
+.watch-review .watch-last b { font-weight:500; margin-left:4px }
+.watch-review .store-overview { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:8px; padding:0 16px 8px; background:white }
+.watch-review .store-overview button {
+  display:flex; justify-content:space-between; align-items:center; gap:6px; padding:9px 13px;
+  border:1px solid transparent; background:#f4f7fb; border-radius:8px; color:var(--watch-text)
+}
+.watch-review .store-overview button span { color:#4a607d; font-weight:500; white-space:normal }
+.watch-review .store-overview button strong { font-size:20px; line-height:1.25 }
+.watch-review .store-overview [data-group=early] strong { color:var(--watch-teal) }
+.watch-review .store-overview [data-group=pending] strong { color:#9e6016 }
+.watch-review .store-overview button[aria-pressed=true], .watch-review .store-overview button:hover:enabled { background:#eef5ff; border-color:#b9cff3 }
+.watch-review .store-overview button[aria-pressed=true] span { color:var(--watch-blue); font-weight:600 }
+.watch-review .store-detail-tabs { gap:22px; padding:0 18px }
+.watch-review .store-detail-tabs button { font-size:13px; min-height:36px; font-weight:550; padding:8px 1px; box-shadow:none }
+.watch-review .store-detail-tabs button:last-child { margin-left:auto }
+.watch-review .store-body { padding:10px 16px 0 }
+.watch-review .store-settings-layout { padding-bottom:12px }
+.watch-review .store-product-filters { background:white; border:0; gap:8px; padding:0; align-items:center }
+.watch-review .store-product-filters .store-search { margin-left:auto }
+.watch-review .store-product-filters .store-search input { width:175px }
+.watch-review .store-product-filters select { width:170px }
+.watch-review .watch-period button { font-size:12px; padding:3px 9px; min-height:26px }
+.watch-review .store-product-actions { margin:4px 0; min-height:30px; gap:8px; font-size:12px; color:var(--watch-muted) }
+.watch-review .store-product-actions .mw-link { min-height:26px; padding:3px 5px; font-size:12px }
+.watch-review .store-product-actions .watch-picked { font-weight:600; color:var(--watch-blue) }
+.watch-review .store-product-actions button[aria-pressed] { margin-left:auto }
+.watch-review .watch-clear { background:#e6f6ef; border:0; color:var(--watch-teal); min-height:26px; font-size:12px }
+.watch-review .watch-batch { display:flex; align-items:center; flex-wrap:wrap; gap:6px }
+.watch-review .watch-batch button { font-size:12px; min-height:28px; padding:4px 8px }
+.watch-review .watch-rules { font-size:12px; padding:8px 12px; border-radius:6px; margin-bottom:6px; background:#f2f6fb; color:#475e7b }
+.watch-review .watch-rules p { margin:0; line-height:1.65 }
+.watch-review .table-viewport { border:1px solid var(--watch-line); border-radius:8px; overflow-anchor:none }
+.watch-review table.watch-products { min-width:845px }
+.watch-review .store-record-filters ~ .horizontal-table-viewport table.watch-products { min-width:1000px }
+.watch-review .watch-products th:nth-child(3) { width:15% }
+.watch-review .watch-products th:nth-child(4) { width:145px }
+.watch-review .watch-products th:nth-child(5) { width:145px }
+.watch-review .watch-products th:nth-child(6):not(:last-child) { width:160px }
+.watch-review .watch-products th:last-child { width:120px }
+.watch-review .watch-products .mw-cell-product { min-width:0; max-width:none; gap:12px }
+.watch-review .watch-products .mw-cell-product>div { min-width:0 }
+.watch-review .watch-products .mw-cell-product a { color:var(--watch-text); text-decoration:none; display:-webkit-box; white-space:normal; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; font-size:14px; line-height:1.45; font-weight:600 }
+.watch-review .watch-products .mw-cell-product small+small { color:#217166; font-size:11px }
+.watch-review .watch-signal span { display:inline-flex; background:#eef2f7; color:#526480; font-weight:600; font-size:12px; padding:3px 8px; border-radius:6px }
+.watch-review .watch-signal [data-tone=early] { color:#086b57; background:#e3f6ef }
+.watch-review .watch-signal [data-tone=watch] { color:#295aa5; background:#edf4ff }
+.watch-review .watch-signal [data-tone=verify] { color:#92580f; background:#fff3df }
+.watch-review .watch-products .store-price b { font-size:14px; color:var(--watch-text) }
+.watch-review .watch-products .store-rating { color:#a9640b; font-weight:600 }
+.watch-review .watch-close { font-size:13px; color:#475e7b; background:white; border:1px solid #d9e2ef; min-height:var(--ui-control-height,32px); padding:4px 12px; border-radius:6px }
+.watch-review .watch-close:hover { background:#f2f6fc }
+.watch-review .watch-check button.watch-verify { display:block; min-height:23px; font-size:12px; margin-top:2px; padding:0; border:0 }
+.watch-review table.watch-products .watch-evidence-row td:first-child { position:static; text-align:left; background:#f4f8ff; padding:10px 16px 10px 47px }
+.watch-review .watch-evidence { display:flex; gap:10px; align-items:center; justify-content:space-between; flex-wrap:wrap; font-size:12px }
+.watch-review .watch-evidence b { color:#254d83; font-size:13px }
+.watch-review .watch-evidence a { display:inline-block; margin-top:3px; color:var(--watch-blue); text-decoration:none }
+.watch-review .watch-mark { display:flex; flex-wrap:wrap; gap:4px }
+.watch-review .watch-mark .mw-link { background:white; border:1px solid #d3e1f5; padding:4px 9px; font-size:12px; min-height:28px; border-radius:5px }
+.watch-review .watch-mark .mw-link:hover:enabled { background:#e7effd }
+.watch-review .watch-mark .mw-link:last-child { color:#9d4a3b }
+.watch-review .watch-products .watch-row-actions button { border-radius:5px; border:0 }
+.watch-review .watch-products td.watch-dates { font-size:12px }
+.watch-review .watch-products td.watch-dates span { white-space:nowrap }
+
+.watch-review .watch-row-actions .watch-monitor-link { display:inline-block; color:var(--watch-teal); font-size:12px; text-decoration:none; font-weight:600; padding-block:4px }
+.watch-review .watch-row-actions .watch-monitor-link:hover { text-decoration:underline }
+.watch-review .watch-row-actions button { display:block; margin:auto; padding:3px 6px; font-size:12px; min-height:28px }
+.watch-review .watch-row-actions button:first-child { font-weight:550; background:#f0f5ff }
+.watch-review .watch-row-actions button:hover:enabled { background:#e3edff }
+@container watch (max-width:970px) {
+  .watch-desk .watch-toolbar { gap:5px }
+  .watch-desk .watch-status { flex:1 }
+}
+@media (max-width:1090px) {
+  .watch-review .store-record-filters ~ .horizontal-table-viewport table.watch-products { min-width:865px }
+  .watch-review table.watch-products :is(th,td) { padding-inline:6px }
+  .watch-review .watch-products th:nth-child(4) { width:120px }
+  .watch-review .watch-products th:nth-child(5) { width:127px }
+  .watch-review .watch-products th:nth-child(6):not(:last-child) { width:136px }
+  .watch-review .watch-products th:last-child { width:104px }
+  .watch-review .watch-products .mw-cell-product { gap:7px }
+  .watch-review .store-record-filters .date-picker { width:252px }
+  .watch-review .store-product-filters.store-record-filters .date-range-filter { flex:0 0 252px; max-width:252px }
+  .watch-review .store-record-filters .store-date-label { display:none }
+  .watch-review .store-record-filters { gap:6px }
+  .watch-review .store-product-filters .store-search input { width:134px }
+
+  .watch-review .store-overview button { padding:7px 8px }
+  .watch-review .store-overview strong { font-size:17px }
+  .watch-review .store-product-filters .store-search { margin-left:0 }
+  .watch-review .watch-period button { padding-inline:6px }
+}
+@media (max-width:945px) {
+  .watch-review .store-record-filters .watch-period { flex:0 0 auto }
+  .watch-review .store-product-filters.store-record-filters .date-range-filter { flex:1 0 48%; max-width:100% }
+}
+@media (max-width:760px) {
+  .watch-review .watch-last { display:none }
+  .watch-review .store-overview { display:flex; flex-wrap:nowrap; overflow-x:auto }
+  .watch-review .store-overview button { flex:0 0 auto }
+  .watch-review .store-body-products { overflow:auto }
+  .watch-review .store-body-products>.horizontal-table-viewport { flex:1 0 250px }
+  .watch-review .store-detail-tabs { gap:15px }
+  .watch-scopes { max-width:100%; overflow-x:auto }
+}

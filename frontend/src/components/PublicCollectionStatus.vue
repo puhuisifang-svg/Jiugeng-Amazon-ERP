@@ -33,7 +33,7 @@ onBeforeUnmount(() => clearInterval(timer))
 <template>
   <article class="panel compact-panel">
     <strong>亚马逊前台自动监控 · {{ enabled ? '已启用' : '未启用' }}</strong>
-    <p>{{ kind==='PRODUCT'?'产品监控优先使用 Apify；':'上新监控使用网页采集，不占用 Apify 额度；' }}添加后自动采集，后续按计划更新。未观测字段保留历史值；公开搜索未出现的商品不会据此判为下架。</p>
+    <p>{{ kind==='PRODUCT'?'产品监控优先使用 Apify；':'上新监控优先使用已启用的 Apify，缺项或失败时用鸥鹭补查，可能消耗查询额度。' }}添加后自动采集，后续按计划更新。未观测字段保留历史值；公开搜索未出现的商品不会据此判为下架。</p>
     <p
       v-if="error"
       role="alert"

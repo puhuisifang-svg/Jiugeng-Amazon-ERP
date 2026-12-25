@@ -51,6 +51,16 @@ describe('horizontal navigation shell', () => {
     await flushPromises()
     expect(router.currentRoute.value.path).toBe('/products')
   })
+  it('keeps the Oalur ERP quota under settings for administrators only', async () => {
+    const permissions = ref<string[] | null>(['selection.read','selection.write'])
+    const { wrapper } = await setup('/settings', permissions)
+    await wrapper.get('[data-domain="设置"]').trigger('click')
+    expect(wrapper.find('a[href="/system/oalur-quota"]').exists()).toBe(false)
+    permissions.value = ['system.users.manage']
+    await nextTick()
+    await wrapper.get('[data-domain="设置"]').trigger('click')
+    expect(wrapper.get('a[href="/system/oalur-quota"]').text()).toContain('鸥鹭额度设置')
+  })
   it('centers the measured panel, clamps viewport edges and repositions on resize', async () => {
     const { wrapper } = await setup()
     let left = 900
@@ -151,6 +161,17 @@ describe('horizontal navigation shell', () => {
     expect(wrapper.get('.mega-panel').text()).toContain('发货统计')
     allowed.value = ['dashboard.read']; await nextTick()
     expect(wrapper.find('[data-domain="发货"]').exists()).toBe(false)
+  })
+  it('keeps monitoring, candidates and sync ahead of selection research after permission filtering', async () => {
+    const allowed = ref<string[] | null>(null)
+    const { wrapper } = await setup('/selection/candidates', allowed)
+    await wrapper.get('[data-domain="选品"]').trigger('click')
+    const titles = () => wrapper.findAll('.mega-panel a').map(link => link.text())
+    expect(titles()).toEqual(['上新监控', '产品监控', '候选池', '鸥鹭同步', '搜产品', '潜力新品', '机会分析', '关键词研究'])
+    allowed.value = ['watch.read', 'selection.read']
+    await nextTick()
+    await wrapper.get('[data-domain="选品"]').trigger('click')
+    expect(titles()).toEqual(['上新监控', '候选池', '搜产品', '潜力新品', '机会分析', '关键词研究'])
   })
   it.each(['/product-monitoring', '/product-monitoring/example'])('groups monitoring under selection without granting other selection access: %s', async path => {
     const { wrapper, router } = await setup(path, ref(['monitoring.read']))

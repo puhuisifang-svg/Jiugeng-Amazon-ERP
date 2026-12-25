@@ -1,5 +1,7 @@
 package com.jiugeng.erp.collection;
 import static org.assertj.core.api.Assertions.*;
+import static org.mockito.Mockito.*;
+import com.jiugeng.erp.oalur.OalurStorefront;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Instant;
 import java.util.*;
@@ -14,6 +16,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 @SpringBootTest @ActiveProfiles("test")
 class CollectionServiceTest {
+    @org.springframework.test.context.bean.override.mockito.MockitoBean OalurStorefront market;
     @Autowired ApifyRuns apifyRuns;@Autowired CollectionService service;@Autowired JdbcTemplate jdbc;@Autowired SyntheticAdapter adapter;@Autowired ObjectMapper json;
     String store; boolean inventoryComplete=true;
     @TestConfiguration static class Config {@Bean SyntheticAdapter syntheticAdapter(){return new SyntheticAdapter();}}
@@ -46,18 +49,19 @@ class CollectionServiceTest {
         service.enqueue("STORE",store);assertThat(service.jobs()).hasSize(1);
         assertThat(service.schedules().get(0).provider()).isEqualTo("amazon-public-us");
     }
-    @Test void oldStoreApifySchedulesMoveToPublicAndFencePendingJobs() throws Exception {
-        adapter.source="amazon-public-us";service.enqueue("STORE",store);
+    @Test void pendingStoreKeepsItsProviderUntilNextRealStart() {
+        adapter.source="apify-amazon-us";service.enqueue("STORE",store);
         adapter.failure=new CollectionAdapter.CollectionPending();service.tick();
-        String oldJob=service.jobs().get(0).id();long version=service.schedules().get(0).version();
-        jdbc.update("UPDATE collection_schedule SET provider='apify-amazon-us'");
+        var old=service.jobs().getFirst();
+        adapter.source="amazon-public-us";service.enqueue("STORE",store);service.tick();
+        assertThat(service.schedules().getFirst().provider()).isEqualTo("apify-amazon-us");
+        assertThat(service.jobs()).containsExactly(old);
+        jdbc.update("UPDATE collection_job SET status='FAILED'");
         service.tick();
-        assertThat(service.schedules().get(0).provider()).isEqualTo("amazon-public-us");
-        assertThat(service.schedules().get(0).version()).isEqualTo(version+1);
-        assertThat(jdbc.queryForObject("SELECT status FROM collection_job WHERE id=?",String.class,oldJob)).isEqualTo("CANCELLED");
+        assertThat(service.schedules().getFirst().provider()).isEqualTo("apify-amazon-us");
+        service.enqueue("STORE",store);service.tick();
+        assertThat(service.schedules().getFirst().provider()).isEqualTo("amazon-public-us");
         assertThat(service.jobs()).hasSize(2);
-        assertThat(service.jobs()).extracting(CollectionService.Job::status).containsExactlyInAnyOrder("CANCELLED","RETRY");
-        service.tick();assertThat(service.jobs()).hasSize(2);
     }
     @Test void productJobsAreClaimedBeforeStoreBacklogAndReusePendingRun() {
         String product=UUID.randomUUID().toString(),asin="T"+UUID.randomUUID().toString().replace("-", "").substring(0,9).toUpperCase();
@@ -73,21 +77,144 @@ class CollectionServiceTest {
         jdbc.update("UPDATE collection_job SET available_at=TIMESTAMP '2000-01-01 00:00:00' WHERE id=?",job.id());
         service.tick();assertThat(seen).containsExactly("PRODUCT","PRODUCT");assertThat(service.jobs()).hasSize(2);
     }
-    @Test void enabledPublicProductScheduleMigratesToApifyWithoutMigratingStores() {
+    @Test void enabledSchedulesPreferApifyAtDueTimeAndProductsHavePriority() {
         String product=UUID.randomUUID().toString(),asin="T"+UUID.randomUUID().toString().replace("-", "").substring(0,9).toUpperCase();
         jdbc.update("INSERT INTO monitor_target(id,marketplace,asin,tags_json,remark) VALUES(?,'US',?,'[]','')",product,asin);
         adapter.source="amazon-public-us";service.enqueue("PRODUCT",product);service.enqueue("STORE",store);
         adapter.source="apify-amazon-us";adapter.failure=new CollectionAdapter.CollectionPending();service.tick();
         assertThat(service.schedules().stream().filter(s->s.kind().equals("PRODUCT")).findFirst().orElseThrow().provider()).isEqualTo("apify-amazon-us");
-        assertThat(service.schedules().stream().filter(s->s.kind().equals("STORE")).findFirst().orElseThrow().provider()).isEqualTo("amazon-public-us");
-        assertThat(service.jobs()).hasSize(1);assertThat(service.jobs().get(0).attempts()).isZero();
-        service.enqueue("PRODUCT",product);service.tick();assertThat(service.jobs()).hasSize(1);
+        assertThat(service.schedules().stream().filter(s->s.kind().equals("STORE")).findFirst().orElseThrow().provider()).isEqualTo("apify-amazon-us");
+        assertThat(service.jobs()).hasSize(2);assertThat(service.jobs().get(0).attempts()).isZero();
+        service.enqueue("PRODUCT",product);service.tick();assertThat(service.jobs()).hasSize(2);
     }
-    @Test void pausedSchedulesStayPausedAndApifyCannotBeExplicitlySelectedForStores() {
+    @Test void pausedSchedulesStayPausedAndUnapprovedApifyCannotBeSelected() {
         adapter.source="amazon-public-us";service.configure("STORE",store,adapter.source,false,null);
         jdbc.update("UPDATE collection_schedule SET provider='apify-amazon-us'");service.tick();
         assertThat(service.schedules().get(0).enabled()).isFalse();assertThat(service.jobs()).isEmpty();
         assertThatThrownBy(()->service.configure("STORE",store,"apify-amazon-us",true,null)).isInstanceOf(ResponseStatusException.class);
+    }
+    @Test void storeUsesVerifiedSellerWindowOnTerminalFailureAndNeverDuplicatesAnEvent() throws Exception {
+        adapter.source="apify-amazon-us";service.enqueue("STORE",store);
+        observe("2026-10-20T12:00:00Z",true,"B0AUTO0001","B0AUTO0002");
+        assertThat(count("watch_new_product_event")).isZero();
+        var rows=List.of(json.readTree("{\"asin\":\"B0AUTO0001\",\"title\":\"Other\"}"),
+            json.readTree("{\"asin\":\"B0AUTO0003\",\"title\":\"Found\",\"price\":25}"));
+        when(market.seller(store)).thenReturn(new OalurStorefront.Window(Instant.parse("2026-10-21T12:00:00Z"),rows,""));
+        adapter.failure=new CollectionAdapter.CollectionFailure("Apify未返回商品",false,0);
+        service.enqueue("STORE",store);service.tick();
+        assertThat(service.jobs()).anySatisfy(j->{assertThat(j.status()).isEqualTo("PARTIAL");assertThat(j.reason()).contains("鸥鹭","Apify未返回商品");});
+        assertThat(count("watch_new_product_event")).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT asin FROM watch_new_product_event WHERE store_id=?",String.class,store)).isEqualTo("B0AUTO0003");
+        assertThat(jdbc.queryForObject("SELECT coverage_json FROM watch_run WHERE store_id=? AND adapter_name='oalur-us'",String.class,store)).contains("\"inventoryComplete\":false");
+        service.enqueue("STORE",store);service.tick();
+        assertThat(count("watch_run")).isEqualTo(2);
+        adapter.failure=null;observe("2026-10-22T12:00:00Z",true,"B0AUTO0003");
+        assertThat(count("watch_new_product_event")).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT SUM(missing_count) FROM watch_presence WHERE store_id=?",Integer.class,store)).isZero();
+    }
+    @Test void transientStoreFailureWaitsForRetriesAndNoMatchCannotChangeBaseline(){
+        adapter.source="apify-amazon-us";service.enqueue("STORE",store);
+        adapter.failure=new CollectionAdapter.CollectionFailure("Apify连接失败",true,0);
+        service.tick();verifyNoInteractions(market);
+        jdbc.update("UPDATE collection_job SET attempts=3,available_at=TIMESTAMP '2000-01-01 00:00:00'");
+        when(market.seller(store)).thenReturn(new OalurStorefront.Window(null,List.of(),"归属不明"));
+        service.tick();verify(market).seller(store);
+        assertThat(service.jobs().getFirst().status()).isEqualTo("FAILED");
+        assertThat(service.jobs().getFirst().reason()).contains("归属不明","Apify");
+        assertThat(count("watch_auto_baseline")).isZero();
+    }
+    @Test void storeFallbackIsFencedByPauseAndDoesNotLaunchForPendingApify()throws Exception{
+        adapter.source="apify-amazon-us";service.enqueue("STORE",store);
+        adapter.failure=new CollectionAdapter.CollectionPending();service.tick();verifyNoInteractions(market);
+        jdbc.update("UPDATE collection_job SET available_at=TIMESTAMP '2000-01-01 00:00:00'");
+        adapter.failure=new CollectionAdapter.CollectionFailure("Apify采集失败",false,0);
+        when(market.seller(store)).thenAnswer(inv->{
+            jdbc.update("UPDATE watch_store SET version=version+1,status='DISABLED' WHERE id=?",store);
+            return new OalurStorefront.Window(Instant.now(),List.of(json.readTree("{\"asin\":\"B0AUTO0003\"}")),"");
+        });
+        service.tick();assertThat(service.jobs().getFirst().status()).isEqualTo("CANCELLED");
+        assertThat(count("watch_run")).isZero();
+    }
+    @Test void storeSupplementIsBoundedAndASecondaryErrorCannotEraseApify()throws Exception{
+        adapter.source="apify-amazon-us";service.enqueue("STORE",store);
+        when(market.seller(store)).thenReturn(new OalurStorefront.Window(null,List.of(),"暂无数据"));
+        observe("2026-10-20T12:00:00Z",true,"B0AUTO0001","B0AUTO0002","B0AUTO0003","B0AUTO0004");
+        verify(market).seller(store);
+        verify(market,times(1)).detail(anyString(),eq(true));
+        verify(market,times(1)).archive("B0AUTO0001");
+        when(market.seller(store)).thenThrow(new IllegalStateException("private failure"));
+        observe("2026-10-21T12:00:00Z",true,"B0AUTO0001","B0AUTO0005");
+        assertThat(service.jobs()).allSatisfy(j->{
+            assertThat(j.status()).isEqualTo("SUCCEEDED");assertThat(j.reason()).doesNotContain("private failure");
+        });
+        assertThat(count("watch_presence")).isEqualTo(5);
+        assertThat(count("watch_new_product_event")).isEqualTo(1);
+    }
+    @Test void completeOrCachedProductsDoNotIssueAnySecondaryQuery()throws Exception{
+        adapter.source="apify-amazon-us";service.enqueue("STORE",store);
+        var fields=json.createObjectNode().put("pageCount",1).put("itemCount",1);
+        var p=fields.putArray("products").addObject().put("asin","B0AUTO0001").put("title","Primary")
+            .put("imageUrl","https://example.com/a.jpg").put("price",0).put("rating","4.5");
+        adapter.result=new CollectionAdapter.Observation(Instant.parse("2026-10-21T12:00:00Z"),"COMPLETE",true,fields);
+        service.tick();verifyNoInteractions(market);
+        p.remove("rating");
+        when(market.local(any())).thenReturn(Map.of("B0AUTO0001",json.readTree("{\"rating\":4.9,\"price\":99}")));
+        adapter.result=new CollectionAdapter.Observation(Instant.parse("2026-10-22T12:00:00Z"),"COMPLETE",true,fields);
+        service.enqueue("STORE",store);service.tick();
+        verify(market,never()).seller(anyString());verify(market,never()).detail(anyString(),anyBoolean());
+        assertThat(jdbc.queryForObject("SELECT price FROM watch_presence WHERE store_id=?",java.math.BigDecimal.class,store)).isEqualByComparingTo("0");
+        assertThat(jdbc.queryForObject("SELECT rating FROM watch_presence WHERE store_id=?",String.class,store)).isEqualTo("4.5");
+    }
+    @Test void zeroRatingsAreKnownAndDoNotTriggerLookupOrEraseARealPrice(){
+        adapter.source="apify-amazon-us";service.enqueue("STORE",store);
+        var fields=json.createObjectNode().put("pageCount",1).put("itemCount",1);
+        fields.putArray("products").addObject().put("asin","B0AUTO0001").put("title","Primary")
+            .put("imageUrl","https://example.com/a.jpg").put("price",0).put("ratingCount",0);
+        adapter.result=new CollectionAdapter.Observation(Instant.now(),"COMPLETE",true,fields);
+        service.tick();verifyNoInteractions(market);
+        assertThat(jdbc.queryForObject("SELECT rating_count FROM watch_presence WHERE store_id=?",Integer.class,store)).isZero();
+        assertThat(jdbc.queryForObject("SELECT rating FROM watch_presence WHERE store_id=?",String.class,store)).isNull();
+    }
+    @Test void singleMissingImageInStoreStillLooksForOtherVerifiedListingsAndStaysWithinBudget(){
+        adapter.source="apify-amazon-us";service.enqueue("STORE",store);
+        var fields=json.createObjectNode().put("pageCount",1).put("itemCount",2);
+        var products=fields.putArray("products");
+        products.addObject().put("asin","B0AUTO0001").put("title","Primary").put("price",10).put("ratingCount",0);
+        products.addObject().put("asin","B0AUTO0002").put("title","Primary other").put("imageUrl","https://example.com/b.jpg")
+            .put("price",25).put("ratingCount",0);
+        var extra=json.createObjectNode().put("site","US").put("buyBoxSellerId",store).put("asin","B0AUTO0003").put("title","Additional");
+        when(market.seller(store)).thenReturn(new OalurStorefront.Window(Instant.now(),List.of(extra),""));
+        adapter.result=new CollectionAdapter.Observation(Instant.now(),"COMPLETE",true,fields);
+        service.tick();
+        verify(market).seller(store);
+        verify(market).detail("B0AUTO0001",true);verify(market).archive("B0AUTO0001");
+        verify(market,never()).detail(anyString(),eq(false));
+        assertThat(count("watch_presence")).isEqualTo(3);
+        assertThat(count("watch_new_product_event")).isZero();
+        assertThat(service.jobs().getFirst().reason()).contains("另匹配同店 1 件","仍有 1 件缺项");
+    }
+    @Test void sameSellerOnlyAddsDistinctProductsToTheFirstInventoryWithoutCreatingEvents() throws Exception {
+        adapter.source="apify-amazon-us";service.enqueue("STORE",store);
+        var one=json.createObjectNode().put("site","US").put("buyBoxSellerId",store).put("asin","B0AUTO0001").put("title","Duplicate");
+        var extra=one.deepCopy().put("asin","B0AUTO0003").put("title","Additional");
+        var foreign=one.deepCopy().put("asin","B0AUTO0004").put("buyBoxSellerId","another");
+        when(market.seller(store)).thenReturn(new OalurStorefront.Window(Instant.parse("2026-10-21T12:01:00Z"),List.of(one,extra,extra,foreign),""));
+        observe("2026-10-21T12:00:00Z",true,"B0AUTO0001","B0AUTO0002");
+        assertThat(count("watch_run")).isEqualTo(1);
+        assertThat(count("watch_presence")).isEqualTo(3);
+        assertThat(count("watch_new_product_event")).isZero();
+        assertThat(jdbc.queryForObject("SELECT asin FROM watch_presence WHERE store_id=? AND provider='oalur-us'",String.class,store)).isEqualTo("B0AUTO0003");
+        assertThat(jdbc.queryForObject("SELECT coverage_json FROM watch_run WHERE store_id=?",String.class,store)).contains("\"oalurOtherMatches\":1");
+        observe("2026-10-22T12:00:00Z",true,"B0AUTO0001","B0AUTO0002","B0AUTO0003");
+        assertThat(count("watch_new_product_event")).isZero();
+        assertThat(count("watch_run")).isEqualTo(2);
+    }
+    @Test void cachedNoDataDoesNotStarveTheNextAsin() throws Exception {
+        adapter.source="apify-amazon-us";service.enqueue("STORE",store);
+        when(market.attempts(any())).thenReturn(Map.of("B0AUTO0001",Set.of("PROFILE","ARCHIVE"),"B0AUTO0002",Set.of("PROFILE","ARCHIVE")));
+        observe("2026-10-21T12:00:00Z",true,"B0AUTO0001","B0AUTO0002","B0AUTO0003");
+        verify(market).detail("B0AUTO0003",true);verify(market).archive("B0AUTO0003");
+        verify(market,times(1)).detail(anyString(),anyBoolean());
     }
     @Test void apifyRunReservationSurvivesRetryAndLimitsDailyExposure() {
         jdbc.update("DELETE FROM collection_external_run");

@@ -4,11 +4,73 @@ const api=vi.hoisted(()=>({list:vi.fn(),get:vi.fn(),export:vi.fn(),remove:vi.fn(
 vi.mock('@/api/customsDocuments',()=>({customsDocumentsApi:api}))
 vi.mock('@/state/session',()=>({session:{canAccess:api.canAccess}}))
 vi.mock('@/state/uiConfirmation',()=>({confirmAction:api.confirm}))
-vi.mock('@/components/CustomsDocumentEditor.vue',()=>({default:{template:'<div />'}}))
+vi.mock('@/components/CustomsDocumentEditor.vue',()=>({default:{
+  name:'EditorStub',props:['document','writable','copy','exportable'],emits:['close'],template:'<div />',
+}}))
 import View from './CustomsDocumentsView.vue'
 const row={id:'syn',documentNo:'SYN-DELETE',status:'VOID',seller:'Synthetic',buyer:'',destination:'',itemCount:1,version:4,createdAt:'2026-10-01T00:00:00Z',screenshotUploaded:true,invoiceUploaded:false,updatedAt:'2026-11-04T00:00:00Z'}
 beforeEach(()=>{vi.clearAllMocks();api.canAccess.mockReturnValue(true);api.confirm.mockResolvedValue(true);api.remove.mockResolvedValue(undefined);api.list.mockResolvedValue({items:[row],totalCount:1})})
 const removeButton=(w:ReturnType<typeof mount>)=>w.findAll('tbody button').find(b=>b.text()==='删除')!
+describe('报关单据打开模式', () => {
+  const draft = { ...row, status: 'DRAFT', fileStatus: 'PENDING_FILES' }
+  const document = { ...draft, fields: {}, items: [] }
+  beforeEach(() => {
+    api.list.mockResolvedValue({ items: [draft], totalCount: 1 })
+    api.get.mockResolvedValue(document)
+  })
+
+  it('有写权限时单号和详情仍只读，编辑、复制和新建分开处理', async () => {
+    const w = mount(View)
+    await flushPromises()
+    for (const [label, writable, copy] of [
+      [row.documentNo, false, false], ['编辑', true, false], ['详情', false, false],
+      ['复制', true, true], ['新建报关单据', true, false], ['详情', false, false],
+    ] as const) {
+      await w.findAll('button').find(b => b.text() === label)!.trigger('click')
+      await flushPromises()
+      const editor = w.getComponent({ name: 'EditorStub' })
+      expect(editor.props()).toMatchObject({
+        document: label === '新建报关单据' ? undefined : document, writable, copy, exportable: true,
+      })
+      editor.vm.$emit('close')
+      await flushPromises()
+    }
+    expect(api.get).toHaveBeenCalledTimes(5)
+    w.unmount()
+  })
+
+  it.each([
+    [draft, false], [row, true], [{ ...draft, fileStatus: 'COMPLETED' }, true],
+  ] as const)('无写权限或单据锁定时隐藏编辑并允许查看 %o', async (record, canWrite) => {
+    api.list.mockResolvedValue({ items: [record], totalCount: 1 })
+    api.get.mockResolvedValue({ ...document, ...record })
+    api.canAccess.mockImplementation((permissions: string[]) => canWrite || !permissions.includes('products.write'))
+    const w = mount(View)
+    await flushPromises()
+    const actions = w.findAll('tbody button')
+    expect(actions.some(b => b.text() === '编辑')).toBe(false)
+    await actions.find(b => b.text() === '详情')!.trigger('click')
+    await flushPromises()
+    expect(w.getComponent({ name: 'EditorStub' }).props()).toMatchObject({ writable: false, copy: false })
+    w.unmount()
+  })
+
+  it('详情读取失败时不重新打开上一次的编辑窗口', async () => {
+    const w = mount(View)
+    await flushPromises()
+    await w.findAll('tbody button').find(b => b.text() === '编辑')!.trigger('click')
+    await flushPromises()
+    w.getComponent({ name: 'EditorStub' }).vm.$emit('close')
+    await flushPromises()
+    api.get.mockRejectedValueOnce(new Error('读取失败'))
+    await w.findAll('tbody button').find(b => b.text() === row.documentNo)!.trigger('click')
+    await flushPromises()
+    expect(w.get('[role="alert"]').text()).toContain('读取失败')
+    expect(w.findComponent({ name: 'EditorStub' }).exists()).toBe(false)
+    w.unmount()
+  })
+})
+
 describe('报关单据删除',()=>{
  it('shows category status and creation time instead of the later update time',async()=>{const w=mount(View);await flushPromises();expect(w.get('thead').text()).toContain('创建时间');expect(w.get('tbody').text()).toContain('2026-10-01');expect(w.get('tbody').text()).not.toContain('2026-11-04');expect(w.get('.customs-file-badge.uploaded').text()).toContain('申报订单截图');expect(w.get('.customs-file-badge.pending').text()).toContain('发票');w.unmount()})
  it('confirms deletion and removes the row after success',async()=>{

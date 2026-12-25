@@ -41,19 +41,36 @@ describe('DashboardView in formal mode', () => {
     } finally { wrapper.unmount() }
   })
 
-  it('links approved development rows and production management', async () => {
+  it('only presents issued sample work on the factory tab, retaining purchasing and shipment controls', async () => {
     vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })))
     const base = { totalCount: 0, truncated: false, businessDate: '2026-10-29', generatedAt: '', items: [] }
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce({ ok:true, json:async()=>base }).mockResolvedValueOnce({ ok:true, json:async()=>base }).mockResolvedValueOnce({ ok:true, json:async()=>({...base,totalCount:1,items:[
-      {id:'dev-1',developmentId:'dev-1',productName:'联动项目',number:'ND-1',owner:'开发负责人',developmentState:'ACTIVE',stage:2,expectedCompletionDate:null,expectedQuantity:null},
-    ]}) }))
+    const order = {id:'sample-1',developmentId:'dev-1',productName:'合成项目 · 黑色',number:'第 1 轮 · 图纸 V3',owner:'开发负责人',remark:'待开始'}
+    const bundle = {
+      project: { id:'dev-1', title:'合成项目', state:'ACTIVE', revision: 3 }, files: [], owner: order.owner,
+      records: [
+        {id:'d3',kind:'DESIGN',state:'CONFIRMED',document:{description:'正面包边'}},
+        {id:order.id,kind:'SAMPLE',state:'SENT',document:{factoryOrder:true,styleName:'黑色',round:1,designVersion:3,designId:'d3',previewIds:['image-1']}},
+      ],
+    }
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce({ ok:true, json:async()=>base })
+      .mockResolvedValueOnce({ ok:true, json:async()=>base })
+      .mockResolvedValueOnce({ ok:true, json:async()=>({...base,totalCount:1,items:[order]}) })
+      .mockResolvedValueOnce({ ok:true, json:async()=>bundle }))
     const { default: DashboardView } = await import('./DashboardView.vue')
-    const wrapper=mount(DashboardView);await flushPromises()
+    const wrapper=mount(DashboardView, {global:{stubs:{DevelopmentImage:true,SamplingDrawing:true}}})
+    await flushPromises()
     expect(wrapper.get('#tab-pending-purchases').text()).toContain('采购待接收 1')
-    await wrapper.get('#tab-pending-products').trigger('click');await flushPromises()
-    expect(wrapper.text()).toContain('新品待开发 1');expect(wrapper.text()).toContain('开发负责人');expect(wrapper.text()).toContain('定型交接');expect(wrapper.text()).toContain('待安排');expect(wrapper.text()).not.toContain('历史手工待办');expect(wrapper.text()).not.toContain('0 套');expect(wrapper.find('.overdue-badge').exists()).toBe(false)
-    const destinations=wrapper.findAllComponents({name:'RouterLink'}).map(link=>link.props('to'))
-    expect(destinations).toContain('/product-development/dev-1');expect(destinations).toContain('/product-development');wrapper.unmount()
+    await wrapper.get('#tab-pending-products').trigger('click')
+    await flushPromises()
+    for (const term of ['新品待开发 1','开发负责人','合成项目','黑色','开始打样','正面包边','圈图提问','图纸 V3']) {
+      expect(wrapper.text()).toContain(term)
+    }
+    for (const term of ['定型交接','历史手工待办','0 套','新品待开发管理']) expect(wrapper.text()).not.toContain(term)
+    expect(wrapper.get('.factory-summary strong').text()).toBe('合成项目')
+    expect(wrapper.get('.factory-summary .factory-style').text()).toBe('黑色')
+    expect(wrapper.find('.overdue-badge').exists()).toBe(false)
+    wrapper.unmount()
   })
 
   it('loads three worklists, shows full totals, SET quantities as 套, and truncated guidance', async () => {

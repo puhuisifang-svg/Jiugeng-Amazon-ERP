@@ -4,6 +4,7 @@ import SamplesView from './SamplesView.vue'
 import { catalogApi } from '@/api/catalog'
 import { ApiError } from '@/api/client'
 const h=vi.hoisted(()=>({capabilities:vi.fn(),locations:vi.fn(),duplicates:vi.fn(),detail:vi.fn(),history:vi.fn(),selection:vi.fn(),restore:vi.fn(),export:vi.fn(),parents:vi.fn(),upload:vi.fn(),list:vi.fn(),create:vi.fn(),update:vi.fn(),remove:vi.fn(),skus:vi.fn(),confirm:vi.fn(),write:true}))
+vi.mock('@/api/developmentHandover',()=>({getPendingHandovers:async()=>[],registerHandover:vi.fn()}))
 vi.mock('@/api/catalog',()=>({catalogApi:{uploadImage:h.upload,externalImageBlob:vi.fn()}}))
 vi.mock('@/api/samples',async importOriginal=>({...await importOriginal<typeof import('@/api/samples')>(),samplesApi:h}))
 vi.mock('@/api/domain',()=>({domainApi:{skus:h.skus}}))

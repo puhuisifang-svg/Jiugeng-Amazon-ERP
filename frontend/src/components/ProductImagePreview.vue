@@ -3,7 +3,7 @@ import AuthenticatedCatalogImage from '@/components/AuthenticatedCatalogImage.vu
 import ImagePreviewDialog from './ImagePreviewDialog.vue'
 import { ref } from 'vue'
 defineOptions({inheritAttrs:false})
-defineProps<{ src:string; alt?:string }>()
+defineProps<{ src:string; fallbackUrl?:string|undefined; alt?:string }>()
 const preview=ref(false),trigger=ref<HTMLButtonElement>(),failed=ref(false)
 function open(){trigger.value?.focus({preventScroll:true});failed.value=false;preview.value=true}
 function close(){preview.value=false}
@@ -19,6 +19,7 @@ function close(){preview.value=false}
   >
     <AuthenticatedCatalogImage
       :image-url="src"
+      :fallback-url="fallbackUrl"
       :alt="alt || '商品主图'"
     />
   </button>
@@ -38,6 +39,7 @@ function close(){preview.value=false}
       v-else
       variant="original"
       :image-url="src"
+      :fallback-url="fallbackUrl"
       :alt="alt || '商品大图'"
       @error="failed=true"
     />

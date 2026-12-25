@@ -27,6 +27,11 @@ class MonitoringController {
         return service.list(q, searchBy, status, owner, tag, followed, page, size, actor.userId());
     }
     @PostMapping @PreAuthorize("hasAuthority('monitoring.write')") List<RowResult> create(@RequestBody CreateInput input, @AuthenticationPrincipal AuthenticatedActor actor) { var result=service.create(input, actor);result.stream().filter(r->r.id()!=null&&r.status().equals("CREATED")).forEach(r->collection.enqueue("PRODUCT",r.id()));return result; }
+    @PostMapping("/from-market")
+    @PreAuthorize("hasAuthority('monitoring.write') and hasAuthority('selection.read')")
+    List<RowResult> fromMarket(@RequestBody CreateInput input,@AuthenticationPrincipal AuthenticatedActor actor){
+        return service.create(input,actor);
+    }
     @PostMapping("/{id}/collect") @PreAuthorize("hasAuthority('monitoring.collect')") void collect(@PathVariable String id){collection.enqueue("PRODUCT",id);}
     @PostMapping("/batch") @PreAuthorize("(#input.action() == 'REMOVE' and hasAuthority('monitoring.remove')) or (#input.action() != 'REMOVE' and hasAuthority('monitoring.write'))") List<RowResult> batch(@RequestBody BatchInput input, @AuthenticationPrincipal AuthenticatedActor actor) { var result=service.batch(input, actor);if("ENABLE".equals(input.action()))result.stream().filter(r->r.status().equals("UPDATED")).forEach(r->collection.enqueue("PRODUCT",r.id()));return result; }
     @GetMapping("/preferences") Preferences preferences(@AuthenticationPrincipal AuthenticatedActor actor) { return service.preferences(actor.userId()); }

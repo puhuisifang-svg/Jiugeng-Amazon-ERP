@@ -1,9 +1,9 @@
 import {apiRequest,getSessionToken} from './client'
 import {runtimeConfig} from '@/config/runtime'
 import {createRequestId} from '@/utils/requestId'
-export interface Style {id:string;name:string}
+export interface Style {id:string;name:string;color?:string;width?:string;height?:string;size?:string}
 export interface Requirement {id:string;name:string;value?:string;required?:boolean}
-export interface ProjectDocument {sourceSnapshot?:string;sourceCandidateId?:string;sourceTransferNote?:string;goal?:string;market?:string;category?:string;endDate?:string;sourceUrl?:string;asin?:string;coverId?:string;finalSamples?:Record<string,string>;styles:Style[];requirements:Requirement[];specifications:Requirement[]}
+export interface ProjectDocument {styleDesignIds?:Record<string,string>;idea?:string;target?:string;sourceKind?:string;analysis?:Record<string,string>;analysisOrigins?:Record<string,string>;sourceSnapshot?:string;sourceCandidateId?:string;sourceTransferNote?:string;goal?:string;market?:string;category?:string;endDate?:string;sourceUrl?:string;asin?:string;coverId?:string;finalSamples?:Record<string,string>;styles:Style[];requirements:Requirement[];specifications:Requirement[]}
 export interface Project {id:string;title:string;ownerId:string;state:string;stage:string;revision:number;document:ProjectDocument;updatedAt:string}
 export interface DevFile {id:string;name:string;category:string;styleId?:string;mediaType:string;sizeBytes:number;previewId?:string;sortOrder:number;sha256:string}
 export interface SampleResult {styleId:string;photoIds:string[];conclusion:string;evidence:string;reason:string;final:boolean;checks?:{requirementId:string;result:string;note:string}[]}
@@ -29,9 +29,9 @@ export async function devBlob(path:string,signal?:AbortSignal){const response=aw
 export async function devDownload(path:string,name:string){const blob=await devBlob(path),url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}
 interface UploadState {id:string;offset:number;state:string}
 export async function uploadDevelopmentFile(project:string,file:File,category:string,styleId:string,progress:(n:number)=>void){
- const key=`jg.development.upload:${project}:${file.name}:${file.size}:${file.lastModified}`;let id=localStorage.getItem(key)||createRequestId();localStorage.setItem(key,id)
+ const key=`jg.development.upload:${project}:${category}:${styleId}:${file.name}:${file.size}:${file.lastModified}`;let id=localStorage.getItem(key)||createRequestId();localStorage.setItem(key,id)
  let state=await apiRequest<UploadState>(`${base}/${project}/uploads`,{method:'POST',body:JSON.stringify({id,name:file.name,size:file.size,category,styleId})})
  if(['EXPIRED','REMOVED'].includes(state.state)){id=createRequestId();localStorage.setItem(key,id);state=await apiRequest<UploadState>(`${base}/${project}/uploads`,{method:'POST',body:JSON.stringify({id,name:file.name,size:file.size,category,styleId})})}
  while(state.state==='UPLOADING'&&state.offset<file.size){const offset=state.offset,body=file.slice(offset,offset+4*1024*1024);const response=await fetch(`${runtimeConfig.apiBaseUrl}${base}/${project}/uploads/${id}?offset=${offset}`,{method:'PUT',headers:{Authorization:`Bearer ${getSessionToken()}`,'Content-Type':'application/octet-stream'},body});if(!response.ok){const e=await response.json().catch(()=>({}));throw new Error(e.message||'上传中断，点击重试继续')}state=await response.json() as UploadState;progress(Math.round(state.offset/file.size*100))}
- await apiRequest(`${base}/${project}/uploads/${id}/complete`,{method:'POST'});localStorage.removeItem(key);progress(100)
+ await apiRequest(`${base}/${project}/uploads/${id}/complete`,{method:'POST'});localStorage.removeItem(key);progress(100);return id
 }

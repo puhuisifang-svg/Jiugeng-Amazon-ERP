@@ -1,3 +1,151 @@
+## ERP-163 至 ERP-171 发布前检查（2026-12-25）
+
+- [本轮统一验证](../08-project-management/STATUS_REPORT.md)涵盖下方 ERP-163 至 ERP-171 的本地记录。生产基线至目标新增 V119–V130，已有记录的环境须先备份数据库及文件，再核对完整 130 项迁移集合。不要将开发机的凭据、密钥文件、额度记录和服务配置打包发布。
+- [鸥鹭缓存](../../deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/java/com/jiugeng/erp/oalur/OalurPool.java)在正常启用 Flyway 的环境于迁移后执行历史商品与关键词回填。仅做配置验证且显式关闭迁移时不运行回填。生产单独核对 `erp.oalur.key-file` 文件可读、32 字节且权限仅限所有者。无密钥可启动 ERP，但无法新增绑定，部署成功不代表账号已连接。开发机上使用的 [Codex 连接器](../../scripts/codex/README.md)配对也独立于生产部署。
+
+## ERP-171 报关单查看和编辑（2026-12-25，本地）
+
+- [报关管理](../../frontend/src/views/CustomsDocumentsView.vue)按单号、详情均以只读模式打开。修改原单须点「编辑」，要求 `products.write` 且单据未作废、文件未完成。新建和复制有独立模式，导出仍按 `products.export` 和原有单据条件判断。
+- [单据弹窗](../../frontend/src/components/CustomsDocumentEditor.vue)还会核对最新单据的作废和完成状态。只读时展示单据保存的发货人，商品明细可查看。复核入口相互切换时运行[报关冒烟测试](../../frontend/e2e/customer-customs-picker.smoke.ts)中的 `customs validation`。
+
+## ERP-170 上新监控的跟踪建议（2026-12-25，本地）
+
+- [店铺列表](../../frontend/src/views/WatchStoresView.vue)继续分开读取店铺和北京时间今日汇总。快捷筛选统计匹配店铺数，行内数字为该店发现记录数。今日新品、今日上架数字分别进入当天的新品记录和上架记录。普通详情优先最近 7 个北京日期的上架记录，无记录则显示在线产品。
+- [详情](../../frontend/src/components/WatchStoreDetail.vue)只读取当前店铺和事件。[判断逻辑](../../frontend/src/composables/watchDiscovery.ts)按 ASIN 关联商品，按事件分别计算。近 7 天优先跟踪要求监控中、候选或确认新品、近 7 天发现、美国西部日期距首次可用 0–14 天、近 48 小时观测到且没有连续多次未见。近 7 天待核实按有效 PENDING 统计。疑似新品仍计入今日新品。日期补采不改变首次发现日。与服务端数量不符时先查时区及人工覆盖状态。
+- 补采检查店铺启用和采集权限，人工标记沿用版本和写权限。添加产品监控校验监控写权限，按返回 ID 和读权限显示链接。转候选要求商品快照、店铺读权限及选品写权限。不从其他模块批量请求未纳入范围的商品，未改变采集、计费和定时任务。
+
+## ERP-169 产品监控的选品判断（2026-12-25，本地）
+
+- [监控列表](../../frontend/src/views/ProductMonitoringView.vue)保留服务端分页。本页优先排序、详情上一款和下一款、返回滚动位置只在当前页面上下文生效。单款加入候选与列表批量加入共用原接口及写权限。直接打开详情链接没有本页顺序。
+- [列表和详情的初筛逻辑](../../frontend/src/components/oalur/monitorInsight.ts)在 [monitorMarket](../../frontend/src/components/oalur/monitorMarket.ts) 合并后执行。手填销量含零优先，未填采用有效鸥鹭 API 销量。父体估算及购买下限只作参考。按字段时间和过期标记检查时效，48 小时为参考窗口。近 30 天达到 100 件后，最近三个完整月逐月上升且首尾增长至少 20%，或评分不高于 4.2 且评分数至少 30，才提示优先跟进。暂停、演示、不可售、连续下降、来源冲突等有独立处理。检查差异先核对站点、ASIN、来源、手填值及字段时间，再查完整月份。
+- [监控详情](../../frontend/src/components/ProductMonitorDetail.vue)仅显示有对应资料的趋势或关键词页签。复用 [CandidateDemand](../../frontend/src/components/launch/CandidateDemand.vue) 的 `populatedOnly` 模式，无有效数据时优先商品资料。采集任务状态与历史快照独立显示。未修改监控任务、鸥鹭同步或存储方式。
+
+## ERP-168 候选详情研究区（2026-12-25，本地）
+
+- [CandidateBrief](../../frontend/src/components/launch/CandidateBrief.vue)负责市场参考、人工值和逐项来源。[CandidateQuickPick](../../frontend/src/components/launch/CandidateQuickPick.vue)通过 CandidateAssessmentDialog 读取有效美国站 ASIN。对应的 [MarketExtras](../../frontend/src/components/oalur/MarketExtras.vue)在右栏挂载一次，概览插槽显示 [CandidateDemand](../../frontend/src/components/launch/CandidateDemand.vue)。无适用 ASIN 时保留趋势空态与人工录入。其他入口沿用折叠方式。
+- 同一款切换研究栏目保留趋势周期、试算输入及评论选样，换款按候选 ID 隔离。保存试算与选样仍由用户触发。AI 资料经 researchEvidence 传到 CandidateAssistant。检查资料来源时先核对当前 ASIN 和勾选项，再查市场数据时间及人工标记。查看本地样本与主动请求鸥鹭分别处理。
+
+## ERP-167 订单转待发货的备注（2026-12-25，本地）
+
+- [OrderShipmentDialog](../../frontend/src/components/OrderShipmentDialog.vue) 只在打开新的安排时用 [initialShipmentRemark](../../frontend/src/ui/shipmentRemark.ts) 合并订单和本行明细的备注，最终按用户确认的发货备注提交。OrderShipmentService 按原流程保存。编辑、转今日及退回沿用发货记录，不动态读取订单备注，不批量修改历史。
+- 同一工具的 `separateRequirements` 保持备注原文和富文本索引。有关联订单时，特殊需求若与备注首段或末段以换行分隔的完整内容相同，不再重复展示。独立特殊需求即使清空备注也保留。
+
+## ERP-165 鸥鹭精准查词分批与商品组合筛选（2026-12-25，本地 r14）
+
+- [鸥鹭精准查词](https://docs.oalur.com/api/normal/keywords-query.html)示例使用 `keywords` 数组。公开文档未写数量上限，本次实测 101 词返回 50535，说明最多 100 词，100 词成功。ERP [解析入口](../../deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/java/com/jiugeng/erp/oalur/MarketQuery.java)限制去重后每次 500 词、合计 16,000 字符、单词组 140 字符，后端按站点、周或月、统计期分开，英文不区分大小写，保留词组内空格。
+- [V130](../../deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/resources/db/migration/V130__oalur_keyword_index.sql)增加 `oalur_word`。[按词读取](../../deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/java/com/jiugeng/erp/oalur/OalurWords.java)在启动时按原时间补建历史索引，标记为 `SYSTEM/WORD_SEED/v1`。精准结果优先，挖词页仅复用同统计期、有搜索量的明确返回项，取两项时效中较短者。精准查询明确无数据的词按 EMPTY 间隔重查。缺词按 100 分批，成功一批写入一批。单实例并发按周期等待后重读，数据库事务不覆盖网络等待。查询失败不写无数据。仅查本地不请求网关，也不写组合。
+- `oalur_pool` 保留查询组及来源的最早时间 `_sources`，用于历史、时效和[机会分析复核](../../deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/java/com/jiugeng/erp/oalur/OpportunitySource.java)。新组合通过按需查询保存，完整命中时不调用接口。核验组版本、主词及对照词，不把旧组续期。无原始参数的旧证据仍须通过原组核验，有逐词记录时同时核验词数据。
+- [产品筛选](https://docs.oalur.com/api/normal/product-search.html)允许关键词、品牌、店铺、卖家 ID、父 ASIN 和类目 ID 数组。ERP 自设每个维度最多 20 项，同组按规范化条件、排序、页码缓存。组合页不能证明单个条件的全部商品，也不代表单个卖家的完整清单。店铺监控仍单独核对购物车卖家归属。详情、月趋势、评论、反查、词频、流量分布仍按单 ASIN 查询，挖词按单个种子词分页。类目继续复用美国站结果。见[实测记录](../08-project-management/STATUS_REPORT.md)。
+
+## ERP-165 鸥鹭多接口缓存对账（2026-12-25，本地 r13）
+
+- [官方网关适配](../../deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/java/com/jiugeng/erp/oalur/MarketGateway.java)将 30 天商品行情、资料、尺寸与费用映射到同一条详情请求，近一天与历史月份按不同期间请求。关键词按统计期、模式与规范化条件分开，评论区分父体和子体。一次返回多行或多个精准词仍按一次成功响应计。实测范围见[状态报告](../08-project-management/STATUS_REPORT.md)。
+- [数据池](../../deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/java/com/jiugeng/erp/oalur/OalurPool.java)对比各组资料时间与最近详情查询时间。如果上一次详情没有返回一组当时仍有效的字段，旧值到期后继续标为历史。自该次详情起，在无数据重查间隔与该组时效范围内，主动读取该组或读取关联行情都避免重复发起同一请求。任一时效结束即可重新查询，显式强制刷新仍生效。详见[回归用例](../../deliverables/backend/sprint-0/jiugeng-erp-backend/src/test/java/com/jiugeng/erp/oalur/OalurPoolTest.java)。
+- 对账先刷新共享账号额度，记录独立额度、已用、请求数和预留，再查单项、刷新额度、按相同条件智能复查、再次刷新额度。区分外查无数据与成功空列表，检查数据入库时间与二次读取内容。上新监控用店铺模块读取卖家结果，外部选品控制器不接受内部 WATCH 来源。
+
+## ERP-165 九更ERP独立鸥鹭额度（2026-12-25，本地 r12）
+
+- 管理员从“设置 → [鸥鹭额度设置](../../frontend/src/views/OalurQuotaView.vue)”或[鸥鹭同步](../../frontend/src/views/OalurSyncView.vue)入口查看。管理查询和调整均要求 `system.users.manage`，见[管理接口](../../deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/java/com/jiugeng/erp/oalur/OalurController.java)的 `GET/PUT /api/v1/oalur/erp-quota`。同步状态中的 `erpQuota` 与原 `invokes/remaining/quotaAt` 独立。管理写入校验总额、当前占用及设置版本，记录调整前后的审计信息。
+- [V129](../../deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/resources/db/migration/V129__oalur_erp_quota.sql)在各自部署的数据库中建立额度与请求预留表。每个库初始总额 10,000，从建表时开始累计，历史统一池的查询结果不追扣。调整总额、重新绑定、换令牌和跨月均保留已消耗量。环境隔离依靠本地与线上使用不同数据库，不能共用或跨环境同步这两张表。
+- [网关](../../deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/java/com/jiugeng/erp/oalur/OalurApi.java)在业务请求出站前通过[九更额度服务](../../deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/java/com/jiugeng/erp/oalur/OalurBudget.java)独立短事务预留。所有功能共用当前环境的额度，HTTP 请求期间不持有额度锁。按网关成功响应估算每次扣 1，按页计，不按返回商品行数计。即使随后的业务解析或入库失败，也不回退已成功的外部查询。网关失败、50404 和超时释放预留，401 重放只扣成功请求。换取令牌、查账号额度、缓存复用、等待同一请求及仅预估都不扣。进程异常后预留最长 5 分钟失效，超时或异常退出无法确认的实际收费以供应商为准。
+- 额度用尽时阻止新业务查询，原账号仍可验额，缓存仍可复用。同步中断当日可提高总额度后点“重试剩余商品”。业务请求数包含失败与重试。历史“额度分析”按近 30 天业务处理结果汇总，范围和计数时点不同。核对共享账号时参阅[鸥鹭接入指南](https://docs.oalur.com/guide/getting-started.html)与[返回码说明](https://docs.oalur.com/guide/introduce.html)。独立额度估算不代表共享账号实际扣费。
+
+## ERP-165 上新监控单店实测后的补查规则（2026-12-24，本地 r11）
+
+- 以下更新 r9 的单项缺失与同店商品处理。[Apify 店铺适配器](../../deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/java/com/jiugeng/erp/collection/ApifyAdapter.java)默认按最新排序最多取 3 页。[V128](../../deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/resources/db/migration/V128__watch_rating_count.sql) 保存可空评分人数。主来源明确为 0 人时保留原意，不拿旧星级替换，也不因此调用鸥鹭。
+- [补查入口](../../deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/java/com/jiugeng/erp/watch/WatchSupplement.java)先读统一池。多件商品里即使只剩一件缺项，也可查一页卖家。主来源只有一件商品时仅读已有卖家页缓存，再按需查详情。最多再发两次单品查询，含上月历史资料。历史只补标题和图片。优先补这两项，跳过有效期内已查过的项。主来源最终失败时只用一页卖家结果。每轮上限指业务查询次数，手动重跑另算，计费以账户实际扣量为准。
+- [卖家校验](../../deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/java/com/jiugeng/erp/oalur/OalurStorefront.java)仅取第一页最多 100 件美国站同购物车卖家商品。[写入](../../deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/java/com/jiugeng/erp/watch/WatchCollectionTarget.java)将额外 ASIN 以独立来源和原观察时间归在同一任务中。首次补充建档不报上新。查任务时区分原商品补字段数、另匹配同店商品数和原商品仍缺项数。页面按店铺与 ASIN 合并，保留主来源有效值。任一来源的有限结果都不能证明全量库存或下架。
+- 单店排查应限定调度目标，避免全局开启后启动其他到期计划。复核优先读已完成的 Apify 数据集和本地池。详见[状态记录](../08-project-management/STATUS_REPORT.md)。
+
+## ERP-165 上新监控的鸥鹭补充（2026-12-24，本地 r9）
+
+- [采集调度](../../deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/java/com/jiugeng/erp/collection/CollectionService.java)的 STORE 在到期或手动更新且没有在途任务时优先用已批准的 Apify。未开启时沿用可用的亚马逊网页来源。两者都关闭时不调度，不用鸥鹭单独启动店铺轮询。沿用原 Apify 预留、日限额、单次限额和远端运行号。产品监控、候选池和首次可用日期补采的来源选择不变。
+- [店铺补查](../../deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/java/com/jiugeng/erp/watch/WatchSupplement.java)在调度结果写事务外执行。主来源仍在运行或可重试时继续等待。正常商品只补标题、图片、价格及评分缺口，先读有效池记录，多件缺项时最多查一页卖家，再最多查两个 ASIN，优先标题及图片。单件缺项直接查详情。仅有搜索摘要时允许补查详情，详细资料及空结果仍按有效期复用。按 [鸥鹭卖家查询](../../deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/java/com/jiugeng/erp/oalur/OalurStorefront.java) 和用量模块 WATCH 排查。页面读取不触发外部查询。
+- 主来源最终失败时只查美国站卖家第一页。只有本次搜索返回的购物车卖家 ID 与店铺一致才能进入独立的 oalur-us 观测。无匹配、失效缓存或两边失败保留原记录。核对 [观测写入](../../deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/java/com/jiugeng/erp/watch/WatchCollectionTarget.java) 的来源、覆盖范围和采集任务原因。以店铺与 ASIN 跨自动来源去重，初次建档不发事件，旧缓存不重复记新，不以窗口缺失判断下架。鸥鹭上架日仅作参考，不推断亚马逊首次可用日期或覆盖人工判断。
+- [详情及转候选](../../deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/java/com/jiugeng/erp/watch/WatchProducts.java)合并同一店铺和 ASIN 的观测，优先保留原始采集值。补充图片须通过可见店铺和精确 URL 授权。见[店铺详情](../../frontend/src/components/WatchStoreDetail.vue)与[店铺列表](../../frontend/src/views/WatchStoresView.vue)。详情可按当前结果筛选鸥鹭补充项。
+- 本地继续关闭两种主采集来源。若将来开启，先核对积压计划及与产品监控共用的 Apify 预留预算。实际验证与未测范围见[状态记录](../08-project-management/STATUS_REPORT.md)。
+
+## ERP-165 市场证据与 AI 分析复核（2026-12-24，本地 r8）
+
+- [机会分析](../../frontend/src/components/oalur/MarketWords.vue)按选词保留周/月、统计期及命中的参考款。显示标题，按英文词重合度提示弱关联，需核对后才能连同该商品提交。该检查可能有误报或漏报，不能证明同品类。重新打开同一组合时，若当前选词或假设不同且服务端仍认可任务，点「恢复本次分析条件」复核原输入。过期任务不可沿用。
+- [候选助手](../../frontend/src/components/launch/CandidateAssistant.vue)以评估页当前观察和勾选项为准。[新品开发](../../frontend/src/components/development/DevelopmentStudio.vue)区分转入快照与池内观察。无快照时按美国站 ASIN 只读补查。开发页签之间仅在同一项目、账号和站点内带入所选资料。核查 [证据投影](../../frontend/src/components/oalur/research.ts) 中的来源、ASIN、父体、字段采集时间、过期字段、销量与公开购买标识、评分数和评论数、流量词、费用及试算。选评只代表样本。
+- [任务校验](../../deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/java/com/jiugeng/erp/development/CodexTaskController.java)与[市场来源核对](../../deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/java/com/jiugeng/erp/oalur/OpportunitySource.java)在提交、领取、回传和采纳阶段检查来源变化。机会词和同批对照必须来自同一个有效查询。候选及开发核对商品身份和已附的指标，转入资料匹配原快照，最新资料匹配本地池。带市场证据的开发任务另需选品读取权限。核对模型实际输入应检查当前任务的 values.evidence 或 values.oalurEvidence，不能只看页面曲线。
+- 按[连接器说明](../../scripts/codex/README.md)处理本人明确提交的任务。分析草稿、勾选采用和业务保存是三个步骤。草稿不会修改候选评估、风险处置、开发记录或上架资料。
+
+## ERP-165 鸥鹭实测排查（2026-12-24，本地 r7）
+
+- 对照[接口解析](../../deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/java/com/jiugeng/erp/oalur/MarketGateway.java)与[关键词页面](../../frontend/src/components/oalur/MarketWords.vue)核查原始条数、入池条数和当前页。词频和流量分布是无分页列表。分布优先读中文名称、英文名称，再用供应商类型代码。相同显示名保留各自占比。ASIN 反查仍只展示接口第一页的流量词。
+- [图片解析](../../deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/java/com/jiugeng/erp/oalur/OalurApi.java)将限定域名下的 Amazon 媒体实验路径还原为标准图片地址，再按已有规则校验。核对主图时分别看原字段、有效地址、图片授权和前端加载。空价格与空评分数应保持未知。
+- [共享查询](../../deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/java/com/jiugeng/erp/oalur/OalurPool.java)和[存储](../../deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/java/com/jiugeng/erp/oalur/OalurStore.java)针对同一详情请求共享行情、费用、尺寸和基础资料。搜索摘要只返回部分字段时，按需补缺。内部 `_times._detail` 记录详情尝试时间，不能作为真实销售或佣金的观测时间。查旧数时看 `fieldTimes` 和 `stale`。只新增扩展资料时按有效销量判定同步状态，快照只记真实返回值。
+- 查重复扣费时，先比较站点、周期、页码、参数和模式，再核对业务查询次数、`oalur_usage`、池记录和测试前后的官方额度。详情无数据和网络故障分开处理。配额为共享账户计数，不能单靠余额变化定位请求。
+
+## ERP-165 鸥鹭统一数据池与选品（2026-12-24，本地 r6）
+
+- [V127 数据表](../../deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/resources/db/migration/V127__oalur_pool.sql)和[统一入口](../../deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/java/com/jiugeng/erp/oalur/OalurPool.java)负责美国站数据复用。首次启动从旧 API 快照及空结果导入一次，历史网页记录不作为有效 API 命中。按站点、操作、ASIN、周期、分页和筛选参数区分请求。标题、品牌、主图及 ASIN 反查词各 72 小时。查看 [OalurStore](../../deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/java/com/jiugeng/erp/oalur/OalurStore.java) 的字段时间、缺失项处理、日月历史和时效边界。同一进程合并在途查询。多实例共享写入需另加协调。
+- [市场接口](../../deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/java/com/jiugeng/erp/oalur/MarketController.java)的本地读取需要 `selection.read`，按需外查及个人方案写入另需 `selection.write`。监控单独授权。管理员在鸥鹭同步中管理时效和同步模式，强制刷新需要明确确认。调用统计记录业务请求与缓存命中，不作为供应商账单。API 凭据沿用原授权管理。
+- [选品入口](../../frontend/src/views/MarketResearchView.vue)使用[共享客户端](../../frontend/src/api/market.ts)。搜索结果、趋势、评论与市场词可跨模块读取。收藏、成本假设、分析笔记和监控阈值按用户隔离。监控与候选仍优先保留人工及原采集字段。新增监控入口不触发即时 Apify 采集。详情为空且缺少标题或主图时，按自然月额外查询一次历史静态资料，仅补空缺。
+- [成本与证据](../../frontend/src/components/oalur/MarketExtras.vue)供选品、候选和新品开发使用。机会分析通过现有 Codex 任务流按个人配对设备领取，只回填勾选的建议。项目分析明确区分转入快照和最新观察，设计和上架仍使用原有草稿与审核。缺少单品成交归因时不可将流量词当成出单词。新增研究页没有自动付费轮询。
+
+## ERP-165 鸥鹭开放平台 API（2026-12-24，本地，替代网页采集）
+
+- **本地 r3 已获准按需换发令牌。** 管理员通过[同步页](../../frontend/src/views/OalurSyncView.vue)的[授权弹窗](../../frontend/src/components/oalur/OalurAccount.vue)选择已保存应用或输入 AppID 与 Secret，明确确认后通过应用授权查询额度。验证不会发起商品请求。按[接入指南](https://docs.oalur.com/guide/getting-started.html)，重新获取访问令牌会使同一应用之前的令牌失效，其他系统可能需要重新鉴权。不会修改鸥鹭的 AppID 或 Secret。
+- [V126](../../deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/resources/db/migration/V126__oalur_access_token.sql) 的原应用密文与访问令牌分开加密。APP 模式在[同步服务](../../deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/java/com/jiugeng/erp/oalur/OalurSync.java)中检查同一应用，优先复用存量令牌。[客户端](../../deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/java/com/jiugeng/erp/oalur/OalurApi.java)只在已知过期或明确的 401 时按需换发，每批或单次额度操作最多一次，仅重试被拒绝的 GET。令牌再次被拒时暂停。直接导入的访问令牌和旧版无续期授权的绑定不自动换发。状态轮询与启动本身不请求令牌。
+- [诊断](../../deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/java/com/jiugeng/erp/oalur/OalurErrors.java)依据[全局错误码](https://docs.oalur.com/guide/introduce.html)显示接口阶段、HTTP 状态、业务码和受控说明。50404 表示本次查询无数据，50405 表示尚未收录。详情无数据时继续已勾选的候选扩展，月趋势或搜索词单独成功时保存为仅资料。详情、公开购买量和自然月销量不可互填。按批次核查商品明细和快照，禁止记录原始响应、异常原文、URL、凭据或密文。每日任务使用北京时间和计划日去重。
+- 管理接口需要 `system.users.manage`，业务查询按 `monitoring.read` 或 `selection.read` 鉴权并限定对应 ASIN。后端的 `erp.oalur.key-file` 指向原有独立 32 字节密钥文件，仅限所有者访问。
+- [V125](../../deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/resources/db/migration/V125__oalur_official_api.sql) 使用独立 API 凭据、额度和计划日。旧网页配置和记录保留，网页凭据不再读取或使用，旧批次只供查阅。运行不需要浏览器、Node 或网页脚本。[同步服务](../../deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/java/com/jiugeng/erp/oalur/OalurSync.java)只认 API 任务，手动整批计入当日计划。同一美国站 ASIN 合并查一次基础详情。可选月趋势、近 1 天销量和关键词只查询候选池，默认关闭。令牌失效暂停，重新验证后手动确认续传。额度、权限、网络异常保留未查项。单商品格式或身份异常继续后续商品，重试只查未处理和失败项。查看同步页时分别核对有销量、仅资料、无数据、失败和跳过。
+- [快照白名单](../../deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/java/com/jiugeng/erp/oalur/OalurSnapshots.java)通过[商品详情](https://docs.oalur.com/api/normal/product-detail.html)的 `period=last30` 读取 `sale_num`。单独保留月周期的 `amz_pub_sales`，不把销售额当销量。可选[月趋势](https://docs.oalur.com/api/normal/sales-volume.html)仅统计完整自然月，`last1` 按采集日逐次积累。[反查关键词](https://docs.oalur.com/api/flow-analysis/asin-keywords.html) 保留第一页最多 100 条有效词。单 ASIN 响应允许省略关键词记录的 ASIN，若给出冲突的 ASIN、平台或站点则排除。搜索量与日均搜索分列，未说明的周期和环比不推算。自然位、SP 广告位和建议 CPC 独立展示，缺少指标的词也保留。
+- [候选需求指标](../../frontend/src/components/launch/CandidateDemand.vue)读取鸥鹭，左侧市场参考可切换核对来源，人工值需明确采纳才能改变。原 Apify 任务、预算、基线、候选观测和手填销量均独立。候选转入由 [CandidateDesk](../../deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/java/com/jiugeng/erp/selection/CandidateDesk.java) 保存主款与参考款的鸥鹭快照。[新品开发](../../frontend/src/components/development/DevelopmentStudio.vue)按选品读取权限查看转入快照或最新美国站记录，不改写已保存的项目判断。旧项目没有历史时只能查看已同步的最新数据。
+- Apify 缺项排查先确认最近一次鸥鹭快照与美国站子 ASIN 匹配。监控的[显示逻辑](../../frontend/src/components/oalur/monitorMarket.ts)不改历史和补录表单。[候选合并逻辑](../../deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/java/com/jiugeng/erp/selection/CandidateMarket.java)用于列表、评估、主款与参考款快照。先在候选和监控采集结果间逐项补缺，再读鸥鹭，保留原始来源与时间，使用 `oalurFields` 和 `oalurObservedAt` 说明补充项。评估保留手填值及采纳日期。开发草稿的[市场依据](../../deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/java/com/jiugeng/erp/development/CandidateIntake.java)说明实际引用的补充项。旧项目缺项旁只显示参考值。新增可读栏位须同时核对[接口解析](../../deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/java/com/jiugeng/erp/oalur/OalurApi.java)、后端快照白名单、前端类型与各页面的字段口径。
+- 本地 r4 的[图片来源](../../deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/java/com/jiugeng/erp/oalur/OalurImages.java)对当前有效美国站目标及其最新快照逐项授权。详情优先取可信主图，缺失时从图片数组中选择合规地址。原图加载失败时[受控图片组件](../../frontend/src/components/AuthenticatedCatalogImage.vue)单次切换备用地址，继续校验读取权限。同步管理权限不授予外链草稿上传能力。排查时区分原始图、快照图和实际可用的本地缩略图。缺图、空卖点及以 ASIN 代替标题的显示占位可补充。原始数据、历史快照和人工输入保持不变。
+
+## ERP-165 候选池和开发交接（2026-12-23，本地）
+
+- 从 [候选池](../../frontend/src/views/CandidateWorkbenchView.vue) 及 [候选 API](../../frontend/src/api/candidates.ts) 追踪待挑选图片、范围筛选、已选对比和列表位置。收集、比较、评估、确认转入分别见 `CandidateCapture`、`CandidateCompare`、`CandidateAssessmentDialog` 和 `CandidateBrief`、`QuickDraft`。产品监控、上新监控返回的候选链接都进入[逐款详情](../../frontend/src/components/launch/CandidateQuickPick.vue)，评估在同页读写。重复 ASIN 的收集入口使用 `SelectionService.collect`，原创建接口仍按原约定返回冲突。
+- 候选池单款页采用 [CandidateQuickPick](../../frontend/src/components/launch/CandidateQuickPick.vue) 和 [CandidateAssessmentDialog](../../frontend/src/components/launch/CandidateAssessmentDialog.vue) 的内联模式，共用一个编辑区和采集状态，有改动时顶部显示保存。切款、返回、暂不做及转入开发前调用 `persist`，从 `current` 读取最新版本。普通保存通过 `saved` 原位更新，状态变化再通过 `changed` 重查队列。开发项目的来源候选仍使用只读弹窗。
+- [市场录入规则](../../frontend/src/components/launch/candidateMarket.ts)使用候选文档原字段，`manualMetrics` 标记手填项。候选助手通过 [candidateAnalysis](../../frontend/src/components/launch/candidateAnalysis.ts) 接收手填项目名。采集结果独立，只有明确采纳才替换已有评估值。近月购买及其来源、期间按相同优先级交给 [CandidateIntake](../../deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/java/com/jiugeng/erp/development/CandidateIntake.java)，不要混用采集与手填来源。
+- 单款详情通过头部按钮或方向键切款。左侧[选品资料](../../frontend/src/components/launch/CandidateBrief.vue)展示市场参考，逐项核对采纳销量时同步其来源。右侧[需求指标](../../frontend/src/components/launch/CandidateDemand.vue)读取独立鸥鹭数据，切换销售区间和关键词不修改评估。不要拿购买下限或成本试算填销量。布局见 [candidateDesk.css](../../frontend/src/styles/candidateDesk.css)。
+- 候选页和开发来源只读弹窗均无附件管理、操作记录和历史版本入口。收集图片、原图预览和 AI 选图仍使用候选图片接口与 `photoIds`，保留服务端版本记录用于来源核验。
+- 所有候选状态统一由 [CandidateBrief](../../frontend/src/components/launch/CandidateBrief.vue) 展示选品资料。打开详情不自动写入。选品依据、改款想法、风险核查均能直接编辑，已关联开发的来源只读。
+- 来源排查从 [CandidateNote](../../frontend/src/components/launch/CandidateNote.vue)、[candidateOrigins](../../frontend/src/components/launch/candidateOrigins.ts) 到 [CodexTaskController.candidateOrigins](../../deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/java/com/jiugeng/erp/development/CodexTaskController.java)。接口 `GET /api/v1/development/codex/candidate-origins/{id}` 要求 `selection.read`，只返回版本和字段来源状态。按已勾选并应用的任务、同一操作人的下一次保存版本、当前值核对。新采纳的字段带任务标记，旧记录缺标记时要求勾选值与保存值一致。未保存的编辑只在当前编辑区标注，切款、版本变化或查询失败时不沿用旧标记。
+- 候选转开发后从[项目顶部](../../frontend/src/views/DevelopmentWorkbenchView.vue)的“更多资料”只读查阅来源候选，保留选品读取权限限制。转入时的快照仍在“选品分析”内。[项目总览](../../frontend/src/components/development/ProjectOverview.vue)单款聚焦当前任务，多款另可展开进度对照。总览与[选品分析](../../frontend/src/components/development/DevelopmentStudio.vue)优先读取最近一次保存的 `analysis.improvement`。大图从 [candidateReference](../../frontend/src/components/development/candidateReference.ts) 解析来源，交给 [CandidatePicture](../../frontend/src/components/launch/CandidatePicture.vue) 的 `large` 模式读取授权原图。附件预览和外部图片的缩略图请求需分别核实。
+- 后端从 [CandidateWorkbench](../../deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/java/com/jiugeng/erp/selection/CandidateWorkbench.java)、[CandidateDesk](../../deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/java/com/jiugeng/erp/selection/CandidateDesk.java) 跟踪候选状态。按真实项目关联、暂存标记、其他候选的优先顺序分为已转开发、暂不做、待挑选。仅用作对比参考不改变所属范围。`CandidateDesk.follow` 仅处理暂不做和恢复，校验候选和跟进版本。旧审批、旧状态流转及按审批重建接口均返回 410。
+- 单款、对比和[新建项目](../../frontend/src/components/development/ProjectCreate.vue)统一经 [QuickDraft](../../frontend/src/components/launch/QuickDraft.vue) 调用 `POST /api/v1/selection/workbench/{id}/draft`。需要选品读权限及新品开发读写权限。主候选行锁保护重复请求，已有项目直接返回。版本或暂存状态变动时拒绝过期确认，显式阻断风险需先处理。确认时从参考 ID 重建快照，发布 `CandidateDraftRequested`。候选审核已取消，无需授权审核权限。
+- `VisualDevelopment.quickDraft` 和 `CandidateIntake` 写入项目。原图按候选图片引用保留，参考款可单独挑选。来源和快照见 [DevelopmentSource](../../frontend/src/components/development/DevelopmentSource.vue)。项目仍需确认选品分析与风险，才能确认设计并下发打样。删除项目解除关联，候选回到待挑选。
+- 2026-12-23 追加。卡片和对比图经 `CandidatePicture` 的 `gallery` 参数进入 `AuthenticatedCatalogImage`，远端图按原 URL 走授权缓存的 original，普通小图仍用 thumbnail。候选附件预览不变。助手的连接、选资料、领取、核对由 [CandidateAssistant](../../frontend/src/components/launch/CandidateAssistant.vue) 管理。[candidateAnalysis](../../frontend/src/components/launch/candidateAnalysis.ts) 统一两处候选资料，兼容历史任务的匹配输入。[useCodexTask](../../frontend/src/composables/useCodexTask.ts) 与开发模块共用任务调用、版本校验与采纳逻辑。排查回传时确认配对的是同一 ERP、账号和开发机进程。
+- 候选分析沿用手动配对的 [开发机连接器](../../scripts/codex/README.md)。`CodexTaskController` 只允许 `candidate:` 范围的分析任务，按当前账号授权、来源版本及明确选中的预览读取，建议字段不含审核、风险处置或项目创建。重新编辑后旧建议不能直接覆盖评估。
+
+## ERP-164 新品开发、定样交接和产品资料（2026-12-23，本地）
+
+- [选品分析](../../frontend/src/components/development/DevelopmentStudio.vue)和[项目总览](../../frontend/src/components/development/ProjectOverview.vue)共用建议标签。[来源判定](../../deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/java/com/jiugeng/erp/development/AnalysisOrigins.java)核对候选版本、采纳字段和项目任务，区分直接采纳、调整后采纳和保存后再改。人工核查依据由用户填写。
+- 开发机通过[连接器](../../scripts/codex/README.md)领取和回传。设计任务在 [CodexTasks](../../frontend/src/components/development/CodexTasks.vue) 预览[受限图元](../../frontend/src/components/development/designSketch.ts)，勾选后由 [DesignWorkspace](../../frontend/src/components/development/DesignWorkspace.vue) 将 PNG 作为本款设计文件上传，人工保存草稿并另选尺寸图。上架资料由 [ListingEditor](../../frontend/src/components/development/ListingEditor.vue) 和 ProductLibrary 共同维护，广告建议 `adAdvice` 按款式和站点保存，独立于广告视频 `ad`，不参与定稿必填校验。
+
+### 产品视图与项目列表（2026-12-23 同轮追加）
+
+- [产品管理](../../frontend/src/views/ProductsView.vue) 的 `showLibrary`、`showChildren` 控制右栏切换。同一父体下保留资料和列表，隐藏的表格不覆盖[双栏滚动记录](../../frontend/src/composables/useProductSplit.ts)。[产品资料](../../frontend/src/components/development/ProductLibrary.vue) 仅在款式栏内定位，换 SKU 时重置资料筛选，未保存时由 `leave` 确认。
+- [新品开发列表](../../frontend/src/views/DevelopmentWorkbenchView.vue) 使用 `state` 筛选项目状态，`stage` 单独筛选业务阶段。`removeFromList` 和详情共用删除提示与服务端 `DELETE` 命令。超时后用原请求号及版本核对结果，版本冲突刷新列表。删除的历史保留和候选解绑逻辑见 `VisualDevelopment.java`。权限与分页测试见[列表回归](../../frontend/src/views/DevelopmentWorkbenchView.test.ts)。
+
+### 组合版页面定位（2026-12-23 同轮更新）
+
+- 总览从 `ProjectOverview.vue`、`deskProgress.ts` 查找款式、已下发版本、当前轮次及交接回执。全款进度和待办在折叠区。总览和打样页共用 `WorkOrderReply.vue`。界面草稿由 `workOrderDrafts.ts` 在项目页内保存，工单按项目与工单 ID 区分，审样按项目、打样单、图纸版本区分，退出项目或刷新后不保留。
+- 设计与验收主画面分别在 `DesignWorkspace.vue` 与 `SamplingCompare.vue`。核对清单与退回重打在 `SamplingReview.vue`。图纸标注、暗色画布和窄屏高度需同时检查 `SamplingDrawing.vue` 和 `frontend/src/styles/unifiedDevelopment.css`。首页生产任务和刚提交实拍由 `FactorySamplingBoard.vue` 承接。
+- 交接时未勾选上架资料，可由同时具备产品资料读写及开发读写、验收权限的人员在产品资料的亚马逊上架页确认补带。`ProductLibraryController` 校验权限，`ProductLibrary.importListing` 校验交接、SKU、款式、版本及文件适用范围。仅填空站点，写为草稿，保留 ERP 识别图和原交接回执。对应回归在 `StyleHandoverTest` 和 `AssetVault.test.ts`。
+
+- 新品入口为 `frontend/src/views/DevelopmentWorkbenchView.vue`。在 `components/development/ProjectCreate.vue` 从候选、商品链接或创意立项。候选关联及源快照由 `development/VisualDevelopment.java` 处理。主流程为项目总览、选品分析、设计图纸、打样跟进、上架素材、定样入库。排查下一步指向和各款状态时，从 `ProjectOverview.vue`、`deskProgress.ts` 和实际下发记录开始。项目记录收纳资料与文件、管理及原有记录入口。
+- `DevelopmentStudio.vue` 负责选品依据、人工核查、站点与交接。确认开发方向后进入 `DesignWorkspace.vue`。共用图纸最新确认版供后续下发，`StyleDesigns.java` 分别保留每款已下发的版本。改图时不可将未选款的在制单、工单、验收或已交接资料一并切到新版本。打样和上架素材可并行，按款验收，再按实际样品核对定稿。
+- 工厂用首页「新品待开发」。`DevelopmentWorklist.factory()` 按每款生效版本投影工厂在制单，生产台账继续使用 `pending()`。`FactorySampling.java` 处理按款下发、开始、图纸提问、确认答复和实拍回传。`SamplingDesk.vue` 与 `FactorySamplingBoard.vue` 复用 `SamplingTask.vue`。手机需能访问 ERP，登录后打开同一打样单。回传后移出工厂待办，由新品开发逐款验收。
+- `StyleTransfer.vue` 配合 `StyleHandoverController.java` 按款核验确认图纸和合格样品，尺寸图和实拍必带。事务中经产品、样品和目录图片网关建档。V119 保存逐款凭据。样品管理「定样样品」在 `PendingSamples.vue` 查看已入库样品、补填库位或批量登记。当前库位与样品状态从 `SampleHandoverGateway.java` 读取，排查回执和产品资料时区分当前库位与原交接快照。已有 SKU 的识别图不随关联被覆盖。
+- 产品管理保留父体和子体双栏。右栏「产品资料」对应 `ProductLibrary.vue` 和 `development/ProductLibrary.java`，V121 记录资料索引、上传来源和操作历史。开发资料按原文件标识引用，后续新增文件存入独立对象目录。旧 SKU 说明书仍走 `SkuDocumentsPanel.vue`。ERP 识别图与各站点上架主图分开。开发及产品共用 `ListingEditor.vue`，交接后在产品资料按 SKU 和站点维护。
+- 手动 Codex 流程见[开发机操作说明](../../scripts/codex/README.md)。V120 记录配对和草稿任务，`iam/CodexDelegation.java` 关联当前账号会话，`CodexBridgeSecurity.java` 仅处理桥接 POST，`CodexTaskController.java` 核对来源、权限、版本和回传字段。未配对的桥接请求返回 401。切勿记录会话、私钥或配对信息。ERP 不启动 Codex，不自动生成或发布商品。
+
+
+## ERP-163 产品管理双栏（2026-12-22，本地）
+
+- 2026-12-23 追加。父体定位的可见性由 [useProductSplit](../../frontend/src/composables/useProductSplit.ts) 观察当前行。子体待补从 `ProductsView.missingFields` 经 `ProductEditDialog` 到 `ProductForm` 的辅料页签和首个选择按钮。父体详情切换高度与子体、资料的选中态见 `productManagement.css`。
+
+- `frontend/src/views/ProductsView.vue` 保留父体分页、筛选、列偏好和同页选择。排查显示或导出数量差异时，先核对服务端返回的 `matchingVariantIds` 和完整的 `product.variants`。前者限定可选范围，后者用于同组对照和原父体库存合计。品名和更新时间沿用服务端排序，规格只排列当前父体的可见行。
+- `frontend/src/composables/useProductSplit.ts` 管理当前父体、两栏位置以及按父体和显示范围区分的子体滚动记录。会话状态在产品页读写。左栏为 `.product-parent-list`，右栏为 `.sku-table-panel .table-viewport`。样式在 `frontend/src/styles/productManagement.css`。关联客户计数仅在列可见且有权限时按当前父体读取原有关联接口，切换时忽略过期结果。
+- `frontend/src/components/ProductSiblingNav.vue` 按可见顺序导航，详情和编辑分别由 `SkuDetailDialog.vue` 与 `ProductEditDialog.vue` 接入。编辑切换经 `ProductForm.vue` 的未保存保护，单子体仍走原更新接口。说明书管理页签不展示切换控件，避免中断文件操作。见[本地核验记录](../08-project-management/STATUS_REPORT.md)及[界面约定](../ui/UI_STANDARD.md)。
+
 ## ERP-157–162 生产发布交还（2026-12-22，PJM）
 
 - 本轮 PDF、客户 UI、报关选品/滚动/数字输入/历史核对和首页晨光双栏已通过受保护 PR #64 发布。线上应用 SHA 为 `1caa133aa5d6b6879f82f21c6118ff158ea7ab63`；两公网入口独立版本匹配，健康、备份、118 项迁移集合及三供应商运行时配置通过。SMS accepted，不代表送达。

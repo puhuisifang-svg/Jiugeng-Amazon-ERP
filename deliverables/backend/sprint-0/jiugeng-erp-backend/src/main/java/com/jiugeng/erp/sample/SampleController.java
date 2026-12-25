@@ -123,6 +123,11 @@ class SampleController {
     private void remember(String key,String operation,Input in,String id,AuthenticatedActor actor){if(key!=null)jdbc.sql("INSERT INTO sample_write_request(actor_id,request_id,operation,payload_hash,sample_id) VALUES(:actor,:key,:op,:hash,:id)").param("actor",actor.userId()).param("key",key).param("op",operation).param("hash",hash(in)).param("id",id).update();}
     @PostMapping @PreAuthorize("hasAuthority('samples.write')")
     Row create(@RequestBody Input in,@RequestHeader(value="Idempotency-Key",required=false)String key,@AuthenticationPrincipal AuthenticatedActor actor){
+        return createFinal(in,key,actor,null,null);
+    }
+
+    // Only the trusted handover gateway may supply an already attached, frozen sample photograph.
+    Row createFinal(Input in,String key,AuthenticatedActor actor,String reservedId,String frozenPhoto){
         Row replay=replay(key,"CREATE",in,actor);if(replay!=null)return present(List.of(replay)).getFirst();
         String location=location(in.locationCode());boolean manual=in.productId()==null||in.productId().isBlank();
         String productId=null,variantId=null,productName="",code,name;
@@ -132,7 +137,7 @@ class SampleController {
         else{var product=products.findById(in.productId()).orElseThrow(()->bad("请选择有效产品"));
             var sku=products.findSku(product.id(),Objects.requireNonNullElse(in.variantId(),"")).orElseThrow(()->bad("请选择该产品下的有效 SKU"));
             productId=product.id();variantId=sku.id();productName=copy==null?product.name():copy.productName();code=copy==null?sku.skuCode():copy.skuCode();name=copy==null?sku.name():copy.skuName();}
-        String id=UUID.randomUUID().toString(),photo=photo(in.storageImageId()),samplePhoto=manual?photo(in.sampleImageId()):null,imageUrl=null;
+        String id=reservedId==null?UUID.randomUUID().toString():reservedId,photo=photo(in.storageImageId()),samplePhoto=manual?photo(in.sampleImageId()):frozenPhoto,imageUrl=null;
         if(copy!=null&&samplePhoto==null&&copy.sampleImageId()!=null)samplePhoto=images.copyForSample(copy.sampleImageId(),id,actor);
         if(!manual&&samplePhoto==null){
             var current=products.samplePresentations(List.of(variantId)).stream().findFirst().orElse(null);

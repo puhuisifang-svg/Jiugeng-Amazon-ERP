@@ -85,7 +85,7 @@ onMounted(load)
             <td>{{ item.owner || '待分配' }}</td><td>{{ item.expectedCompletionDate || '待安排' }}</td><td>{{ item.remark || '—' }}</td>
             <td>
               <RouterLink
-                v-if="session.canAccess(['products.read'])"
+                v-if="session.canAccess(['development.read'])"
                 :to="`/product-development/${item.developmentId}`"
               >
                 详情

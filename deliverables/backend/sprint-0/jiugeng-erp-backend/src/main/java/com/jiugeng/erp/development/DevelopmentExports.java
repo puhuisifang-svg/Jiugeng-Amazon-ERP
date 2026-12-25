@@ -62,8 +62,16 @@ class DevelopmentExports {
             var font=PDType0Font.load(document,fontStream);var d=handover.document();List<String> lines=new ArrayList<>();
             lines.add("九更 · 新品开发交接");lines.add(d.path("project").path("title").asText());lines.add("接收人："+text(d,"receiver"));lines.add("完成时间："+text(d,"completedAt"));lines.add("关联产品："+text(d,"productName"));
             lines.add("开发目标："+d.path("project").path("document").path("goal").asText());
-            for(var record:d.path("records"))if(text(record,"kind").equals("DESIGN")&&text(record,"state").equals("CONFIRMED")){
-                lines.add("设计方案 V"+record.path("sequence").asInt());for(var style:record.path("document").path("styles"))lines.add("款式："+text(style,"name"));for(var requirement:record.path("document").path("requirements"))lines.add("要求："+text(requirement,"name"));for(var spec:record.path("document").path("specifications"))lines.add(text(spec,"name")+"："+text(spec,"value"));
+            for(var record:d.path("records"))if("DESIGN".equals(text(record,"kind"))){
+                var names=new ArrayList<String>();
+                for(var mapping:d.path("skuMappings"))
+                    if(text(record,"id").equals(text(mapping,"designId")))names.add(text(mapping,"styleName"));
+                if(names.isEmpty())continue;
+                lines.add("设计方案 V"+record.path("sequence").asInt()+" · "+String.join("、",names));
+                var drawing=record.path("document");
+                if(!text(drawing,"description").isBlank())lines.add("制作说明："+text(drawing,"description"));
+                for(var requirement:drawing.path("requirements"))lines.add("要求："+text(requirement,"name"));
+                for(var spec:drawing.path("specifications"))lines.add(text(spec,"name")+"："+text(spec,"value"));
             }
             for(var mapping:d.path("skuMappings"))lines.add("款式 / SKU："+text(mapping,"styleName")+" / "+text(mapping,"skuName")+"（"+text(mapping,"skuCode")+"）");
             for(var record:d.path("records"))if(text(record,"kind").equals("SAMPLE")&&text(record,"state").equals("REVIEWED")){var sample=record.path("document");lines.add("第"+record.path("sequence").asInt()+"轮样品 · "+text(sample,"supplier"));for(var result:sample.path("results")){String label=switch(text(result,"conclusion")){case "PASS"->"合格";case "FIX"->"需改进";default->"不合格";};lines.add(label+"："+text(result,"evidence"));if(!text(result,"reason").isBlank())lines.add("问题："+text(result,"reason"));}}

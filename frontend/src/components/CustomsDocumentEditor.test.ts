@@ -22,6 +22,21 @@ async function saveReady(w:ReturnType<typeof render>){
  await w.findAll('button').find(b=>b.text()==='保存草稿')!.trigger('click')
 }
 describe('报关单据编辑',()=>{
+ it('查看已保存的发货人和商品明细时不接入编辑流程', async () => {
+  const w = mount(Editor, { props: { document: source, writable: false, exportable: true } })
+  await flushPromises()
+  expect(w.get('.customs-document-editor').attributes('aria-label')).toBe('报关单据详情')
+  expect(api.shippers).not.toHaveBeenCalled()
+  expect(w.get<HTMLInputElement>('[aria-label="境内发货人"]').element.value).toBe(source.fields.seller)
+  expect(w.get('fieldset.customs-fields').attributes('disabled')).toBeDefined()
+  expect(w.find('.customs-select-sku,.customs-add-item,.customs-inline-input').exists()).toBe(false)
+  expect(w.get('td.line-actions').text()).toBe('查看')
+  await w.get('.line-actions button').trigger('click')
+  expect(w.get('.customs-line-editor fieldset').attributes('disabled')).toBeDefined()
+  expect(w.findAll('button').some(b => b.text().startsWith('保存'))).toBe(false)
+  expect(api.save).not.toHaveBeenCalled()
+  w.unmount()
+ })
  it('shows SKU thumbnails without profile status in picker',async()=>{api.list.mockResolvedValue({items:[{variantId:'v',skuCode:'SYN',skuName:'Synthetic',imageUrl:'https://example.com/synthetic.png',customs:null}],totalCount:1});const w=render();await flushPromises();await w.get('select[aria-label="境内发货人"]').setValue('default');await w.findAll('button').find(b=>b.text()==='选择产品 SKU')!.trigger('click');await flushPromises();expect(w.find('img[src="https://example.com/synthetic.png"]').exists()).toBe(true);expect(w.text()).not.toContain('资料状态');w.unmount()})
 
  it('locks linked sheet fields and items while keeping contract-only terms editable',async()=>{

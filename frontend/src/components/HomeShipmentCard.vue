@@ -17,7 +17,6 @@ function requestTransfer() {
 }
 const foreign = computed(() => props.item.shipmentType === 'FBA')
 const requirements = computed(() => separateRequirements(props.item))
-const plannedDate = computed(() => 'shipDate' in props.item ? props.item.shipDate : props.item.plannedShipDate)
 const logistics = computed(() => props.item.fba?.details ?? props.item.fba?.batch.details)
 </script>
 <template>
@@ -67,7 +66,6 @@ const logistics = computed(() => props.item.fba?.details ?? props.item.fba?.batc
         v-else
         class="shipment-card-customer"
       >
-        <span>客户：{{ item.customerProduct?.customerName || '未绑定' }}</span>
         <span>客户编码：{{ item.customerProduct?.customerProductCode || '—' }}</span>
       </div>
     </div>
@@ -98,7 +96,8 @@ const logistics = computed(() => props.item.fba?.details ?? props.item.fba?.batc
     <div class="shipment-card-bottom">
       <div class="shipment-card-deadline">
         <div class="shipment-card-dates">
-          <span class="shipment-card-planned">{{ scope === 'pending-shipments' ? '计划' : '发货' }} {{ plannedDate }}</span><strong class="shipment-card-latest">最晚 {{ beijingDate(item.latestShipAt) }}</strong><span
+          <strong class="shipment-card-latest">最晚 {{ beijingDate(item.latestShipAt) }}</strong>
+          <span
             v-if="Date.now() > new Date(item.latestShipAt).getTime()"
             class="is-late"
           >已超时</span>
@@ -258,12 +257,13 @@ const logistics = computed(() => props.item.fba?.details ?? props.item.fba?.batc
   grid-area: remark;
   min-width: 0;
   margin: 0;
-  color: #375779;
+  color: #000;
   font-size: 12px;
   line-height: 18px;
   overflow-wrap: anywhere;
 }
 .shipment-card-remark > span { display: block; white-space: pre-wrap; }
+.shipment-card-remark > span + span { color: #375779; }
 .shipment-card-bottom {
   grid-area: bottom;
   display: grid;

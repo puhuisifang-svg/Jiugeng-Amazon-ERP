@@ -6,11 +6,11 @@ import org.junit.jupiter.api.Test;
 
 class ApifyAdapterTest {
     final ObjectMapper json=new ObjectMapper();final Instant at=Instant.parse("2026-12-01T00:00:00Z");
-    @Test void rejectsStoreAndNoveltyBeforeAnyReservationOrPaidRequest() {
+    @Test void rejectsNoveltyAndCandidateBeforeAnyReservationOrPaidRequest() {
         var runs=org.mockito.Mockito.mock(ApifyRuns.class);
         var service=new ApifyAdapter(json,runs,"synthetic-token",true,new java.math.BigDecimal("3"),new java.math.BigDecimal("0.03"),new java.math.BigDecimal("0.50"),3);
-        assertThat(service.kinds()).containsExactly("PRODUCT");
-        for(String kind:java.util.List.of("STORE","WATCH_NOVELTY"))assertThatThrownBy(()->service.collect(new CollectionAdapter.Target(kind,"synthetic","B0TEST0001",1),"synthetic-job")).hasMessageContaining("仅用于产品监控");
+        assertThat(service.kinds()).containsExactlyInAnyOrder("PRODUCT","STORE");
+        for(String kind:java.util.List.of("CANDIDATE","WATCH_NOVELTY"))assertThatThrownBy(()->service.collect(new CollectionAdapter.Target(kind,"synthetic","B0TEST0001",1),"synthetic-job")).hasMessageContaining("仅支持产品监控");
         org.mockito.Mockito.verifyNoInteractions(runs);
     }
     @Test void mapsObservedFieldsWithoutInventingMissingPriceOrAvailability() throws Exception {
@@ -43,6 +43,21 @@ class ApifyAdapterTest {
         var blocked=json.readTree("[{\"asin\":\"B0TEST0001\",\"statusMessage\":\"BLOCKED\"}]");
         assertThatThrownBy(()->ApifyAdapter.productObservation(json,"B0TEST0001",blocked,at)).isInstanceOf(CollectionAdapter.CollectionFailure.class);
         assertThatThrownBy(()->ApifyAdapter.productObservation(json,"B0TEST0002",blocked,at)).hasMessageContaining("不一致");
+    }
+    @Test void missingTitleDoesNotDiscardAnIdentifiedSellerProduct() throws Exception {
+        var result=ApifyAdapter.storeObservation(json,"SYNTHETIC",json.readTree(
+            "[{\"seller_id\":\"SYNTHETIC\",\"asin\":\"B0TEST0001\",\"product_title\":null}]"),at);
+        assertThat(result.fields().at("/products/0/title").asText()).isEqualTo("B0TEST0001");
+    }
+    @Test void distinguishesExplicitZeroFromAnUnknownRatingCount() throws Exception {
+        var rows=json.readTree("""
+            [{"seller_id":"SYNTHETIC","asin":"B0TEST0001","product_num_ratings":0,"product_star_rating":"0"},
+             {"seller_id":"SYNTHETIC","asin":"B0TEST0002","product_num_ratings":null}]
+            """);
+        var result=ApifyAdapter.storeObservation(json,"SYNTHETIC",rows,at).fields();
+        assertThat(result.at("/products/0/ratingCount").asInt(-1)).isZero();
+        assertThat(result.at("/products/0/rating").isMissingNode()).isTrue();
+        assertThat(result.at("/products/1/ratingCount").isMissingNode()).isTrue();
     }
     @Test void sellerResultsAreDeduplicatedAndNeverProveDelisting() throws Exception {
         var items=json.readTree("[{\"seller_id\":\"SYNTHETIC\",\"asin\":\"B0TEST0001\",\"product_title\":\"Synthetic\",\"product_price\":\"$12.99\",\"currency\":\"USD\"}]");

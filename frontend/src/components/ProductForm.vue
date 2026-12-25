@@ -20,7 +20,7 @@ import { runtimeConfig } from '@/config/runtime'
 import { session } from '@/state/session'
 
 defineOptions({ inheritAttrs: false })
-const props = defineProps<{ initial?: ProductInput; busy?: boolean; submitLabel: string; showCancel?: boolean; focusVariantId?: string | undefined; focusField?: 'image' | 'dimensions' | 'weight' | 'supplier' | undefined }>()
+const props = defineProps<{ initial?: ProductInput; busy?: boolean; submitLabel: string; showCancel?: boolean; focusVariantId?: string | undefined; focusField?: 'image' | 'dimensions' | 'weight' | 'supplier' | 'material' | 'customers' | undefined }>()
 const emit = defineEmits<{ submit: [value: ProductInput]; cancel: [] }>()
 const suppliers = ref<SupplierDto[]>([]); const materials = ref<MaterialDetailDto[]>([])
 const balances = ref<InventoryBalanceViewDto[]>([]); const inventoryFailed = ref(false)
@@ -36,15 +36,20 @@ const initialSnapshot = ref(JSON.stringify(model))
 const initialVariants = [...model.variants]
 const dirty = computed(() => JSON.stringify(model) !== initialSnapshot.value)
 const discardPrompt = ref(false)
+const switchingChild = ref(false)
 let pendingDiscard: (() => void) | undefined
 let pendingKeep: (() => void) | undefined
-function requestClose() {
+function requestChange(proceed: () => void, switching = false) {
   if (props.busy || uploading.value.size || discardPrompt.value) return
-  if (!dirty.value) { emit('cancel'); return }
-  pendingDiscard = () => emit('cancel'); pendingKeep = undefined; discardPrompt.value = true
+  if (!dirty.value) { proceed(); return }
+  switchingChild.value = switching
+  pendingDiscard = proceed; pendingKeep = undefined; discardPrompt.value = true
 }
+function requestClose() { requestChange(() => emit('cancel')) }
+function requestSibling(proceed: () => void) { requestChange(proceed, true) }
 function resolveDiscard(discard: boolean) {
   discardPrompt.value = false
+  switchingChild.value = false
   if (discard) pendingDiscard?.(); else pendingKeep?.()
   pendingDiscard = undefined; pendingKeep = undefined
 }
@@ -63,7 +68,7 @@ if (inject(matchedRouteKey, undefined)) {
 }
 onMounted(() => window.addEventListener('beforeunload', beforeUnload))
 onBeforeUnmount(() => { window.removeEventListener('beforeunload', beforeUnload); pendingKeep?.() })
-defineExpose({ requestClose })
+defineExpose({ requestClose, requestSibling })
 function addVariant() { const variant = blankVariant(); model.variants.push(variant); if (customersLoaded.value) initializeCustomers(model.variants.at(-1)!); else void loadCustomers() }
 function removeVariant(index: number) {
   if (props.busy || uploading.value.size) return
@@ -211,8 +216,9 @@ onMounted(async () => {
   if (!props.focusField || !props.focusVariantId) return
   const index = model.variants.findIndex(variant => variant.id === props.focusVariantId)
   if (index < 0) return
-  const tab = props.focusField === 'supplier' ? 'purchase' : props.focusField === 'image' ? 'basic' : 'specs'
+  const tab = props.focusField === 'material' ? 'materials' : props.focusField === 'customers' ? 'customers' : props.focusField === 'supplier' ? 'purchase' : props.focusField === 'image' ? 'basic' : 'specs'
   setTab(index, tab)
+  if (tab === 'materials') await ensureReferences(tab)
   await nextTick()
   const editor = formElement.value?.querySelector<HTMLElement>(`[data-variant-index="${index}"]`)
   const target = editor?.querySelector<HTMLElement>(`[data-product-field="${props.focusField}"]`)
@@ -392,6 +398,7 @@ const formElement = ref<HTMLFormElement>()
             <button
               v-if="customerSelectionAvailable"
               type="button"
+              data-product-field="customers"
               :class="{ active: activeTab(variantIndex) === 'customers' }"
               :aria-pressed="activeTab(variantIndex) === 'customers'"
               @click="setTab(variantIndex, 'customers')"
@@ -732,6 +739,7 @@ const formElement = ref<HTMLFormElement>()
               <button
                 type="button"
                 class="product-select-button"
+                data-product-field="material"
                 aria-label="添加辅料"
                 :disabled="loadingReferences || busy"
                 @click="materialTarget = variant"
@@ -898,6 +906,7 @@ const formElement = ref<HTMLFormElement>()
   </form>
   <UnsavedChangesDialog
     v-if="discardPrompt"
+    v-bind="switchingChild ? { message: '当前子体的修改尚未保存，切换后会丢失这些修改。', discardLabel: '放弃并切换' } : {}"
     @keep="resolveDiscard(false)"
     @discard="resolveDiscard(true)"
   />

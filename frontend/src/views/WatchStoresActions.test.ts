@@ -16,6 +16,23 @@ async function setup(){
 }
 beforeEach(()=>{vi.clearAllMocks();vi.mocked(apiRequest).mockImplementation(async(path)=>path==='/v1/watch/stores'?[store]:path==='/v1/watch/today'?[]:store)})
 describe('watch list actions',()=>{
+ it('filters and sorts today across stores before pagination without reading event history',async()=>{
+  const stores=[store,{...store,id:'other',storeName:'Another store'},{...store,id:'third',storeName:'Pending only'}]
+  const counts=[{storeId:'store1',listed:5,novel:1},{storeId:'other',listed:4,novel:4},{storeId:'third',listed:10,novel:0}]
+  vi.mocked(apiRequest).mockImplementation(async p=>p==='/v1/watch/today'?counts:stores)
+  const w=await setup()
+  await w.findAll('.watch-scopes button')[1]!.trigger('click')
+  expect(w.findAll('tbody tr')).toHaveLength(2)
+  expect(w.get('tbody tr a').text()).toBe('Another store')
+  await w.get('[aria-label="按今日新品排序"]').trigger('click')
+  expect(w.get('tbody tr a').text()).toBe('Test Store')
+  await w.findAll('.watch-scopes button')[2]!.trigger('click')
+  expect(w.get('tbody tr a').text()).toBe('Pending only')
+  expect(apiRequest).toHaveBeenCalledTimes(2)
+  await w.get('[aria-label="Another store 今日新品 4"]').trigger('click')
+  expect(w.getComponent({name:'WatchStoreDetail'}).props('initialTab')).toBe('novelty')
+  w.unmount()
+ })
  it('filters the local index once after typing and supports immediate submit and reset',async()=>{
   vi.useFakeTimers()
   const w=await setup()

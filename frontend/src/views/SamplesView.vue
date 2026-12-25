@@ -11,6 +11,7 @@ import { runtimeConfig } from '@/config/runtime'
 import { beijingDateTime } from '@/utils/dateTime'
 import { sampleSpecification } from '@/utils/sampleSpecification'
 import { vSingleSelect } from '@/directives/singleSelect'
+import PendingSamples from '@/components/development/PendingSamples.vue'
 import SampleLabelDialog from '@/components/SampleLabelDialog.vue'
 import SampleDetailDialog from '@/components/SampleDetailDialog.vue'
 import ShipmentProductImage from '@/components/ShipmentProductImage.vue'
@@ -25,6 +26,15 @@ import UnsavedChangesDialog from '@/components/UnsavedChangesDialog.vue'
 import RowMoreActions from '@/components/RowMoreActions.vue'
 import AccessDialog from '@/components/AccessDialog.vue'
 import '@/styles/sampleManagement.css'
+const pendingSamples=ref<InstanceType<typeof PendingSamples>>()
+function refreshSamples(){
+ void load()
+ void pendingSamples.value?.refresh()
+}
+function receivedSample(location:string){
+ success.value='样品已登记到 '+location
+ void Promise.all([load(),loadParents()])
+}
 const backendReady=ref(false),compatError=ref('')
 async function checkBackend(){try{backendReady.value=(await samplesApi.capabilities()).closeoutVersion>=1;compatError.value=backendReady.value?'':'本地后端尚未同步样品新版本，暂仅提供原有查询和打印。'}catch{compatError.value='样品新接口尚不可用，新增、编辑、移除及批量功能暂不可用，请同步后端后重试。'}}
 const writable=computed(()=>runtimeConfig.authMode==='password'&&session.canAccess(['samples.write']))
@@ -114,7 +124,13 @@ async function exportRows(){exporting.value=true;actionError.value='';try{const 
 function message(e:unknown){return e instanceof Error?e.message:'操作失败，请重试'}
 function beforeUnload(e:BeforeUnloadEvent){if(dirty.value||working.value||pending.value){e.preventDefault();e.returnValue=''}}
 onBeforeRouteLeave(async()=>{saveView();return working.value?false:(!dirty.value&&!pending.value)||await confirmAction(pending.value?'保存结果待确认，原请求将保留，可返回确认。确定离开吗？':'样品尚未保存，确定放弃并离开吗？', { unsaved: !pending.value, discardLabel: '放弃并离开' })})
-onMounted(async()=>{try{const saved=JSON.parse(sessionStorage.getItem(stateKey)??'null');if(saved){query.value=applied.value=typeof saved.q==='string'?saved.q:'';parent.value=appliedParent.value=typeof saved.parent==='string'?saved.parent:'';for(const key of Object.keys(filters) as (keyof SampleFilters)[])if(typeof saved.filters?.[key]===typeof filters[key])Object.assign(filters,{[key]:saved.filters[key]});appliedFilters.value={...filters};page.value=Math.max(1,Number(saved.page)||1);size.value=[10,20,50,100].includes(saved.size)?saved.size:20;scrollTop=Math.max(0,Number(saved.scrollTop)||0)}}catch{/* Use defaults. */}await checkBackend();if(!backendReady.value){appliedFilters.value=emptySampleFilters();Object.assign(filters,emptySampleFilters())}void load();void loadParents();window.addEventListener('beforeunload',beforeUnload)})
+onMounted(async()=>{try{const saved=JSON.parse(sessionStorage.getItem(stateKey)??'null');if(saved){query.value=applied.value=typeof saved.q==='string'?saved.q:'';parent.value=appliedParent.value=typeof saved.parent==='string'?saved.parent:'';for(const key of Object.keys(filters) as (keyof SampleFilters)[])if(typeof saved.filters?.[key]===typeof filters[key])Object.assign(filters,{[key]:saved.filters[key]});appliedFilters.value={...filters};page.value=Math.max(1,Number(saved.page)||1);size.value=[10,20,50,100].includes(saved.size)?saved.size:20;scrollTop=Math.max(0,Number(saved.scrollTop)||0)}}catch{/* Use defaults. */}const linked=new URLSearchParams(window.location.search)
+if(linked.has('sampleSku')||linked.has('pendingSku')){
+ query.value=applied.value=linked.get('sampleSku')||''
+ parent.value=appliedParent.value=''
+ appliedFilters.value=emptySampleFilters();Object.assign(filters,emptySampleFilters());page.value=1;scrollTop=0
+}
+await checkBackend();if(!backendReady.value){appliedFilters.value=emptySampleFilters();Object.assign(filters,emptySampleFilters())}void load();void loadParents();window.addEventListener('beforeunload',beforeUnload)})
 onBeforeUnmount(()=>{saveView();++listSequence;window.removeEventListener('beforeunload',beforeUnload);dialog.value?.close()})
 </script>
 <template>
@@ -226,6 +242,14 @@ onBeforeUnmount(()=>{saveView();++listSequence;window.removeEventListener('befor
       >
         新增样品
       </button>
+      <PendingSamples
+        v-if="backendReady && !appliedFilters.deleted"
+        ref="pendingSamples"
+        :writable="writable"
+        :disabled="blocked"
+        @registered="receivedSample"
+        @edit="edit"
+      />
       <template v-if="!appliedFilters.deleted">
         <button
           type="button"
@@ -244,7 +268,7 @@ onBeforeUnmount(()=>{saveView();++listSequence;window.removeEventListener('befor
       <button
         type="button"
         :disabled="loading || busy"
-        @click="load"
+        @click="refreshSamples"
       >
         刷新
       </button>

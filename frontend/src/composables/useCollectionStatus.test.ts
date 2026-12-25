@@ -21,7 +21,14 @@ describe('manual collection feedback',()=>{
   const w=await setup('PRODUCT');expect(status.enabled.value).toBe(true);expect(status.label('s1')).toBe('今日预算已预留完')
   next=[{...row('s1','RETRY','new'),reason:'Apify正在采集'}];await status.refresh();expect(status.label('s1')).toBe('采集中…');expect(status.pending('s1')).toBe(true);w.unmount()
  })
- it('does not advertise Apify as an available store source',async()=>{
+ it('shows seller fallback and partial field provenance when Apify is enabled for stores',async()=>{
+  vi.mocked(apiRequest).mockImplementation(async path=>path==='/v1/collection/status'?{sources:[{provider:'apify-amazon-us',approved:true,kinds:['PRODUCT','STORE']}]}:next)
+  next=[{...row('s1','PARTIAL'),reason:'鸥鹭补查匹配 2 件购物车商品，非全店清单。Apify连接失败'}]
+  const w=await setup();expect(status.enabled.value).toBe(true);expect(status.label('s1')).toBe('鸥鹭补查')
+  next=[{...row('s1','SUCCEEDED','new'),reason:'鸥鹭补充 11 件'}];await status.refresh()
+  expect(status.label('s1')).toBe('已更新 · 鸥鹭补充');w.unmount()
+ })
+ it('does not advertise Apify when the backend only approves products',async()=>{
   vi.mocked(apiRequest).mockImplementation(async path=>path==='/v1/collection/status'?{sources:[{provider:'apify-amazon-us',approved:true,kinds:['PRODUCT']}]}:[])
   const w=await setup();expect(status.enabled.value).toBe(false);w.unmount()
  })

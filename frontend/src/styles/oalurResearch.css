@@ -1,0 +1,25 @@
+.og-work,.og-panel,.og-trial{display:grid;gap:6px;min-width:0;grid-template-columns:minmax(0,1fr);align-content:start;color:#233853;font-family:inherit;font-size:13px;line-height:1.55;font-variant-numeric:tabular-nums}
+.og-panel{padding:10px 12px;border:1px solid #dce4ee;border-radius:6px;background:white}
+.og-line{display:flex;gap:6px;flex-wrap:wrap;align-items:center;min-width:0}
+.og-line>b:first-child{font-size:14px}.og-end{margin-left:auto}
+:is(.og-work,.og-panel,.og-trial) :is(input:not([type=checkbox]),textarea.word-input,textarea.og-term,select,button,.og-btn){min-height:32px;box-sizing:border-box;max-width:100%;padding:4px 9px;border-radius:4px;border:1px solid #cfdae9;font:inherit;background:white;color:#294463}
+:is(.og-panel,.og-work,.og-trial) :is(button,.og-btn){cursor:pointer;white-space:nowrap;text-decoration:none}
+:is(.og-panel,.og-work) :is(button:hover,.og-btn:hover,.og-on){border-color:#82adeb;color:#175ccc;background:#eff6ff}
+:is(.og-work,.og-panel) button.og-primary{background:#2466d3;color:white;border-color:#2466d3}
+:is(.og-panel,.og-work) button:disabled{opacity:.53;cursor:default}
+:is(.og-panel,.og-work,.og-trial) :is(p,h3){margin:0}
+:is(.og-panel,.og-work,.og-trial) small{color:#657993;font-size:12px}
+:is(.og-panel,.og-work,.og-trial) summary{cursor:pointer;color:#235ab2;padding:5px 0}
+.og-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(106px,1fr));gap:6px}.og-fields label{display:grid;gap:3px;font-size:12px;color:#4d6380}.og-fields :is(input,select){width:100%;min-width:0}
+.og-scroll{overflow:auto;max-height:calc(100dvh - 295px);min-height:140px;border:1px solid #e1e8f0;border-radius:4px}
+.og-scroll table{border-spacing:0;width:100%;white-space:nowrap;text-align:right;color:#233853;font-size:13px}
+.og-scroll :is(th,td){padding:7px 9px;border-bottom:1px solid #e7edf4;vertical-align:middle}
+.og-scroll th{position:sticky;top:0;background:#f3f7fc;color:#586d88;z-index:2;font-weight:500}
+.og-scroll :is(td,th):first-child{text-align:left}.og-scroll tbody tr:hover,.og-scroll .og-focus{background:#eff6ff}
+.og-scroll button.og-link,.og-work .og-link{background:none;border:0;color:#185dc5;padding:0;min-height:26px;text-align:left}
+.og-up{color:#087661!important}.og-warn{color:#ac5109!important}.og-band{padding:7px 10px;background:#f1f6ff;border-radius:4px;overflow-wrap:anywhere}
+.og-split{display:grid;grid-template-columns:minmax(0,1.32fr) minmax(380px,1fr);gap:6px;align-items:start}
+.og-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(105px,1fr));gap:6px}.og-kpis>span{display:grid;padding:7px 10px;background:#f5f8fc;border-radius:4px;color:#61758f;font-size:12px}.og-kpis b{font-size:17px;font-weight:600;color:#18375c}
+.og-pill{font-size:12px;color:#205aaf;background:#eaf2ff;border-radius:4px;padding:2px 6px}
+.og-txt{white-space:pre-wrap;overflow-wrap:anywhere}.og-gap{height:4px;background:#e5edf8;border-radius:2px}.og-gap i{display:block;height:100%;border-radius:2px;background:#6092df}
+@media(max-width:1080px){.og-split{grid-template-columns:minmax(0,1fr)}.og-scroll{max-height:56dvh}}

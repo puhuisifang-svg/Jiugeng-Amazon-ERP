@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import '@/styles/productManagement.css'
+import { productRow, useProductCustomerCounts, useProductSplit, type ProductPosition } from '@/composables/useProductSplit'
 import ProductUiState from '@/components/ProductUiState.vue'
 import ProductRestoreDialog from '@/components/ProductRestoreDialog.vue'
 import ProductInventoryDialog from '@/components/ProductInventoryDialog.vue'
@@ -26,6 +27,9 @@ import ParentProductDetailDialog from '@/components/ParentProductDetailDialog.vu
 import SkuDetailDialog from '@/components/SkuDetailDialog.vue'
 import ProductForm from '@/components/ProductForm.vue'
 import ProductEditDialog from '@/components/ProductEditDialog.vue'
+import ProductLibrary from '@/components/development/ProductLibrary.vue'
+import AssetIcon from '@/components/development/AssetIcon.vue'
+import ProductSiblingNav from '@/components/ProductSiblingNav.vue'
 import SyntheticNotice from '@/components/SyntheticNotice.vue'
 import { runtimeConfig } from '@/config/runtime'
 import { session } from '@/state/session'
@@ -42,13 +46,19 @@ async function downloadPreviewImage() {
 }
 const imagePreview = ref<{ imageAssetId?: string | undefined; imageUrl?: string | undefined; variantName: string } | null>(null)
 watch(imagePreview, () => { imageDownloadError.value = '' })
-type ColumnKey = 'image' | 'sku' | 'status' | 'dimensions' | 'weight' | 'supplier' | 'material' | 'updated' | 'stock'
+type ColumnKey = 'customers' | 'image' | 'sku' | 'status' | 'dimensions' | 'weight' | 'supplier' | 'material' | 'updated' | 'stock'
 const columns: Array<{ key: ColumnKey; label: string }> = [
   { key: 'image', label: '图片' }, { key: 'sku', label: '品名' },
   { key: 'status', label: '状态' }, { key: 'dimensions', label: '规格' },
-  { key: 'weight', label: '包装重量' }, { key: 'supplier', label: '供应商' }, { key: 'material', label: '辅料' }, { key: 'updated', label: '更新时间' }, { key: 'stock', label: '库存数（件）' },
+  { key: 'customers', label: '关联客户' }, { key: 'weight', label: '包装重量' }, { key: 'supplier', label: '供应商' }, { key: 'material', label: '辅料' }, { key: 'updated', label: '更新时间' }, { key: 'stock', label: '库存数（件）' },
 ]
-const defaultColumns: ColumnKey[] = ['image', 'sku', 'status', 'stock', 'dimensions', 'weight']
+const formal = runtimeConfig.authMode === 'password'
+const canViewCustomers = computed(() => formal && session.canAccess(['products.write', 'customers.read']))
+function allowedColumn(key: ColumnKey) {
+  if (key === 'customers') return canViewCustomers.value
+  return key !== 'supplier' || session.canAccess(['suppliers.read'])
+}
+const defaultColumns = (['image', 'sku', 'status', 'stock', 'dimensions', 'weight', 'customers'] satisfies ColumnKey[]).filter(allowedColumn)
 const storageKey = computed(() => `jiugeng.product-management.columns.v2.${session.user.value?.id ?? 'current'}`)
 function orderedColumns(keys: ColumnKey[]): ColumnKey[] {
   return [...(keys.includes('image') ? ['image' as const] : []), 'sku', ...keys.filter(key => key !== 'image' && key !== 'sku')]
@@ -61,29 +71,57 @@ function restoredColumns(): ColumnKey[] {
   } catch { return defaultColumns }
 }
 
-const formal = runtimeConfig.authMode === 'password'
-const listHost = ref<HTMLElement>()
+const compact = ref(false)
+const searchInput = ref<HTMLInputElement>()
+const childScrolled = ref(false)
+function onChildScroll(event: Event) {
+  childScrolled.value = (event.currentTarget as HTMLElement).scrollTop > 80
+}
+function childTop() {
+  const list = childPanel.value?.querySelector<HTMLElement>('.table-viewport')
+  if (list) { list.scrollTop = 0; list.focus({ preventScroll: true }) }
+}
+function focusSearch(event: KeyboardEvent) {
+  if (event.key !== '/' || event.defaultPrevented || event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return
+  if (event.target instanceof HTMLElement && (event.target.isContentEditable || event.target.closest('input,textarea,select,[role="textbox"]'))) return
+  if (libraryDirty.value || document.querySelector('dialog[open], [aria-modal="true"], .operation-dialog')) return
+  if (toolsCollapsed.value && searchInput.value?.closest('.product-ui')?.getClientRects().length) {
+    event.preventDefault()
+    toolsCollapsed.value = false
+    void nextTick(() => searchInput.value?.select())
+    return
+  }
+  if (!searchInput.value?.getClientRects().length) return
+  event.preventDefault()
+  searchInput.value.select()
+}
 const showDeleted = ref(false)
 const inventoryTarget = ref<{ id: string; name: string; parentName: string }>()
 const stockBalances = ref<Record<string, number>>({})
 const matchingVariantIds = ref<string[]>([]), serverSkuCount = ref(0)
 const moreFilters = ref(false)
-let scrollTop = 0, initialLoad = true, restoringView = true
+let restoringView = true
 const focusAfterSave = ref<string>(), focusParentAfterSave = ref<string>()
 const stateKey = `jiugeng.products.view.${session.user.value?.id ?? 'current'}`
 function readViewState() { try { return JSON.parse(sessionStorage.getItem(stateKey) ?? 'null') } catch { return null } }
 const savedView = readViewState()
-function captureScroll() { scrollTop = listHost.value?.querySelector('.table-viewport')?.scrollTop ?? scrollTop }
-function saveViewState() { captureScroll(); try { sessionStorage.setItem(stateKey, JSON.stringify({ filters: { ...filters }, page: page.value, size: size.value, expanded: expanded.value, scrollTop })) } catch { /* Optional preference storage. */ } }
+function saveViewState() {
+  try {
+    sessionStorage.setItem(stateKey, JSON.stringify({
+      filters: { ...filters }, page: page.value, size: size.value, position: snapshot(),
+      compact: compact.value, moreFilters: moreFilters.value, beforeSearch,
+    }))
+  } catch { /* Preference storage is optional. */ }
+}
 function skuStock(id?: string) { return formal ? stockBalances.value[id ?? ''] ?? 0 : undefined }
 function parentStock(product: ProductDetailDto) { return formal ? product.variants.reduce((sum,v)=>sum+BigInt(skuStock(v.id) ?? 0),0n).toString() : undefined }
 function missingFields(variant: ProductVariantDto) {
-  return [!variant.imageAssetId && !variant.imageUrl ? '图片' : '', [variant.itemLengthCm,variant.itemWidthCm,variant.itemHeightCm].some(v=>v==null) ? '规格' : '', variant.packageWeightGrams == null ? '重量' : '', !variant.suppliers.length ? '供应商' : ''].filter(Boolean)
+  return [!variant.imageAssetId && !variant.imageUrl ? '图片' : '', [variant.itemLengthCm,variant.itemWidthCm,variant.itemHeightCm].some(v=>v==null) ? '规格' : '', variant.packageWeightGrams == null ? '重量' : '', !variant.suppliers.length ? '供应商' : '', !variant.materials.length ? '辅料' : ''].filter(Boolean)
 }
 const rows = ref<SkuListItemDto[]>([]); const products = ref<ProductDetailDto[]>([])
 const total = ref(0); const page = ref(0); const size = ref(20); const loading = ref(true); const saving = ref(false)
 const error = ref(''); const success = ref(''); const selected = ref<string[]>([])
-const expanded = ref<string[]>([])
+const loadError = ref('')
 const deleteTarget = ref<{ product: ProductDetailDto; variant?: ProductVariantDto }>()
 const deleteError = ref(''), deleting = ref(false)
 const deleteBlockedReason = computed(() => {
@@ -117,7 +155,7 @@ const exportScope = ref<'FILTERED' | 'SELECTED'>('FILTERED')
 const detailRow = ref<SkuListItemDto | null>(null); const editProduct = ref<ProductDetailDto | null>(null); const focusVariantId = ref<string>()
 const visibleColumns = ref<ColumnKey[]>(restoredColumns())
 const columnDraft = ref<ColumnKey[]>([...visibleColumns.value])
-const columnSearch = ref(''); const filteredColumns = computed(() => columns.filter(column => column.label.includes(columnSearch.value.trim()) && (column.key !== 'supplier' || session.canAccess(['suppliers.read']))))
+const columnSearch = ref(''); const filteredColumns = computed(() => columns.filter(column => column.label.includes(columnSearch.value.trim()) && allowedColumn(column.key)))
 const filters = reactive({ field: 'KEYWORD', q: '', exact: false, status: '', productStatus: '', productType: '', stock: '', missing: '', hasImage: '', hasSupplier: '', hasMaterial: '', sort: 'updatedAt', direction: 'desc' })
 
 const filterNames: Record<string, string> = { q: '关键词', productStatus: '产品状态', status: '子体状态', stock: '库存', missing: '资料缺项', hasImage: '图片', hasSupplier: '供应商', hasMaterial: '辅料', productType: '类型', field: '搜索范围', exact: '匹配方式' }
@@ -135,7 +173,7 @@ function removeFilter(key: string) {
   else if (key === 'field') filters.field = 'KEYWORD'
   else if (key in filters) Object.assign(filters, { [key]: '' })
 }
-const missingFieldKeys = { 图片: 'image', 规格: 'dimensions', 重量: 'weight', 供应商: 'supplier' } as const
+const missingFieldKeys = { 图片: 'image', 规格: 'dimensions', 重量: 'weight', 供应商: 'supplier', 辅料: 'material' } as const
 function fillMissing(row: SkuListItemDto, label: string) { void openEdit(row, missingFieldKeys[label as keyof typeof missingFieldKeys]) }
 function openInventory(row: SkuListItemDto) {
   if (formal && row.variant.id && session.canAccess(['inventory.read'])) inventoryTarget.value = { id: row.variant.id, name: row.variant.variantName, parentName: row.productName }
@@ -153,14 +191,14 @@ function openAddSku() {
   addSkuProductId.value = selectedProducts.value.length === 1 ? selectedProducts.value[0]!.id : ''
   error.value = ''; showAddSku.value = true
 }
-function hasColumn(key: ColumnKey) { return visibleColumns.value.includes(key) && (key !== 'supplier' || session.canAccess(['suppliers.read'])) }
+function hasColumn(key: ColumnKey) { return visibleColumns.value.includes(key) && allowedColumn(key) }
 function labelStatus(status: string) { return status === 'ACTIVE' ? '启用' : status === 'DRAFT' ? '待定' : '停用' }
 function dimensionLabel(variant: ProductVariantDto) {
   const item = [variant.itemLengthCm, variant.itemWidthCm, variant.itemHeightCm]
   const pack = [variant.packageLengthCm, variant.packageWidthCm, variant.packageHeightCm]
   if (item.every(value => value != null)) return `产品 ${item.join('×')} cm`
   if (pack.every(value => value != null)) return `包装 ${pack.join('×')} cm`
-  return variant.itemDimensions || variant.packageDimensions || '—'
+  return variant.itemDimensions || variant.packageDimensions || variant.specification || '—'
 }
 function toInput(product: ProductDetailDto): ProductInput {
   return { imageAssetId: product.imageAssetId, productCode: product.productCode, productName: product.productName, productType: product.productType, description: product.description, status: product.status, version: product.version, variants: product.variants.map(variant => ({ id: variant.id, customs: variant.customs, skuCode: variant.skuCode, variantName: variant.variantName, nameHighlighted: variant.nameHighlighted, nameStyles: variant.nameStyles, itemDimensions: variant.itemDimensions, packageDimensions: variant.packageDimensions, itemLengthCm: variant.itemLengthCm, itemWidthCm: variant.itemWidthCm, itemHeightCm: variant.itemHeightCm, packageLengthCm: variant.packageLengthCm, packageWidthCm: variant.packageWidthCm, packageHeightCm: variant.packageHeightCm, packageWeightGrams: variant.packageWeightGrams, status: variant.status, imageAssetId: variant.imageAssetId, imageUrl: variant.imageUrl, version: variant.version, suppliers: structuredClone(toRaw(variant.suppliers)), materials: structuredClone(toRaw(variant.materials)) })) }
@@ -171,7 +209,9 @@ const displayedColumns = computed(() => orderedColumns(visibleColumns.value).fil
 const groups = computed(() => {
   if (formal) {
     const ids = new Set(matchingVariantIds.value)
-    return products.value.map(product=>({ product, children: product.variants.filter(v=>ids.has(v.id ?? '')).map(variant=>({ productId: product.id, productCode: product.productCode, productName: product.productName, productStatus: product.status, productType: product.productType, variant, businessAvailable: product.status === 'ACTIVE' && variant.status === 'ACTIVE', updatedAt: product.updatedAt } as SkuListItemDto)) }))
+    return products.value.map(product => ({
+      product, children: product.variants.filter(v => ids.has(v.id ?? '')).map(variant => productRow(product, variant)),
+    }))
   }
   const f = appliedFilters.value
   const needles = f.q.trim().toLocaleUpperCase().split(/\r?\n/).filter(Boolean)
@@ -191,11 +231,7 @@ const groups = computed(() => {
   }
   return products.value.map(product => ({
     product,
-    children: product.variants.filter(variant => matches(product, variant)).map(variant => ({
-      productId: product.id, productCode: product.productCode, productName: product.productName,
-      productType: product.productType, productStatus: product.status, variant,
-      businessAvailable: product.status === 'ACTIVE' && variant.status === 'ACTIVE', updatedAt: product.updatedAt,
-    } as SkuListItemDto)),
+    children: product.variants.filter(variant => matches(product, variant)).map(variant => productRow(product, variant)),
   })).filter(group => group.children.length || (!group.product.variants.length && matches(group.product)))
     .sort((a, b) => {
       const first = f.sort === 'sku' ? a.product.productName : a.product.updatedAt ?? ''
@@ -206,7 +242,65 @@ const groups = computed(() => {
 const pageGroups = computed(() => formal ? groups.value : groups.value.slice(page.value * size.value, (page.value + 1) * size.value))
 const pageRows = computed(() => pageGroups.value.flatMap(group => group.children))
 const matchingSkuCount = computed(() => formal ? serverSkuCount.value : groups.value.reduce((sum, group) => sum + group.children.length, 0))
-function toggleParent(id: string) { expanded.value = expanded.value.includes(id) ? expanded.value.filter(value => value !== id) : [...expanded.value, id] }
+const {
+  parentList, parentOffscreen, childPanel, activeGroup, currentRows, matchedIds, partial, showAll, snapshot,
+  resetPosition, capture, restore, restoreChildren, chooseParent, locateParent, revealVariant, parentKey, toggleScope,
+} = useProductSplit(pageGroups)
+const activeProduct = computed(() => activeGroup.value?.product)
+const toolsCollapsed=ref(false)
+const libraryOpen=ref(false),librarySku=ref(''),libraryDirty=ref(false)
+const libraryPanel=ref<InstanceType<typeof ProductLibrary>>()
+const mountedLibrary=ref('')
+function showLibrary(sku=librarySku.value){
+  if(libraryDirty.value||libraryOpen.value||!activeProduct.value)return
+  capture()
+  librarySku.value=sku
+  mountedLibrary.value=activeProduct.value.id
+  libraryOpen.value=true
+  void nextTick(()=>libraryPanel.value?.revealSku())
+}
+async function showChildren(){
+  if(!libraryOpen.value)return
+  if(libraryDirty.value){
+    if(!await libraryPanel.value?.leave())return
+    mountedLibrary.value=''
+    libraryDirty.value=false
+  }
+  libraryOpen.value=false
+  await nextTick()
+  restoreChildren()
+  childScrolled.value=(childPanel.value?.querySelector('.table-viewport')?.scrollTop??0)>80
+}
+function changeCover(sku:string,assetId:string){
+ const variant=activeProduct.value?.variants.find(v=>v.id===sku)
+ if(variant)variant.imageAssetId=assetId
+}
+watch(()=>activeProduct.value?.id,(id)=>{
+  librarySku.value=''
+  mountedLibrary.value=libraryOpen.value&&id?id:''
+})
+const { counts: customerCounts, failed: customersFailed, retry: retryCustomers } = useProductCustomerCounts(
+  () => !loading.value && hasColumn('customers') ? activeProduct.value : undefined,
+)
+const selectedIds = computed(() => new Set(selected.value))
+function groupSelected(children: SkuListItemDto[]) {
+  return children.length > 0 && children.every(row => selectedIds.value.has(row.variant.id ?? ''))
+}
+function partSelected(children: SkuListItemDto[]) {
+  return children.some(row => selectedIds.value.has(row.variant.id ?? '')) && !groupSelected(children)
+}
+const specSort = ref(0)
+const displayRows = computed(() => {
+  if (!specSort.value) return currentRows.value
+  return [...currentRows.value].sort((a, b) => specSort.value *
+    dimensionLabel(a.variant).localeCompare(dimensionLabel(b.variant), 'zh-CN', { numeric: true }))
+})
+async function sortSpecifications() {
+  specSort.value = specSort.value === 1 ? -1 : specSort.value === -1 ? 0 : 1
+  await nextTick()
+  const list = childPanel.value?.querySelector('.table-viewport')
+  if (list) list.scrollTop = 0
+}
 function toggleGroup(children: SkuListItemDto[]) {
   const ids = children.flatMap(row => row.variant.id ? [row.variant.id] : [])
   selected.value = ids.every(id => selected.value.includes(id)) ? selected.value.filter(id => !ids.includes(id)) : [...new Set([...selected.value, ...ids])]
@@ -218,16 +312,18 @@ async function editParent(product: ProductDetailDto) {
   catch (exception) { error.value = apiMessage(exception, '产品加载失败。') }
   finally { saving.value = false }
 }
-async function load() {
+function load() { return loadPage(true) }
+async function loadPage(keepPosition: boolean) {
   const sequence = ++loadSequence
-  const first = initialLoad; initialLoad = false
-  if (!first) captureScroll()
-  loading.value = true; error.value = ''
+  const request = { ...filters }
+  if (keepPosition) capture()
+  childScrolled.value = false
+  loading.value = true; loadError.value = ''; error.value = ''
   try {
-    const result = formal ? await productManagementApi.page({ ...filters, page: page.value, size: size.value, ...(focusParentAfterSave.value ? { focusProductId: focusParentAfterSave.value } : {}) }) : await domainApi.products()
+    const result = formal ? await productManagementApi.page({ ...request, page: page.value, size: size.value, ...(focusParentAfterSave.value ? { focusProductId: focusParentAfterSave.value } : {}) }) : await domainApi.products()
     if (sequence !== loadSequence) return
     products.value = result.items
-    appliedFilters.value = { ...filters }
+    appliedFilters.value = request
     if ('matchingVariantIds' in result) {
       matchingVariantIds.value = result.matchingVariantIds; serverSkuCount.value = result.matchingSkuCount
       stockBalances.value = Object.fromEntries(result.balances.map(b=>[b.variantId,b.quantity]))
@@ -235,43 +331,79 @@ async function load() {
     } else { total.value = groups.value.length; page.value = Math.min(page.value, totalPages.value - 1) }
     rows.value = groups.value.flatMap(group => group.children)
     selected.value = selected.value.filter(id => rows.value.some(row => row.variant.id === id))
-    if ((!first || !savedView) && (filters.q || filters.status || filters.hasImage || filters.hasSupplier || filters.hasMaterial || filters.stock || filters.missing)) expanded.value = groups.value.map(group => group.product.id)
-  } catch (exception) { if (sequence === loadSequence) error.value = apiMessage(exception, '产品管理 数据加载失败。') }
+  } catch (exception) { if (sequence === loadSequence) loadError.value = apiMessage(exception, '产品数据加载失败。') }
   finally {
     if (sequence === loadSequence) {
-      loading.value = false; await nextTick()
-      const viewport = listHost.value?.querySelector('.table-viewport')
-      if (viewport) viewport.scrollTop = scrollTop
-      if (focusAfterSave.value) {
-        const row = listHost.value?.querySelector(`[data-variant-id="${focusAfterSave.value.replace(/[^a-zA-Z0-9_-]/g, '')}"]`)
-        row?.scrollIntoView?.({ block: 'nearest' })
-        if (!row && !error.value) success.value += ' 保存的子体不符合当前筛选条件，可重置筛选查看。'
-      }
+      const parent = focusParentAfterSave.value, variant = focusAfterSave.value
       focusAfterSave.value = undefined; focusParentAfterSave.value = undefined
+      loading.value = false
+      if (!loadError.value) {
+        await restore(parent, variant)
+        if (sequence === loadSequence && variant && !matchedIds.value.has(variant)) {
+          success.value += ' 保存的子体不符合当前筛选条件，可重置筛选查看。'
+        }
+      }
     }
   }
 }
-function applyFilters() { appliedFilters.value = { ...filters }; total.value = groups.value.length; page.value = Math.min(page.value, totalPages.value - 1); rows.value = groups.value.flatMap(group => group.children); if (filters.q) expanded.value = groups.value.map(group => group.product.id) }
-function search() { page.value = 0; selected.value = []; const viewport=listHost.value?.querySelector('.table-viewport');if(viewport)viewport.scrollTop=0;scrollTop = 0; if (formal) void load(); else applyFilters() }
+let beforeSearch: { page: number; position: ProductPosition } | undefined = savedView?.beforeSearch
 let searchTimer: ReturnType<typeof setTimeout> | undefined
-watch(() => ({ ...filters }), () => { clearTimeout(searchTimer); searchTimer = setTimeout(search, 250) })
-function reset() { Object.assign(filters, { field: 'KEYWORD', q: '', exact: false, status: '', productStatus: '', productType: '', stock: '', missing: '', hasImage: '', hasSupplier: '', hasMaterial: '', sort: 'updatedAt', direction: 'desc' }); page.value = 0; selected.value = []; expanded.value = []; void load() }
+function refreshListing(position?: ProductPosition) {
+  resetPosition(position)
+  selected.value = []
+  if (formal) { void loadPage(false); return }
+  appliedFilters.value = { ...filters }
+  total.value = groups.value.length
+  page.value = Math.min(page.value, totalPages.value - 1)
+  rows.value = groups.value.flatMap(group => group.children)
+  void restore()
+}
+function search() {
+  clearTimeout(searchTimer)
+  const query = filters.q.trim()
+  if (query && !beforeSearch && !appliedFilters.value.q.trim()) beforeSearch = { page: page.value, position: snapshot() }
+  const previous = query ? undefined : beforeSearch
+  if (!query) beforeSearch = undefined
+  page.value = previous?.page ?? 0
+  refreshListing(previous?.position)
+}
+watch(() => ({ ...filters }), (next, previous) => {
+  if (restoringView) return
+  clearTimeout(searchTimer)
+  if (Object.keys(next).some(key => !['field', 'exact', 'q'].includes(key) && next[key as keyof typeof next] !== previous[key as keyof typeof previous])) beforeSearch = undefined
+  searchTimer = setTimeout(search, 250)
+}, { flush: 'sync' })
+function reset() {
+  Object.assign(filters, { field: 'KEYWORD', q: '', exact: false, status: '', productStatus: '', productType: '', stock: '', missing: '', hasImage: '', hasSupplier: '', hasMaterial: '', sort: 'updatedAt', direction: 'desc' })
+  clearTimeout(searchTimer)
+  beforeSearch = undefined
+  page.value = 0; selected.value = []; specSort.value = 0
+  resetPosition()
+  void loadPage(false)
+}
 function applyBatchSearch() { const unique = [...new Set(batchSearchText.value.split(/\r?\n/).map(value => value.trim()).filter(Boolean))]; if (unique.length > 100) { error.value = '批量搜索最多输入 100 个 SKU 编码。'; return } filters.field = 'SKU'; filters.exact = true; filters.q = unique.join('\n'); showBatchSearch.value = false; search() }
 function toggleSort(field: 'sku' | 'updatedAt') { if (filters.sort === field) filters.direction = filters.direction === 'asc' ? 'desc' : 'asc'; else { filters.sort = field; filters.direction = field === 'sku' ? 'asc' : 'desc' } page.value = 0; }
 function toggleAll() { selected.value = allSelected.value ? [] : pageRows.value.map(row => row.variant.id).filter((id): id is string => Boolean(id)) }
 function toggle(id?: string) { if (!id) return; selected.value = selected.value.includes(id) ? selected.value.filter(value => value !== id) : [...selected.value, id] }
-function openColumns() { error.value = ''; columnDraft.value = [...visibleColumns.value]; showColumns.value = true }
+function openColumns() { error.value = ''; columnDraft.value = [...displayedColumns.value]; showColumns.value = true }
 function closeColumns() { columnDraft.value = [...visibleColumns.value]; showColumns.value = false }
 const fixedColumnCount = computed(() => columnDraft.value.includes('image') ? 2 : 1)
 function persistColumns() { visibleColumns.value = orderedColumns(columnDraft.value); try { localStorage.setItem(storageKey.value, JSON.stringify(visibleColumns.value)) } catch { success.value = '列设置已应用，浏览器未允许持久保存。' } showColumns.value = false }
 function moveColumn(index: number, direction: number) { const next = index + direction; if (index < fixedColumnCount.value || next < fixedColumnCount.value || next >= columnDraft.value.length) return; const copy = [...columnDraft.value]; [copy[index], copy[next]] = [copy[next]!, copy[index]!]; columnDraft.value = copy }
-const editFocusField = ref<'image' | 'dimensions' | 'weight' | 'supplier'>()
+const editFocusField = ref<'image' | 'dimensions' | 'weight' | 'supplier' | 'material' | 'customers'>()
 const detailInitialTab = ref<'basic' | 'purchase' | 'materials'>('basic')
 function openDetail(row: SkuListItemDto, tab: 'basic' | 'purchase' | 'materials' = 'basic') { detailInitialTab.value = tab; detailRow.value = row; showDetail.value = true }
-async function openEdit(row: SkuListItemDto, field?: 'image' | 'dimensions' | 'weight' | 'supplier') {
+async function openEdit(row: SkuListItemDto, field?: 'image' | 'dimensions' | 'weight' | 'supplier' | 'material' | 'customers') {
   editFocusField.value = field
   saving.value = true; error.value = ''
-  try { editProduct.value = await domainApi.product(row.productId); focusVariantId.value = row.variant.id; showEdit.value = true }
+  try {
+    const product = await domainApi.product(row.productId)
+    if (!product.variants.some(variant => variant.id === row.variant.id)) throw new Error('该子体已不存在，请刷新产品列表。')
+    editProduct.value = product
+    focusVariantId.value = row.variant.id
+    showEdit.value = true
+    revealVariant(row.variant.id)
+  }
   catch (exception) { error.value = apiMessage(exception, 'SKU 加载失败。') } finally { saving.value = false }
 }
 async function copySku(row: SkuListItemDto) {
@@ -298,7 +430,7 @@ async function addSkuToProduct() {
 async function create(input: ProductInput) {
   if (saving.value) return
   saving.value = true; error.value = ''
-  try { const saved = await domainApi.createProduct(input); focusParentAfterSave.value = saved.item.id; focusAfterSave.value = saved.item.variants[0]?.id; expanded.value.push(saved.item.id); showCreate.value = false; success.value = '产品及 SKU 已创建。'; await load() }
+  try { const saved = await domainApi.createProduct(input); focusParentAfterSave.value = saved.item.id; focusAfterSave.value = saved.item.variants[0]?.id; showCreate.value = false; success.value = '产品及 SKU 已创建。'; await load() }
   catch (exception) { error.value = apiMessage(exception, '产品创建失败，请检查输入。') } finally { saving.value = false }
 }
 async function update(input: ProductInput) {
@@ -308,7 +440,7 @@ async function update(input: ProductInput) {
     const target = focusVariantId.value && focusVariantId.value !== '__NEW__' ? input.variants.find(v=>v.id===focusVariantId.value) : undefined
     const saved = formal && target ? await productManagementApi.updateSku(editProduct.value.id,target) : await domainApi.updateProduct(editProduct.value.id, input)
     const savedVariant = target ?? (focusVariantId.value === '__NEW__' ? saved.variants.find(v => !editProduct.value?.variants.some(old => old.id === v.id)) : undefined)
-    focusAfterSave.value = savedVariant?.id; focusParentAfterSave.value = editProduct.value.id; if(!expanded.value.includes(editProduct.value.id)) expanded.value.push(editProduct.value.id)
+    focusAfterSave.value = savedVariant?.id; focusParentAfterSave.value = editProduct.value.id;
     showEdit.value = false; success.value = 'SKU 资料已保存。'; await load() }
   catch (exception) { error.value = apiMessage(exception, 'SKU 保存失败。') } finally { saving.value = false }
 }
@@ -334,33 +466,71 @@ async function exportRows() {
     showExport.value = false; success.value = 'SKU 导出文件已生成。'
   } catch (exception) { error.value = apiMessage(exception, 'SKU 导出失败。') } finally { saving.value = false }
 }
-function changePage(next: number) { page.value = next; selected.value = []; const viewport = listHost.value?.querySelector('.table-viewport'); if (viewport) viewport.scrollTop = 0; scrollTop = 0; if (formal) void load() }
-watch(size,()=>{ if (!restoringView) changePage(0) })
-onBeforeUnmount(()=>{ clearTimeout(searchTimer); saveViewState(); window.removeEventListener('beforeunload', saveViewState) })
+function changePage(next: number) {
+  page.value = next
+  refreshListing()
+}
+watch(size, () => { if (!restoringView) { beforeSearch = undefined; changePage(0) } })
+onBeforeUnmount(() => {
+  clearTimeout(searchTimer)
+  saveViewState()
+  window.removeEventListener('beforeunload', saveViewState)
+  window.removeEventListener('keydown', focusSearch)
+})
 const route=useRoute()
 async function openLinkedSupplier(){const id=route?.query.editProduct;if(typeof id!=='string'||!session.canAccess(['products.write','suppliers.write']))return;try{editProduct.value=await domainApi.product(id);focusVariantId.value=typeof route?.query.variantId==='string'?route?.query.variantId:undefined;showEdit.value=true}catch(e){error.value=apiMessage(e,'产品加载失败。')}}
 watch(()=>route?.query.editProduct,openLinkedSupplier)
+async function linkedLibrary(){
+ const code=route?.query.library
+ if(!formal||typeof code!=='string'||!code.trim()||libraryDirty.value)return false
+ Object.assign(filters,{field:'SKU',q:code,exact:true,status:'',productStatus:'',productType:'',stock:'',missing:'',hasImage:'',hasSupplier:'',hasMaterial:''})
+ clearTimeout(searchTimer);beforeSearch=undefined;page.value=0;selected.value=[];resetPosition()
+ await loadPage(false)
+ if(activeProduct.value?.variants.some(v=>v.skuCode===code)){
+   if(libraryOpen.value)librarySku.value=code
+   else showLibrary(code)
+ }
+ return true
+}
+watch(()=>route?.query.library,()=>void linkedLibrary())
 onMounted(async()=>{
-  if(savedView){ for(const key of Object.keys(filters)) if(typeof savedView.filters?.[key] === typeof (filters as Record<string, string | boolean>)[key]) (filters as Record<string, string | boolean>)[key]=savedView.filters[key]; page.value=Math.max(0,Number(savedView.page)||0); size.value=[10,20,50,100].includes(savedView.size)?savedView.size:20; expanded.value=Array.isArray(savedView.expanded)?savedView.expanded:[]; scrollTop=Number(savedView.scrollTop)||0; await nextTick();clearTimeout(searchTimer) }
+  if (savedView) {
+    for (const key of Object.keys(filters)) {
+      const target = filters as Record<string, string | boolean>
+      if (typeof savedView.filters?.[key] === typeof target[key]) target[key] = savedView.filters[key]
+    }
+    page.value = Math.max(0, Number(savedView.page) || 0)
+    size.value = [10,20,50,100].includes(savedView.size) ? savedView.size : 20
+    compact.value = savedView.compact === true
+    moreFilters.value = savedView.moreFilters === true
+    resetPosition(savedView.position)
+    await nextTick()
+  }
   restoringView = false; window.addEventListener('beforeunload', saveViewState)
-  await load();await openLinkedSupplier()
+  window.addEventListener('keydown', focusSearch)
+  if(!await linkedLibrary())await load()
+  await openLinkedSupplier()
 })
 </script>
 
 <template>
   <section
-    ref="listHost"
     class="page-stack product-sku-page product-ui"
+    :class="{ 'is-compact': compact, 'catalog-focus':toolsCollapsed&&!!activeProduct }"
   >
     <SyntheticNotice v-if="runtimeConfig.authMode === 'mock'" />
     <form
       class="panel filter-panel material-filters product-management-filters"
+      :inert="libraryDirty"
       @submit.prevent="search"
     >
       <label>关键词<input
+        ref="searchInput"
         v-model="filters.q"
         type="search"
-        placeholder="品名或规格模糊搜索"
+        aria-keyshortcuts="/"
+        title="按 / 快速搜索"
+        placeholder="搜索父体、子体、历史编码或规格"
         @input="filters.field = 'KEYWORD'; filters.exact = false"
       ></label>
       <label>产品状态<select
@@ -383,6 +553,10 @@ onMounted(async()=>{
         >{{ advancedFilterCount }}</span> {{ moreFilters ? '▴' : '▾' }}
       </button>
       <template v-if="moreFilters">
+        <label>类型<input
+          v-model.trim="filters.productType"
+          placeholder="完整类型名称"
+        ></label>
         <label>子体状态<select
           v-model="filters.status"
           v-single-select
@@ -432,13 +606,15 @@ onMounted(async()=>{
 
     <section
       class="panel material-toolbar sku-toolbar"
+      :inert="libraryDirty"
       aria-label="产品 SKU 操作"
     >
       <div>
         <button
           v-if="writable"
+          class="product-create-button"
           type="button"
-          @click="showCreate = true"
+          @click="error = ''; showCreate = true"
         >
           新增产品
         </button><button
@@ -465,6 +641,31 @@ onMounted(async()=>{
         </button>
       </div>
       <div>
+        <span
+          class="product-density"
+          role="group"
+          aria-label="列表密度"
+        >
+          <button
+            v-for="mode in [false, true]"
+            :key="String(mode)"
+            type="button"
+            :aria-pressed="compact === mode"
+            @click="compact = mode"
+          >
+            <svg
+              width="16"
+              height="16"
+              viewBox="0 0 20 20"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.6"
+              stroke-linecap="round"
+              aria-hidden="true"
+            ><path :d="mode ? 'M3 4h14M3 8h14M3 12h14M3 16h14' : 'M3 4h2m3 0h9M3 10h2m3 0h9M3 16h2m3 0h9'" /></svg>
+            {{ mode ? '紧凑' : '标准' }}
+          </button>
+        </span>
         <button
           v-if="formal && session.canAccess(['products.delete'])"
           type="button"
@@ -515,16 +716,30 @@ onMounted(async()=>{
       @confirm="confirmDelete"
     />
     <SuccessToast :message="success" />
+    <div
+      v-if="error && !(showCreate || showEdit || showDetail || showColumns || showExport || showAddSku || showBatch || showBatchSearch)"
+      role="alert"
+      class="product-operation-error"
+    >
+      {{ error }}
+      <button
+        type="button"
+        aria-label="关闭错误提示"
+        @click="error = ''"
+      >
+        ×
+      </button>
+    </div>
     <ProductUiState
       v-if="loading"
       loading
       title="正在加载产品…"
     />
     <ProductUiState
-      v-else-if="error"
+      v-else-if="loadError"
       error
       title="产品列表加载失败"
-      :description="error"
+      :description="loadError"
       @retry="load"
     />
     <ProductUiState
@@ -549,22 +764,293 @@ onMounted(async()=>{
         新增产品
       </button>
     </ProductUiState>
-    <article
-      v-else
-      class="panel table-panel sku-table-panel"
+    <section
+      v-else-if="activeGroup && activeProduct"
+      class="product-split"
+      aria-label="产品父体与子体"
     >
-      <div class="table-scroll">
-        <TableViewport>
+      <aside
+        class="panel product-catalog"
+        :inert="libraryDirty"
+      >
+        <header class="product-catalog-head">
+          <input
+            type="checkbox"
+            aria-label="全选本页"
+            title="全选本页所有父体的匹配子体"
+            :checked="allSelected"
+            :indeterminate="selected.length > 0 && !allSelected"
+            :disabled="!pageRows.length"
+            @change="toggleAll"
+          >
+          <h2><span>产品</span>父体</h2>
+          <span class="product-page-count">{{ pageGroups.length }}</span>
+          <button
+            v-if="parentOffscreen"
+            type="button"
+            class="product-locate"
+            aria-label="定位当前父体"
+            @click="locateParent"
+          >
+            定位当前
+          </button>
+        </header>
+        <div
+          ref="parentList"
+          class="product-parent-list"
+          role="region"
+          aria-label="产品父体列表"
+          tabindex="0"
+        >
+          <div
+            v-for="(group, index) in pageGroups"
+            :key="group.product.id"
+            class="product-parent-row"
+            :class="{ 'is-current': activeProduct.id === group.product.id, 'is-selected': groupSelected(group.children) }"
+            @click="chooseParent(group.product.id)"
+          >
+            <label
+              class="product-group-check"
+              @click.stop
+            >
+              <input
+                type="checkbox"
+                :aria-label="`选择父体 ${group.product.productName}`"
+                :checked="groupSelected(group.children)"
+                :indeterminate="partSelected(group.children)"
+                :disabled="!group.children.length"
+                @change="toggleGroup(group.children)"
+              >
+            </label>
+            <template v-if="hasColumn('image')">
+              <button
+                v-if="group.product.imageAssetId"
+                type="button"
+                class="material-image-button"
+                :aria-label="`查看父体 ${group.product.productName} 图片`"
+                @click.stop="imagePreview = { imageAssetId: group.product.imageAssetId, variantName: group.product.productName }"
+              >
+                <AuthenticatedCatalogImage
+                  :image-id="group.product.imageAssetId"
+                  :alt="group.product.productName"
+                />
+              </button>
+              <span
+                v-else-if="group.product.variants.some(v=>v.imageAssetId)"
+                class="material-image-button"
+                title="使用子体识别图预览"
+              >
+                <AuthenticatedCatalogImage
+                  :image-id="group.product.variants.find(v=>v.imageAssetId)?.imageAssetId"
+                  :alt="group.product.productName+' · 子体预览'"
+                />
+              </span>
+              <span
+                v-else
+                class="product-image-empty"
+                role="img"
+                :aria-label="`${group.product.productName}暂无图片`"
+              >暂无图片</span>
+            </template>
+            <button
+              type="button"
+              class="parent-toggle"
+              :aria-pressed="activeProduct.id === group.product.id"
+              aria-controls="product-children"
+              @keydown="parentKey($event,index)"
+            >
+              <span class="product-display-name">{{ group.product.productName }}</span>
+              <span class="product-parent-meta">
+                <span>{{ group.children.length === group.product.skuCount ? group.children.length + ' 个子体' : `匹配 ${group.children.length} / 共 ${group.product.skuCount} 个` }}</span>
+                <span
+                  v-if="hasColumn('status')"
+                  :class="`parent-state parent-state--${group.product.status.toLowerCase()}`"
+                >{{ labelStatus(group.product.status) }}</span>
+              </span>
+              <span
+                v-if="hasColumn('stock') && session.canAccess(['inventory.read'])"
+                class="product-parent-stock"
+                title="全部未删除子体的库存之和，不受当前筛选影响"
+              >库存合计 {{ stockNumber(parentStock(group.product)) }} 件</span>
+              <span
+                v-if="hasColumn('updated')"
+                class="product-parent-updated"
+              >{{ group.product.updatedAt ? beijingDateTime(group.product.updatedAt) : '—' }}</span>
+            </button>
+          </div>
+        </div>
+      </aside>
+      <article
+        id="product-children"
+        ref="childPanel"
+        class="panel sku-table-panel"
+      >
+        <header
+          class="product-child-head"
+        >
+          <div
+            class="product-context"
+            :inert="libraryDirty"
+            aria-live="polite"
+          >
+            <div class="product-context-name">
+              <h2 :title="activeProduct.productName">
+                {{ activeProduct.productName }}
+              </h2>
+              <span
+                v-if="hasColumn('status')"
+                :class="['status-badge', `status-badge--${activeProduct.status.toLowerCase()}`]"
+              >{{ labelStatus(activeProduct.status) }}</span>
+            </div>
+            <div class="product-context-info">
+              <span v-if="activeProduct.productType">{{ activeProduct.productType }}</span>
+              <span v-if="partial">匹配 {{ activeGroup.children.length }} / 共 {{ activeProduct.variants.length }} 个子体</span>
+              <span v-else>{{ activeGroup.children.length }} 个子体</span>
+              <button
+                :style="{ visibility: childScrolled && !libraryOpen ? 'visible' : 'hidden' }"
+                type="button"
+                class="product-top"
+                aria-label="回到子体顶部"
+                title="回到子体顶部"
+                @click="childTop"
+              >
+                <svg
+                  width="15"
+                  height="15"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  aria-hidden="true"
+                >
+                  <path d="M4 4h16M5 14l7-7 7 7M12 7v14" />
+                </svg>
+              </button>
+              <button
+                v-if="partial"
+                :style="{ visibility: libraryOpen ? 'hidden' : 'visible' }"
+                type="button"
+                class="product-text-button"
+                @click="toggleScope"
+              >
+                {{ showAll ? '只看匹配' : '查看同组全部' }}
+              </button>
+            </div>
+          </div>
+          <nav
+            v-if="formal"
+            class="product-view-switch"
+            aria-label="产品视图"
+          >
+            <button
+              type="button"
+              :aria-pressed="!libraryOpen"
+              @click="showChildren"
+            >
+              <AssetIcon name="list" />子体列表
+            </button>
+            <button
+              type="button"
+              :aria-pressed="libraryOpen"
+              @click="showLibrary()"
+            >
+              <AssetIcon name="folder" />产品资料
+            </button>
+          </nav>
+          <div
+            class="product-parent-actions"
+            :inert="libraryDirty"
+          >
+            <button
+              v-if="formal"
+              type="button"
+              class="product-toggle-tools"
+              :aria-expanded="!toolsCollapsed"
+              :aria-label="toolsCollapsed?'展开筛选与工具栏':'收起筛选与工具栏'"
+              :title="toolsCollapsed?'展开筛选与工具栏':'收起筛选与工具栏'"
+              @click="toolsCollapsed=!toolsCollapsed"
+            >
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M4 4h16M4 20h16" /><path :d="toolsCollapsed?'M7 9l5 5 5-5':'M7 15l5-5 5 5'" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              class="row-detail-link"
+              @click="parentDetailId = activeProduct.id"
+            >
+              父体详情
+            </button>
+            <button
+              v-if="writable"
+              type="button"
+              class="secondary-button"
+              :disabled="saving"
+              @click="editParent(activeProduct)"
+            >
+              编辑父体
+            </button>
+            <button
+              v-if="writable"
+              type="button"
+              class="primary-button add-child"
+              :disabled="saving"
+              @click="addSkuProductId = activeProduct.id; addSkuToProduct()"
+            >
+              添加子体
+            </button>
+            <RowMoreActions
+              v-if="session.canAccess(['products.delete'])"
+              :label="`父体 ${activeProduct.productName} 更多操作`"
+            >
+              <button
+                type="button"
+                class="secondary-button"
+                :disabled="saving || deleting"
+                @click="requestDelete(activeProduct)"
+              >
+                删除父体
+              </button>
+            </RowMoreActions>
+          </div>
+        </header>
+        <ProductLibrary
+          v-if="mountedLibrary===activeProduct.id"
+          v-show="libraryOpen"
+          ref="libraryPanel"
+          :key="activeProduct.id"
+          :product="activeProduct"
+          :initial-sku="librarySku"
+          @cover="changeCover"
+          @picked="librarySku=$event"
+          @dirty="libraryDirty=$event"
+        />
+        <TableViewport
+          v-show="!libraryOpen"
+          aria-label="当前父体的子体列表"
+          @scroll.passive="onChildScroll"
+        >
           <table class="data-table material-table sku-master-table">
             <thead>
               <tr>
                 <th>
                   <input
                     type="checkbox"
-                    aria-label="全选本页"
-                    :checked="allSelected"
-                    :indeterminate="selected.length > 0 && !allSelected"
-                    @change="toggleAll"
+                    aria-label="全选当前父体的匹配子体"
+                    :checked="groupSelected(activeGroup.children)"
+                    :indeterminate="partSelected(activeGroup.children)"
+                    :disabled="!activeGroup.children.length"
+                    @change="toggleGroup(activeGroup.children)"
                   >
                 </th>
                 <th
@@ -580,7 +1066,17 @@ onMounted(async()=>{
                     @click="toggleSort(key === 'sku' ? 'sku' : 'updatedAt')"
                   >
                     {{ key === 'sku' ? '品名' : '更新时间' }} {{ filters.sort === (key === 'sku' ? 'sku' : 'updatedAt') ? (filters.direction === 'asc' ? '↑' : '↓') : '' }}
-                  </button><template v-else>
+                  </button>
+                  <button
+                    v-else-if="key === 'dimensions'"
+                    class="sort-button"
+                    type="button"
+                    aria-label="按子体规格排序"
+                    @click="sortSpecifications"
+                  >
+                    规格 {{ specSort === 1 ? '↑' : specSort === -1 ? '↓' : '⇅' }}
+                  </button>
+                  <template v-else>
                     {{ columns.find(column => column.key === key)?.label }}
                   </template>
                 </th><th class="sticky-action">
@@ -589,326 +1085,249 @@ onMounted(async()=>{
               </tr>
             </thead>
             <tbody>
-              <template
-                v-for="group in pageGroups"
-                :key="group.product.id"
+              <tr
+                v-for="row in displayRows"
+                :key="row.variant.id ?? row.variant.skuCode"
+                class="product-child-row"
+                :data-variant-id="row.variant.id"
+                :class="{
+                  'is-selected': selectedIds.has(row.variant.id ?? ''),
+                  'is-match': !!appliedFilters.q && matchedIds.has(row.variant.id),
+                  'is-context': !matchedIds.has(row.variant.id),
+                }"
               >
-                <tr
-                  class="product-parent-row"
-                  :class="{ 'is-selected': group.children.length > 0 && group.children.every(row => selected.includes(row.variant.id ?? '')), 'is-expanded': expanded.includes(group.product.id) }"
-                  @click="toggleParent(group.product.id)"
+                <td>
+                  <input
+                    type="checkbox"
+                    :aria-label="`选择 ${row.variant.variantName}`"
+                    :checked="selectedIds.has(row.variant.id ?? '')"
+                    :disabled="!matchedIds.has(row.variant.id)"
+                    :title="matchedIds.has(row.variant.id) ? undefined : '此子体不符合当前筛选，仅供对照'"
+                    @change="toggle(row.variant.id)"
+                  >
+                </td>
+                <td
+                  v-for="key in displayedColumns"
+                  :key="key"
+                  :data-label="columns.find(column => column.key === key)?.label"
+                  :class="[`product-column--${key}`, { 'hierarchy-cell': key === 'sku' }]"
                 >
-                  <td @click.stop>
-                    <input
-                      type="checkbox"
-                      :aria-label="`选择父体 ${group.product.productName}`"
-                      :checked="group.children.length > 0 && group.children.every(row => selected.includes(row.variant.id ?? ''))"
-                      :indeterminate="group.children.some(row => selected.includes(row.variant.id ?? '')) && !group.children.every(row => selected.includes(row.variant.id ?? ''))"
-                      :disabled="!group.children.length"
-                      @change="toggleGroup(group.children)"
+                  <template v-if="key === 'image'">
+                    <button
+                      v-if="row.variant.imageAssetId || row.variant.imageUrl"
+                      type="button"
+                      class="material-image-button"
+                      :aria-label="`查看${row.variant.variantName}大图`"
+                      @click="imagePreview = row.variant"
                     >
-                  </td>
-                  <td
-                    v-for="key in displayedColumns"
-                    :key="key"
-                    :class="[`product-column--${key}`, { 'hierarchy-cell': key === 'sku' }]"
+                      <AuthenticatedCatalogImage
+                        v-if="row.variant.imageAssetId"
+                        :image-id="row.variant.imageAssetId"
+                        :alt="`${row.variant.variantName}主图`"
+                      />
+                      <AuthenticatedCatalogImage
+                        v-else-if="row.variant.imageUrl"
+                        class="product-thumbnail"
+                        :image-url="row.variant.imageUrl"
+                        :alt="`${row.variant.variantName}主图`"
+                      />
+                    </button>
+                    <span
+                      v-else
+                      class="product-thumbnail product-image-empty"
+                      role="img"
+                      :aria-label="`${row.variant.variantName}暂无图片`"
+                    ><span aria-hidden="true">▧</span><small>暂无图片</small></span>
+                  </template>
+                  <div
+                    v-else-if="key === 'sku'"
+                    class="product-child-name"
                   >
                     <button
-                      v-if="key === 'sku'"
+                      class="sku-code-button"
                       type="button"
-                      class="parent-toggle"
-                      :aria-expanded="expanded.includes(group.product.id)"
-                      @click.stop="toggleParent(group.product.id)"
+                      @click="openDetail(row)"
                     >
-                      <span
-                        class="product-expand-icon"
-                        aria-hidden="true"
-                      >{{ expanded.includes(group.product.id) ? '▾' : '▸' }}</span>
-                      <span class="product-parent-label">
-                        <span class="product-display-name">{{ group.product.productName }}</span>
-                        <small class="product-display-code">父体 · {{ group.children.length === group.product.skuCount ? `${group.product.skuCount} 个子体` : `匹配 ${group.children.length} / 共 ${group.product.skuCount} 个` }}</small>
-                      </span>
+                      <ProductName
+                        :text="row.variant.variantName"
+                        :styles="row.variant.nameStyles"
+                        :highlighted="row.variant.nameHighlighted"
+                      />
+                      <small
+                        v-if="!matchedIds.has(row.variant.id)"
+                        class="product-child-label"
+                      >未匹配</small>
                     </button>
-                    <template v-else-if="key === 'image'">
-                      <button
-                        v-if="group.product.imageAssetId"
-                        type="button"
-                        class="material-image-button"
-                        :aria-label="`查看父体 ${group.product.productName} 图片`"
-                        @click.stop="imagePreview = { imageAssetId: group.product.imageAssetId, variantName: group.product.productName }"
-                      >
-                        <AuthenticatedCatalogImage
-                          :image-id="group.product.imageAssetId"
-                          :alt="group.product.productName"
-                        />
-                      </button>
-                      <span
-                        v-else
-                        class="product-thumbnail product-image-empty"
-                        role="img"
-                        :aria-label="`${group.product.productName}暂无图片`"
-                      ><span aria-hidden="true">▧</span><small>暂无图片</small></span>
-                    </template>
-                    <span
-                      v-else-if="key === 'status'"
-                      :class="['status-badge', `status-badge--${group.product.status.toLowerCase()}`]"
-                    >{{ labelStatus(group.product.status) }}</span>
-                    <span v-else-if="key === 'updated'">{{ group.product.updatedAt ? beijingDateTime(group.product.updatedAt) : '—' }}</span>
-                    <span
-                      v-else-if="key === 'stock'"
-                      class="product-parent-stock"
-                      title="全部未删除子体的库存之和，不受当前筛选影响"
-                    >{{ session.canAccess(['inventory.read']) ? stockNumber(parentStock(group.product)) : '—' }}<small>合计</small></span><span v-else>—</span>
-                  </td>
-                  <td
-                    class="sticky-action"
-                    @click.stop
-                  >
-                    <div class="table-actions">
-                      <button
-                        type="button"
-                        class="row-detail-link"
-                        @click="parentDetailId = group.product.id"
-                      >
-                        详情
-                      </button>
-                      <RowMoreActions
-                        v-if="writable || session.canAccess(['products.delete'])"
-                        :label="`父体 ${group.product.productName} 更多操作`"
-                      >
-                        <button
-                          v-if="writable"
-                          type="button"
-                          :disabled="saving"
-                          @click="editParent(group.product)"
-                        >
-                          编辑父体
-                        </button>
-                        <button
-                          v-if="session.canAccess(['products.delete'])"
-                          type="button"
-                          class="secondary-button"
-                          :disabled="saving || deleting"
-                          @click="requestDelete(group.product)"
-                        >
-                          删除父体
-                        </button>
-                        <button
-                          v-if="writable"
-                          type="button"
-                          class="secondary-button"
-                          :disabled="saving"
-                          @click="addSkuProductId = group.product.id; addSkuToProduct()"
-                        >
-                          添加子体
-                        </button>
-                      </RowMoreActions>
-                    </div>
-                  </td>
-                </tr>
-                <template v-if="expanded.includes(group.product.id)">
-                  <tr
-                    v-for="(row, childIndex) in group.children"
-                    :key="row.variant.id ?? row.variant.skuCode"
-                    class="product-child-row"
-                    :data-variant-id="row.variant.id"
-                    :class="{ 'is-selected': selected.includes(row.variant.id ?? ''), 'is-last-child': childIndex === group.children.length - 1 }"
-                  >
-                    <td>
-                      <input
-                        type="checkbox"
-                        :aria-label="`选择 ${row.variant.variantName}`"
-                        :checked="selected.includes(row.variant.id ?? '')"
-                        @change="toggle(row.variant.id)"
-                      >
-                    </td>
-                    <td
-                      v-for="key in displayedColumns"
-                      :key="key"
-                      :class="[`product-column--${key}`, { 'hierarchy-cell': key === 'sku' }]"
+                    <button
+                      v-if="formal"
+                      class="row-detail-link"
+                      type="button"
+                      :aria-label="row.variant.skuCode+' 产品资料'"
+                      @click="showLibrary(row.variant.id)"
                     >
-                      <template v-if="key === 'image'">
-                        <button
-                          v-if="row.variant.imageAssetId || row.variant.imageUrl"
-                          type="button"
-                          class="material-image-button"
-                          :aria-label="`查看${row.variant.variantName}大图`"
-                          @click="imagePreview = row.variant"
+                      资料
+                    </button>
+                    <details
+                      v-if="missingFields(row.variant).length"
+                      class="product-missing"
+                      @click.stop
+                    >
+                      <summary :aria-label="`${row.variant.variantName}待补 ${missingFields(row.variant).length} 项`">
+                        待补 {{ missingFields(row.variant).length }} 项
+                      </summary>
+                      <div class="product-missing-items">
+                        <template
+                          v-for="field in missingFields(row.variant)"
+                          :key="field"
                         >
-                          <AuthenticatedCatalogImage
-                            v-if="row.variant.imageAssetId"
-                            :image-id="row.variant.imageAssetId"
-                            :alt="`${row.variant.variantName}主图`"
-                          />
-                          <AuthenticatedCatalogImage
-                            v-else-if="row.variant.imageUrl"
-                            class="product-thumbnail"
-                            :image-url="row.variant.imageUrl"
-                            :alt="`${row.variant.variantName}主图`"
-                          />
-                        </button>
-                        <span
-                          v-else
-                          class="product-thumbnail product-image-empty"
-                          role="img"
-                          :aria-label="`${row.variant.variantName}暂无图片`"
-                        ><span aria-hidden="true">▧</span><small>暂无图片</small></span>
-                      </template>
-                      <div
-                        v-else-if="key === 'sku'"
-                        class="product-child-name"
-                      >
-                        <button
-                          class="sku-code-button"
-                          type="button"
-                          @click="openDetail(row)"
-                        >
-                          <ProductName
-                            :text="row.variant.variantName"
-                            :styles="row.variant.nameStyles"
-                            :highlighted="row.variant.nameHighlighted"
-                          />
-                          <small class="product-child-label">子体</small>
-                        </button>
-                        <details
-                          v-if="missingFields(row.variant).length"
-                          class="product-missing"
-                          @click.stop
-                        >
-                          <summary :aria-label="`${row.variant.variantName}待补 ${missingFields(row.variant).length} 项`">
-                            待补 {{ missingFields(row.variant).length }} 项
-                          </summary>
-                          <div class="product-missing-items">
-                            <template
-                              v-for="field in missingFields(row.variant)"
-                              :key="field"
-                            >
-                              <button
-                                v-if="writable"
-                                type="button"
-                                :disabled="saving"
-                                @click="fillMissing(row,field)"
-                              >
-                                补充{{ field }} <span aria-hidden="true">›</span>
-                              </button><span v-else>缺{{ field }}</span>
-                            </template>
-                          </div>
-                        </details>
+                          <button
+                            v-if="writable && (field !== '辅料' || session.canAccess(['materials.read']))"
+                            type="button"
+                            :disabled="saving"
+                            @click="fillMissing(row,field)"
+                          >
+                            补充{{ field }} <span aria-hidden="true">›</span>
+                          </button><span v-else>缺{{ field }}</span>
+                        </template>
                       </div>
-                      <template v-else-if="key === 'stock'">
-                        <button
-                          v-if="formal && session.canAccess(['inventory.read'])"
-                          type="button"
-                          class="product-stock-link"
-                          :aria-label="`查看${row.variant.variantName}的库存与流水`"
-                          @click.stop="openInventory(row)"
-                        >
-                          {{ stockNumber(skuStock(row.variant.id)) }}<small v-if="!(row.variant.id! in stockBalances)">未建账</small>
-                        </button><span v-else>—</span>
-                      </template>
+                    </details>
+                  </div>
+                  <template v-else-if="key === 'stock'">
+                    <button
+                      v-if="formal && session.canAccess(['inventory.read'])"
+                      type="button"
+                      class="product-stock-link"
+                      :aria-label="`查看${row.variant.variantName}的库存与流水`"
+                      @click.stop="openInventory(row)"
+                    >
+                      {{ stockNumber(skuStock(row.variant.id)) }}<small v-if="!(row.variant.id! in stockBalances)">未建账</small>
+                    </button><span v-else>—</span>
+                  </template>
 
-                      <template v-else-if="key === 'status'">
-                        <span :class="['status-badge', `status-badge--${row.variant.status.toLowerCase()}`]">{{ labelStatus(row.variant.status) }}</span><small v-if="!row.businessAvailable">业务不可用</small>
-                      </template>
-                      <template v-else-if="key === 'dimensions'">
-                        {{ dimensionLabel(row.variant) }}
-                      </template>
-                      <template v-else-if="key === 'weight'">
-                        {{ row.variant.packageWeightGrams != null ? `${row.variant.packageWeightGrams} g` : '—' }}
-                      </template>
-                      <template v-else-if="key === 'supplier'">
-                        <button
-                          type="button"
-                          class="relation-count-link"
-                          :aria-label="`查看${row.variant.variantName}的供应商`"
-                          @click.stop="openDetail(row, 'purchase')"
-                        >
-                          {{ row.variant.suppliers.length }} 家 <span aria-hidden="true">›</span>
-                        </button>
-                      </template>
-                      <template v-else-if="key === 'material'">
-                        <button
-                          v-if="session.canAccess(['materials.read'])"
-                          type="button"
-                          class="relation-count-link"
-                          :aria-label="`查看${row.variant.variantName}的关联辅料`"
-                          @click.stop="openDetail(row, 'materials')"
-                        >
-                          {{ row.variant.materials.length }} 种 <span aria-hidden="true">›</span>
-                        </button>
-                        <span
-                          v-else
-                          title="暂无辅料资料查看权限"
-                        >{{ row.variant.materials.length }} 种</span>
-                      </template>
-                      <template v-else-if="key === 'updated'">
-                        {{ row.updatedAt ? beijingDateTime(row.updatedAt) : '—' }}
-                      </template>
-                    </td>
-                    <td class="sticky-action">
-                      <div class="table-actions">
-                        <button
-                          type="button"
-                          class="secondary-button"
-                          @click="openDetail(row)"
-                        >
-                          详情
-                        </button>
-                        <RowMoreActions
-                          v-if="writable || session.canAccess(['products.delete']) || session.canAccess(['inventory.read'])"
-                          :label="`SKU ${row.variant.variantName} 更多操作`"
-                        >
-                          <button
-                            v-if="formal && session.canAccess(['inventory.read'])"
-                            type="button"
-                            @click="openInventory(row)"
-                          >
-                            库存操作 / 流水
-                          </button>
-                          <button
-                            v-if="writable"
-                            type="button"
-                            :disabled="saving"
-                            @click="openEdit(row)"
-                          >
-                            编辑
-                          </button>
-                          <button
-                            v-if="writable"
-                            type="button"
-                            class="secondary-button"
-                            :disabled="saving"
-                            @click="copySku(row)"
-                          >
-                            复制
-                          </button>
-                          <button
-                            v-if="session.canAccess(['products.delete'])"
-                            type="button"
-                            class="secondary-button"
-                            :disabled="saving || deleting"
-                            @click="requestDelete(group.product, row.variant)"
-                          >
-                            删除 SKU
-                          </button>
-                        </RowMoreActions>
-                      </div>
-                    </td>
-                  </tr>
-                  <tr v-if="!group.children.length">
-                    <td :colspan="displayedColumns.length + 2">
-                      暂无子体，可点击“添加子体”创建。
-                    </td>
-                  </tr>
-                </template>
-              </template>
+                  <template v-else-if="key === 'status'">
+                    <span :class="['status-badge', `status-badge--${row.variant.status.toLowerCase()}`]">{{ labelStatus(row.variant.status) }}</span><small v-if="!row.businessAvailable">业务不可用</small>
+                  </template>
+                  <template v-else-if="key === 'dimensions'">
+                    {{ dimensionLabel(row.variant) }}
+                  </template>
+                  <template v-else-if="key === 'weight'">
+                    {{ row.variant.packageWeightGrams != null ? `${row.variant.packageWeightGrams} g` : '—' }}
+                  </template>
+                  <template v-else-if="key === 'customers'">
+                    <button
+                      v-if="customersFailed"
+                      type="button"
+                      class="relation-count-link"
+                      aria-label="关联客户加载失败，重试"
+                      @click="retryCustomers++"
+                    >
+                      重试
+                    </button>
+                    <button
+                      v-else-if="customerCounts && row.variant.id"
+                      type="button"
+                      class="relation-count-link"
+                      :aria-label="`查看${row.variant.variantName}的关联客户`"
+                      :disabled="saving"
+                      @click="openEdit(row, 'customers')"
+                    >
+                      {{ customerCounts.get(row.variant.id) ? customerCounts.get(row.variant.id) + ' 家' : '未关联' }}
+                    </button>
+                    <span v-else>{{ row.variant.id ? '加载中…' : '—' }}</span>
+                  </template>
+                  <template v-else-if="key === 'supplier'">
+                    <button
+                      type="button"
+                      class="relation-count-link"
+                      :aria-label="`查看${row.variant.variantName}的供应商`"
+                      @click.stop="openDetail(row, 'purchase')"
+                    >
+                      {{ row.variant.suppliers.length }} 家 <span aria-hidden="true">›</span>
+                    </button>
+                  </template>
+                  <template v-else-if="key === 'material'">
+                    <button
+                      v-if="session.canAccess(['materials.read'])"
+                      type="button"
+                      class="relation-count-link"
+                      :aria-label="`查看${row.variant.variantName}的关联辅料`"
+                      @click.stop="openDetail(row, 'materials')"
+                    >
+                      {{ row.variant.materials.length }} 种 <span aria-hidden="true">›</span>
+                    </button>
+                    <span
+                      v-else
+                      title="暂无辅料资料查看权限"
+                    >{{ row.variant.materials.length }} 种</span>
+                  </template>
+                  <template v-else-if="key === 'updated'">
+                    {{ row.updatedAt ? beijingDateTime(row.updatedAt) : '—' }}
+                  </template>
+                </td>
+                <td class="sticky-action">
+                  <div class="table-actions">
+                    <button
+                      type="button"
+                      class="secondary-button"
+                      @click="openDetail(row)"
+                    >
+                      详情
+                    </button>
+                    <button
+                      v-if="writable"
+                      type="button"
+                      :disabled="saving"
+                      class="child-edit"
+                      @click="openEdit(row)"
+                    >
+                      编辑
+                    </button>
+                    <RowMoreActions
+                      v-if="writable || session.canAccess(['products.delete']) || (formal && session.canAccess(['inventory.read']))"
+                      :label="`SKU ${row.variant.variantName} 更多操作`"
+                    >
+                      <button
+                        v-if="formal && session.canAccess(['inventory.read'])"
+                        type="button"
+                        @click="openInventory(row)"
+                      >
+                        库存操作 / 流水
+                      </button>
+                      <button
+                        v-if="writable"
+                        type="button"
+                        class="secondary-button"
+                        :disabled="saving"
+                        @click="copySku(row)"
+                      >
+                        复制
+                      </button>
+                      <button
+                        v-if="session.canAccess(['products.delete'])"
+                        type="button"
+                        class="secondary-button"
+                        :disabled="saving || deleting"
+                        @click="requestDelete(activeGroup.product, row.variant)"
+                      >
+                        删除 SKU
+                      </button>
+                    </RowMoreActions>
+                  </div>
+                </td>
+              </tr>
+              <tr v-if="!displayRows.length">
+                <td :colspan="displayedColumns.length + 2">
+                  {{ writable ? '暂无子体，可点击“添加子体”创建。' : '暂无子体' }}
+                </td>
+              </tr>
             </tbody>
           </table>
         </TableViewport>
-      </div>
-    </article>
+      </article>
+    </section>
     <ListPagination
       v-model:page-size="size"
+      :inert="libraryDirty"
       :page="page + 1"
       :total="total"
       :disabled="loading"
@@ -1045,7 +1464,7 @@ onMounted(async()=>{
           :busy="saving"
           submit-label="创建产品"
           show-cancel
-          @cancel="showCreate = false"
+          @cancel="showCreate = false; error = ''"
           @submit="create"
         />
       </section>
@@ -1058,9 +1477,19 @@ onMounted(async()=>{
       :focus-field="editFocusField"
       :busy="saving"
       :error="error"
-      @close="showEdit = false"
+      @close="showEdit = false; error = ''"
       @submit="update"
-    />
+    >
+      <template #siblings="{ request }">
+        <ProductSiblingNav
+          v-if="activeProduct?.id === editProduct.id"
+          :rows="displayRows"
+          :current="focusVariantId"
+          :busy="saving"
+          @change="row => request(() => openEdit(row, editFocusField))"
+        />
+      </template>
+    </ProductEditDialog>
     <ParentProductDetailDialog
       v-if="parentDetailId"
       :product-id="parentDetailId"
@@ -1077,7 +1506,15 @@ onMounted(async()=>{
       :error="error"
       @close="showDetail = false"
       @edit="showDetail = false; openEdit($event)"
-    />
+    >
+      <template #siblings>
+        <ProductSiblingNav
+          :rows="displayRows"
+          :current="detailRow.variant.id"
+          @change="row => { detailRow = row; revealVariant(row.variant.id) }"
+        />
+      </template>
+    </SkuDetailDialog>
     <div
       v-if="showColumns"
       class="operation-dialog"
@@ -1406,52 +1843,3 @@ onMounted(async()=>{
     </ImagePreviewDialog>
   </section>
 </template>
-
-<style scoped>
-
-/* Product list only: retain shared scrolling, pagination and image dimensions. */
-.product-sku-page .sku-master-table { min-width: 960px; }
-.product-sku-page .sku-master-table :is(th, td):first-child { width: 44px; min-width: 44px; padding-inline: 12px; text-align: center; }
-.product-sku-page .sku-master-table th { color: var(--muted); background: #f7f9fc; border-bottom: 1px solid var(--line); }
-.product-sku-page .sku-master-table td { padding: 10px 12px; border-bottom: 1px solid #e9edf3; }
-.product-sku-page .sku-master-table .product-column--image { width: 128px; min-width: 128px; text-align: left; }
-#main-content .product-sku-page .sku-master-table td.product-column--image { position: relative; padding-left: 12px; padding-right: 12px; }
-#main-content .product-sku-page .sku-master-table .product-child-row > .product-column--image { padding-left: 36px; }
-.product-child-row > .product-column--image::before { content: ''; position: absolute; left: 12px; top: 0; bottom: 0; border-left: 1px solid #c2cfdf; }
-.product-child-row.is-last-child > .product-column--image::before { bottom: 50%; }
-.product-child-row > .product-column--image::after { content: ''; position: absolute; left: 12px; top: 50%; width: 16px; border-top: 1px solid #c2cfdf; }
-.product-sku-page .sku-master-table .hierarchy-cell { width: 32%; min-width: 240px; white-space: normal; }
-.product-sku-page .sku-master-table .product-parent-row > td { background: #eaf0f8; border-top: 1px solid #cdd9e8; border-bottom-color: #d7e1ed; }
-.product-sku-page .sku-master-table .product-parent-row > td:first-child { box-shadow: inset 3px 0 #9aafc9; }
-.product-sku-page .sku-master-table .product-child-row > td { background: #fff; }
-.product-sku-page .sku-master-table tbody tr:hover > td { background: #f0f6ff; }
-.filter-more-button { min-height:var(--ui-control-height);padding:4px 8px;border:0;background:transparent;color:#2864c5;cursor:pointer;font-size:13px; }
-.product-missing { color: #996a20; font-size: 11px; }
-.product-sku-page .sku-master-table tbody tr.is-selected > td { background: var(--accent-soft); }
-.product-sku-page .sku-master-table tbody tr.is-selected > td:first-child { box-shadow: inset 3px 0 var(--accent); }
-.product-sku-page .sku-master-table .parent-toggle { display: flex; align-items: center; gap: 10px; width: 100%; color: var(--ink); }
-.product-expand-icon { display: grid; flex: 0 0 24px; width: 24px; height: 24px; place-items: center; color: var(--muted); border: 1px solid #dce3ee; border-radius: 5px; background: #fff; }
-.is-expanded .product-expand-icon { color: var(--accent); border-color: #c6d9f4; background: var(--accent-soft); }
-.product-parent-label { min-width: 0; }
-#main-content .product-sku-page .sku-master-table .product-child-row .hierarchy-cell { padding-left: 46px; border-left: 0; }
-.product-sku-page .sku-master-table .sku-code-button { position: relative; line-height: 1.6; }
-.product-sku-page .sku-master-table .sku-code-button::before { content: ''; position: absolute; left: -20px; top: 6px; width: 10px; height: 12px; border-left: 1px solid #c9d5e5; border-bottom: 1px solid #c9d5e5; border-radius: 0 0 0 3px; }
-.product-sku-page .sku-master-table .material-image-button { margin: 0; border-radius: var(--ui-radius); outline: 1px solid var(--line); background: #fff; }
-.product-sku-page .sku-master-table .material-image-button:hover { outline-color: #aac8ef; box-shadow: 0 2px 8px #2675d815; }
-.product-sku-page .sku-master-table .material-image-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
-.product-sku-page .sku-master-table .product-image-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; margin: 0; gap: 2px; color: #9aa6b6; background: #f9fafc; border: 1px dashed #d8e0eb; border-radius: var(--ui-radius); }
-.product-sku-page .sku-master-table .product-child-label { font-size: 12px; font-weight: 400; color: var(--muted); }
-.product-image-empty > span { font-size: 24px; line-height: 1; }
-.product-sku-page .sku-master-table .product-image-empty small { margin: 0; color: var(--muted); font-size: 11px; }
-.product-sku-page .sku-master-table .status-badge { border-radius: 4px; font-size: 12px; font-weight: 500; padding: 3px 8px; }
-.product-sku-page .sku-master-table .product-column--weight { font-variant-numeric: tabular-nums; }
-.product-sku-page .sku-master-table .sticky-action { border-left: 1px solid var(--line); box-shadow: -4px 0 8px #17203304; }
-.product-sku-page .sku-master-table .table-actions { flex-wrap: nowrap; }
-.product-sku-page .sku-master-table .relation-count-link { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; padding: 3px 8px; border: 1px solid #dbe6f4; border-radius: 4px; color: var(--accent); background: #f4f8fd; font-size: 13px; cursor: pointer; }
-.product-sku-page .sku-master-table .relation-count-link:hover { background: #e8f1fc; border-color: #b6cee9; }
-.column-order-hint { margin: 8px 0 12px; color: var(--muted); font-size: 12px; }
-@media (max-width: 640px) {
-  .product-sku-page .sku-master-table .sticky-action { position: static; box-shadow: none; }
-}
-
-</style>

@@ -109,7 +109,7 @@ describe('homepage transfer to today', () => {
     const card = wrapper.get('.home-shipment-card')
     expect(card.text()).not.toContain('SKU：')
     if (type === 'FBA') { expect(card.find('.shipment-card-customer').exists()).toBe(false); expect(card.text()).not.toContain('CP-1') }
-    else { expect(card.text()).toContain('客户：合成客户'); expect(card.text()).toContain('客户编码：CP-1') }
+    else { expect(card.text()).not.toContain('合成客户'); expect(card.get('.shipment-card-customer').text()).toBe('客户编码：CP-1') }
     expect(card.get('.shipment-card-metric--quantity strong').text()).toBe('5')
     expect(card.findAll('.shipment-card-metric strong')[1]!.text()).toBe('2')
     expect(wrapper.get('.home-transfer-button svg').attributes('aria-hidden')).toBe('true')
@@ -230,6 +230,19 @@ describe('homepage dispatch confirmation', () => {
   })
 })
 describe('home shipment overview', () => {
+  it.each(['domestic', 'foreign'])('shows only the deadline date on both %s shipment lists', async lane => {
+    state.foreign = lane === 'foreign'
+    const wrapper = home()
+    await flushPromises()
+    for (const scope of ['today-shipments', 'pending-shipments']) {
+      await wrapper.get(`#tab-${scope}`).trigger('click')
+      await flushPromises()
+      const card = wrapper.get(`.shipment-lane--${lane} .home-shipment-card`)
+      expect(card.get('.shipment-card-latest').text()).toBe('最晚 2026-10-20')
+      expect(card.text()).not.toContain('2026-10-16')
+      expect(card.text()).not.toContain('2026-10-17')
+    }
+  })
   it('shows dispatch and pending transfer only for managers', async () => {
     for (const manage of [false,true]) {
       state.manage=manage
@@ -318,8 +331,8 @@ describe('home shipment overview', () => {
     expect(wrapper.get('.shipment-export-button').classes()).toContain('is-selected')
     expect(pdfButton.classes()).toContain('is-selected')
     expect(pdfButton.attributes('disabled')).toBeUndefined()
-    expect(wrapper.get('.home-shipment-card').text()).toContain('客户：合成客户')
-    expect(wrapper.get('.home-shipment-card').text()).toContain('客户编码：CP-1')
+    expect(wrapper.get('.home-shipment-card').text()).not.toContain('合成客户')
+    expect(wrapper.get('.shipment-card-customer').text()).toBe('客户编码：CP-1')
     expect(wrapper.get('.home-shipment-card').text()).not.toContain('SKU：')
     await wrapper.findAll('button').find(b => b.text() === '导出图片')!.trigger('click'); await flushPromises()
     expect(vi.mocked(createShipmentImage).mock.calls[0]![0].map(item => item.id)).toEqual(['t2'])

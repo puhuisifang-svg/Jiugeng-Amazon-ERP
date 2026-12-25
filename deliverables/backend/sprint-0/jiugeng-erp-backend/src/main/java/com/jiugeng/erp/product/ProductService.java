@@ -16,6 +16,24 @@ private void saveParentImage(String productId,String requested,String oldImage,A
 String image=optional(requested,36);images.attach(image,CatalogImageGateway.Purpose.PRODUCT_MAIN,"PRODUCT",productId,actor);
 repo.setProductImage(productId,image);images.releaseReplaced(oldImage,image,"PRODUCT",productId);
 }
+@Transactional VariantView appendForHandover(String productId,VariantInput input,AuthenticatedActor actor){
+ repo.lockProduct(productId);
+ var current=product(productId,false);
+ if(current.status()!=ProductStatus.ACTIVE||current.variants().size()>=100)throw invalid("请选择启用且未超过 100 个 SKU 的父体");
+ var value=variant(input,productId);
+ if(value.id()!=null)throw invalid("新增 SKU 不允许传入既有标识");
+ try{
+  saveVariants(productId,List.of(value),true,actor,true);
+  repo.touchProduct(productId,actor.userId());
+  var sku=product(productId,false).variants().stream().filter(v->v.skuCode().equals(value.sku())).findFirst().orElseThrow();
+  events.publishEvent(new ProductCreated(productId,List.of(new ProductCreated.Sku(sku.id(),sku.skuCode(),sku.variantName())),actor));
+  return sku;
+ }catch(ProductCreated.RegistrationException e){throw new ProductException(409,"DEFAULT_CUSTOMER_REQUIRED",e.getMessage());}
+ catch(DataIntegrityViolationException e){throw conflict(e);}
+ catch(SupplierAssignmentGateway.AssignmentException e){throw new ProductException(e.status(),e.code(),e.getMessage());}
+ catch(ProductMaterialAssignmentGateway.AssignmentException e){throw new ProductException(e.status(),e.code(),e.getMessage());}
+ catch(CatalogImageGateway.AttachmentException e){throw new ProductException(e.status(),e.code(),e.getMessage());}
+}
 @Transactional ProductView updateSku(String productId,String variantId,VariantInput input,AuthenticatedActor actor,boolean supplierAccess){
  repo.lockProduct(productId);
  if(!variantId.equals(input.id()))throw invalid("子体标识不匹配");

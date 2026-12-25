@@ -8,6 +8,16 @@ function shipment(remark: string, requirements = '', quantityUnit = 'SET', units
 }
 
 describe('shipment note presentation', () => {
+  it('deduplicates complete order note blocks and keeps different special instructions', () => {
+    const row = { ...shipment('周五到货\n不加棉\n防潮', '不加棉\r\n防潮'), shipmentType: 'DOMESTIC' as const,
+      orderAllocation: { id: 'a', orderId: 'o', orderNumber: 'SYN' } }
+    expect(separateRequirements(row)).toBe('')
+    expect(shipmentImageNotes(row).text).toBe(row.remark)
+    expect(separateRequirements({ ...row, remark: '不加棉\n防潮\n周五到货' })).toBe('')
+    expect(separateRequirements({ ...row, remark: '周五到货\n不加棉\n防潮袋' })).toBe('不加棉\r\n防潮')
+    expect(separateRequirements({ ...row, remark: '' })).toBe('不加棉\r\n防潮')
+    expect(separateRequirements({ ...row, orderAllocation: null })).toBe('不加棉\r\n防潮')
+  })
   it('compares whole fields before adding labels without changing the rich text input', () => {
     const item = { ...shipment('  防压\n轻放', '防压\r\n轻放  '), remarkFormat: '0033000' }
     expect(separateRequirements(item)).toBe('')

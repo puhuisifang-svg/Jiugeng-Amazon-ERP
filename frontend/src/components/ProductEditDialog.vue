@@ -2,11 +2,12 @@
 import { computed, ref } from 'vue'
 import type { ProductInput } from '@/api/domain'
 import ProductForm from '@/components/ProductForm.vue'
-const props = defineProps<{ initial: ProductInput; focusVariantId?: string | undefined; focusField?: 'image' | 'dimensions' | 'weight' | 'supplier' | undefined; busy?: boolean; error?: string }>()
+const props = defineProps<{ initial: ProductInput; focusVariantId?: string | undefined; focusField?: 'image' | 'dimensions' | 'weight' | 'supplier' | 'material' | 'customers' | undefined; busy?: boolean; error?: string }>()
 const emit = defineEmits<{ close: []; submit: [input: ProductInput] }>()
 const title = computed(() => props.focusVariantId === '__NEW__' ? '添加SKU' : props.focusVariantId ? '编辑 SKU' : '编辑产品')
 const form = ref<InstanceType<typeof ProductForm>>()
 function close() { if (!props.busy) { if (form.value?.requestClose) form.value.requestClose(); else emit('close') } }
+function requestSibling(proceed: () => void) { form.value?.requestSibling(proceed) }
 </script>
 <template>
   <div
@@ -29,7 +30,12 @@ function close() { if (!props.busy) { if (form.value?.requestClose) form.value.r
       >
         ×
       </button>
-      <h2>{{ title }}</h2>
+      <h2>
+        {{ title }}<slot
+          name="siblings"
+          :request="requestSibling"
+        />
+      </h2>
       <p
         v-if="error"
         class="data-state data-state--error"

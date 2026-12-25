@@ -26,7 +26,7 @@ const form=ref<CustomsInput>({documentNo:props.copy?'':source?.documentNo??'',st
 const autoFreight=!source||!!props.copy
 const savedId=ref(props.copy?undefined:source?.id),initial=ref(JSON.stringify(form.value)),tab=ref('declaration'),busy=ref(false),error=ref(''),notice=ref(''),dialog=ref<InstanceType<typeof AccessDialog>>()
 const formSnapshot=computed(()=>JSON.stringify(form.value))
-const readOnly=computed(()=>!props.writable||(!props.copy&&(source?.status==='VOID'||source?.fileStatus==='COMPLETED'))),dirty=computed(()=>formSnapshot.value!==initial.value),missing=computed(()=>missingFields(form.value.fields,form.value.items))
+const readOnly=computed(()=>!props.writable||(!props.copy&&(source?.status==='VOID'||source?.fileStatus==='COMPLETED'))),dirty=computed(()=>!readOnly.value && formSnapshot.value!==initial.value),missing=computed(()=>missingFields(form.value.fields,form.value.items))
 const tabs=[['declaration','报关单'],['elements','申报要素'],['contract','合同'],['invoice','发票'],['packing','装箱单']]
 const sheetFields=computed(()=>(customsSheetFields[tab.value]??[]).filter(f=>tab.value!=='declaration'||!['fbaNo','warehouse','relatedParty','priceInfluence','royalty','selfTax','declarant','declarationCompany','sourcePlace','exemption'].includes(f.key)))
 const totals=computed(()=>cartonTotal(form.value.items))
@@ -229,7 +229,7 @@ function message(e:unknown){return e instanceof Error?e.message:'操作失败，
 async function save(){if(busy.value||warehouseLoading.value||readOnly.value)return;if((!source||props.copy||form.value.fields.customerId)&&!shipperId.value){error.value='请先选择境内发货人';tab.value='declaration';return}if(!form.value.fields.fbaNo?.trim()||!form.value.fields.warehouse?.trim()){tab.value='declaration';error.value='请填写 FBA 编号和 FBA 仓库代码后保存。';return}const validation=pageValidation();if(validation){tab.value='declaration';error.value=validation;return}syncWeights();form.value.fields.signPlace=signingPlace.value;form.value.items.forEach((r,i)=>{r.cartonNo=String(i+1)});form.value.fields.freight=`USD/${freightAmount.value}`;busy.value=true;error.value='';try{const d=await customsDocumentsApi.save(form.value,savedId.value);savedId.value=d.id;form.value={documentNo:d.documentNo,status:d.status==='READY'?'READY':'DRAFT',fields:{...d.fields},items:d.items.map(r=>({...r})),version:d.version};initial.value=JSON.stringify(form.value);notice.value='单据已保存';emit('saved',d)}catch(e){error.value=message(e)}finally{busy.value=false}}
 async function exportFile(){if(!savedId.value||busy.value||dirty.value)return;busy.value=true;error.value='';try{await customsDocumentsApi.export(savedId.value,form.value.documentNo);notice.value='五张报关单证已导出'}catch(e){error.value=message(e);showChecks.value=true}finally{busy.value=false}}
 function beforeUnload(e:BeforeUnloadEvent){if(dirty.value||itemDirty.value){e.preventDefault();e.returnValue=''}}
-onMounted(()=>{window.addEventListener('focus',refreshEditedCustomer);window.addEventListener('beforeunload',beforeUnload);void loadShippers()});onBeforeUnmount(()=>{window.removeEventListener('focus',refreshEditedCustomer);++warehouseSequence;++request;window.removeEventListener('beforeunload',beforeUnload)})
+onMounted(()=>{window.addEventListener('focus',refreshEditedCustomer);window.addEventListener('beforeunload',beforeUnload);if(!readOnly.value)void loadShippers()});onBeforeUnmount(()=>{window.removeEventListener('focus',refreshEditedCustomer);++warehouseSequence;++request;window.removeEventListener('beforeunload',beforeUnload)})
 onBeforeRouteLeave(()=>{if(busy.value)return false;if(itemDirty.value){itemDialog.value?.requestClose();return false}if(dirty.value){dialog.value?.requestClose();return false}return true})
 </script>
 <template>
@@ -245,7 +245,7 @@ onBeforeRouteLeave(()=>{if(busy.value)return false;if(itemDirty.value){itemDialo
   >
     <div class="customs-workspace-bar">
       <div class="customs-document-summary">
-        <span v-if="!copy && source?.fileStatus==='COMPLETED'" class="muted">已完成 · 仅可查看</span><strong>{{ form.documentNo || '新的一票报关资料' }}</strong><span>{{ form.items.length }} 项商品</span><span>{{ form.fields.currency || '币制待填写' }} {{ money(total) }}</span>
+        <span v-if="readOnly" class="muted">{{ source?.status==='VOID'?'已作废 · 仅可查看':source?.fileStatus==='COMPLETED'?'已完成 · 仅可查看':'只读' }}</span><strong>{{ form.documentNo || '新的一票报关资料' }}</strong><span>{{ form.items.length }} 项商品</span><span>{{ form.fields.currency || '币制待填写' }} {{ money(total) }}</span>
       </div>
       <div class="ui-section-tabs">
         <button
@@ -286,7 +286,7 @@ onBeforeRouteLeave(()=>{if(busy.value)return false;if(itemDirty.value){itemDialo
     <p v-if="shipperSelectionError" role="alert" class="data-state data-state--error">{{ shipperSelectionError }}</p>
     <TableViewport ref="scrollArea" class="customs-document-scroll" aria-label="报关资料和商品明细">
       <div class="customs-paper" :class="{'customs-details-only':focusingItems}">
-        <header v-show="!focusingItems" class="customs-paper-heading"><h2>{{ sheetTitle }}</h2><span>{{ linkedSheet?'标注“自动”的字段仅供查看；共享资料请在报关单页修改。':'五张单证共享资料，修改后同步更新' }}</span></header>
+        <header v-show="!focusingItems" class="customs-paper-heading"><h2>{{ sheetTitle }}</h2><span>{{ readOnly?'当前显示本票已保存的资料':linkedSheet?'标注“自动”的字段仅供查看；共享资料请在报关单页修改。':'五张单证共享资料，修改后同步更新' }}</span></header>
         <fieldset v-show="!focusingItems" class="customs-fields" :disabled="busy || readOnly">
           <div v-if="tab==='declaration'" class="customs-paper-meta">
             <label class="field-fbaNo">FBA 编号<span class="customs-required" aria-label="必填"> *</span><input v-model="form.fields.fbaNo" required aria-required="true" aria-label="FBA 编号" maxlength="100" placeholder="请输入 FBA 编号"></label>
@@ -305,7 +305,8 @@ onBeforeRouteLeave(()=>{if(busy.value)return false;if(itemDirty.value){itemDialo
           <div :key="tab" class="customs-sheet-grid" :class="{'declaration-grid':tab==='declaration'}">
             <label v-for="f in sheetFields" :key="f.key" :class="{['field-'+f.key]:true,wide:f.type==='textarea', 'party-cell':['seller','buyer','producer'].includes(f.key)}">
               <span>{{ f.label }}<span v-if="['seller','freight'].includes(f.key)" class="customs-required" aria-label="必填"> *</span><em v-if="brokerFields.has(f.key)" class="broker-hint">免填写 · 报关行填写</em><em v-else-if="linkedField(f.key)" :title="linkedHint(f.key)">自动</em><em v-else-if="automatic(f.key)"> {{ ['buyer','currency'].includes(f.key)?'固定':f.key==='seller'?'档案选择':'自动' }}</em></span>
-              <textarea v-if="linkedField(f.key) && f.type==='textarea'" :value="form.fields[f.key]" readonly rows="2" :aria-label="f.label" :title="linkedHint(f.key)" /><input v-else-if="linkedField(f.key)" :value="f.key==='signPlace'?signingPlace:['grossWeight','netWeight'].includes(f.key)?weightTotal(f.key):form.fields[f.key]" readonly :aria-label="f.label" :title="linkedHint(f.key)"><div v-else-if="f.key==='seller'" class="customs-shipper-control"><select v-model="shipperId" v-single-select aria-label="境内发货人" required aria-required="true" @change="chooseShipper"><option value="">{{ form.fields.seller || '请选择发货人' }}</option><option v-for="s in shippers" :key="s.id" :value="s.id">{{ s.name }}</option></select><button v-if="!readOnly && shipperId && session.canAccess(['customers.write'])" type="button" class="text-action" @click="editShipper">编辑</button></div>
+              <textarea v-if="linkedField(f.key) && f.type==='textarea'" :value="form.fields[f.key]" readonly rows="2" :aria-label="f.label" :title="linkedHint(f.key)" /><input v-else-if="linkedField(f.key)" :value="f.key==='signPlace'?signingPlace:['grossWeight','netWeight'].includes(f.key)?weightTotal(f.key):form.fields[f.key]" readonly :aria-label="f.label" :title="linkedHint(f.key)"><input v-else-if="readOnly && f.key==='seller'" :value="form.fields.seller || '—'" readonly aria-label="境内发货人">
+              <div v-else-if="f.key==='seller'" class="customs-shipper-control"><select v-model="shipperId" v-single-select aria-label="境内发货人" required aria-required="true" @change="chooseShipper"><option value="">{{ form.fields.seller || '请选择发货人' }}</option><option v-for="s in shippers" :key="s.id" :value="s.id">{{ s.name }}</option></select><button v-if="!readOnly && shipperId && session.canAccess(['customers.write'])" type="button" class="text-action" @click="editShipper">编辑</button></div>
               <div v-else-if="f.key==='freight'" class="customs-freight-input"><span>USD/</span><input :value="freightAmount" type="number" min="0" step="0.01" required aria-required="true" aria-label="运费金额" :readonly="autoFreight" :title="autoFreight?'按净重合计自动生成':undefined" :placeholder="autoFreight?'自动取净重合计':'请输入金额'" @input="!autoFreight && (freightAmount=($event.target as HTMLInputElement).value)"><small v-if="form.fields.freight && !freightAmount">原值：{{ form.fields.freight }}，请核对后填写 USD 金额</small></div>
               <input v-else-if="brokerFields.has(f.key)" :value="form.fields[f.key]" disabled placeholder="免填写" :aria-label="f.label">
               <select v-else-if="f.key==='transport'" v-model="form.fields.transport" v-single-select aria-label="运输方式"><option v-if="form.fields.transport && !['水路运输','空运'].includes(form.fields.transport)" :value="form.fields.transport">{{ form.fields.transport }}（原记录）</option><option value="水路运输">水路运输</option><option value="空运">空运</option></select>
@@ -320,7 +321,7 @@ onBeforeRouteLeave(()=>{if(busy.value)return false;if(itemDirty.value){itemDialo
           <h3>商品明细 <span>共 {{ form.items.length }} 项</span></h3>
           <button v-if="!readOnly && tab==='declaration'" type="button" class="customs-select-sku" :disabled="busy || form.items.length>=100" @click="openPicker">选择产品 SKU</button>
           <button v-if="!readOnly && tab==='declaration'" type="button" class="customs-add-item" :disabled="busy || form.items.length>=100" @click="editItem(-1)">手动添加商品</button>
-          <span class="customs-sync-hint">同一商品在五张单证中同步。</span>
+          <span v-if="!readOnly" class="customs-sync-hint">同一商品在五张单证中同步。</span>
         </div>
         <div v-if="tab==='elements' && form.items.length" class="customs-element-sheets"><section v-for="(r,i) in form.items" :key="i"><header><strong>{{ i+1 }}. {{ r.sku }} · {{ r.name }}</strong><button type="button" class="text-action" :disabled="busy" @click="editItem(i)">{{ readOnly?'查看':'编辑本票要素' }}</button></header><table class="customs-element-table"><tbody><tr><th>HS</th><td>{{ r.hsCode || '—' }}</td></tr><tr><th>品名</th><td>{{ r.name || '—' }}</td></tr><template v-if="['1','2'].includes(r.elementsVersion??'')"><tr v-for="[key,label] in documentElementFields(r)" :key="key"><th>{{ label }}</th><td>{{ r[key] || '—' }}</td></tr></template><tr v-else><th>申报要素</th><td>{{ r.declarationElements || '—' }}</td></tr><tr><th>计量单位</th><td>{{ r.measurementUnit || '—' }}</td></tr></tbody></table></section></div>
         <table v-else :key="tab" class="data-table customs-items-table" :class="{'customs-declaration-lines':tab==='declaration'}">
@@ -368,7 +369,7 @@ onBeforeRouteLeave(()=>{if(busy.value)return false;if(itemDirty.value){itemDialo
                 <button v-if="!readOnly" type="button" class="text-action danger" :disabled="busy" @click="removeItem(i)">移除</button>
               </td>
             </tr>
-            <tr v-if="!form.items.length"><td :colspan="itemColumns.length+(linkedSheet?1:2)" class="data-state">{{ tab==='declaration'?'选择产品 SKU 或手动添加商品，数量、单价及装箱数据可在列表中填写。':'请在“报关单”页签添加商品，五张单证共享同一份明细。' }}</td></tr>
+            <tr v-if="!form.items.length"><td :colspan="itemColumns.length+(linkedSheet?1:2)" class="data-state">{{ readOnly?'本票暂无商品明细。':tab==='declaration'?'选择产品 SKU 或手动添加商品，数量、单价及装箱数据可在列表中填写。':'请在“报关单”页签添加商品，五张单证共享同一份明细。' }}</td></tr>
           </tbody>
         </table>
         <div class="customs-paper-total"><span>件数：{{ totals }}</span><span>毛重：{{ weightTotal('grossWeight') }} kg</span><span>净重：{{ weightTotal('netWeight') }} kg</span><strong>合计：{{ form.fields.currency }} {{ money(total) }}</strong></div>
@@ -434,7 +435,7 @@ onBeforeRouteLeave(()=>{if(busy.value)return false;if(itemDirty.value){itemDialo
       class="customs-fields"
       :disabled="readOnly"
     >
-      <p class="muted">先填写商品与装箱信息；原产国、目的国、货源地和征免沿用本票设置，可在补充资料中单独调整。</p>
+      <p v-if="!readOnly" class="muted">先填写商品与装箱信息；原产国、目的国、货源地和征免沿用本票设置，可在补充资料中单独调整。</p>
       <component :is="group.collapsed?'details':'section'" v-for="group in lineGroups" :key="group.title" class="customs-line-group">
         <summary v-if="group.collapsed">{{ group.title }}</summary><h3 v-else>{{ group.title }}</h3>
         <div class="customs-form-grid">

@@ -34,15 +34,20 @@ public class CollectionService {
         jdbc.sql("UPDATE collection_job SET status='CANCELLED',reason='配置已变更' WHERE schedule_id=:sid AND status IN ('QUEUED','RETRY','RUNNING')").param("sid",sid).update();
         return schedules().stream().filter(v->v.id().equals(sid)).findFirst().orElseThrow();
     });}
-    /** Business action: enqueue a bounded public-page read; never performs network I/O in the request. */
+    /** Business action: enqueue a bounded read; never performs network I/O in the request. */
     public void enqueue(String kind,String targetId){
-        String preferred=kind.equals("PRODUCT")&&adapter(ApifyAdapter.SOURCE,kind).isPresent()?ApifyAdapter.SOURCE:AmazonPublicAdapter.SOURCE;
+        String preferred=Set.of("PRODUCT","STORE").contains(kind)&&adapter(ApifyAdapter.SOURCE,kind).isPresent()?ApifyAdapter.SOURCE:AmazonPublicAdapter.SOURCE;
         if(adapter(preferred,kind).isEmpty())return;
         tx.executeWithoutResult(s->{lock();var target=port(kind).prepare(targetId);
             var existing=schedules().stream().filter(v->v.kind().equals(kind)&&v.targetId().equals(targetId)).findFirst();
             if(existing.isEmpty()){configure(kind,targetId,preferred,true,null);return;}
             var schedule=existing.get();
             jdbc.sql("UPDATE collection_job SET status='CANCELLED',reason='目标设置已更新' WHERE schedule_id=:id AND target_version<>:version AND status IN ('QUEUED','RUNNING','RETRY')").param("id",schedule.id()).param("version",target.version()).update();
+            if(kind.equals("STORE")&&schedule.enabled()){
+                if(active(schedule.id()))return;
+                jdbc.sql("UPDATE collection_schedule SET manual_requested=TRUE WHERE id=:id").param("id",schedule.id()).update();
+                return;
+            }
             if(!schedule.provider().equals(preferred)||!schedule.enabled()){configure(kind,targetId,preferred,true,schedule.version());return;}
             if(jdbc.sql("SELECT COUNT(*) FROM collection_job WHERE schedule_id=:id AND status IN ('QUEUED','RUNNING','RETRY')").param("id",schedule.id()).query(Long.class).single()==0)
                 jdbc.sql("UPDATE collection_schedule SET manual_requested=TRUE WHERE id=:id").param("id",schedule.id()).update();
@@ -90,11 +95,26 @@ public class CollectionService {
             .list().stream().filter(row->Set.of("QUEUED","RUNNING","RETRY").contains(row.status())
                 || !known.contains(row.jobId()+":"+row.status())).toList();
     }
+    private boolean active(String schedule){
+        return jdbc.sql("SELECT COUNT(*) FROM collection_job WHERE schedule_id=:id AND status IN ('QUEUED','RETRY','RUNNING')")
+            .param("id",schedule).query(Long.class).single()>0;
+    }
     /** Called periodically; network collection happens outside transactions. Leases are fenced at result commit. */
     public void tick(){
         tx.executeWithoutResult(s->{lock();Instant now=Instant.now();
             for(Schedule old:schedules())if(old.enabled()) {
                 String next=old.provider();
+                if(old.kind().equals("STORE")){
+                    // Change only at a real start. Preserve the clock and never replace an in-flight paid run.
+                    if(!Set.of(AmazonPublicAdapter.SOURCE,ApifyAdapter.SOURCE).contains(next)
+                        ||(Instant.parse(old.nextAt()).isAfter(now)&&!old.manualRequested()))continue;
+                    if(adapter(ApifyAdapter.SOURCE,"STORE").isPresent())next=ApifyAdapter.SOURCE;
+                    else if(adapter(AmazonPublicAdapter.SOURCE,"STORE").isPresent())next=AmazonPublicAdapter.SOURCE;
+                    if(!next.equals(old.provider())&&!active(old.id()))
+                        jdbc.sql("UPDATE collection_schedule SET provider=:provider,version=version+1 WHERE id=:id")
+                            .param("provider",next).param("id",old.id()).update();
+                    continue;
+                }
                 if(old.provider().equals(ApifyAdapter.SOURCE)&&!old.kind().equals("PRODUCT"))next=AmazonPublicAdapter.SOURCE;
                 else if(old.provider().equals(AmazonPublicAdapter.SOURCE)&&old.kind().equals("PRODUCT")&&adapter(ApifyAdapter.SOURCE,"PRODUCT").isPresent())next=ApifyAdapter.SOURCE;
                 if(next.equals(old.provider()))continue;
@@ -130,7 +150,9 @@ public class CollectionService {
         });
         if(claim==null)return;
         try{
-            var observation=adapter(claim.schedule().provider(),claim.schedule().kind()).orElseThrow().collect(claim.target(),claim.job().id());
+            var source=adapter(claim.schedule().provider(),claim.schedule().kind()).orElseThrow();
+            var reading=port(claim.schedule().kind()).read(source,claim.target(),claim.job().id(),claim.job().attempts()>=3);
+            var observation=reading.observation();
             tx.executeWithoutResult(s->{lock();if(!owns(claim))return;
                 Schedule current=schedules().stream().filter(v->v.id().equals(claim.schedule().id())).findFirst().orElseThrow();
                 CollectionAdapter.Target target;
@@ -139,10 +161,11 @@ public class CollectionService {
                 if(observation==null||observation.observedAt()==null||observation.observedAt().isAfter(Instant.now().plusSeconds(60))||observation.observedAt().isBefore(Instant.parse("2000-01-01T00:00:00Z")))throw error(400,"来源观测时间无效");
                 boolean partialProduct=Set.of("PRODUCT","WATCH_NOVELTY","CANDIDATE").contains(current.kind())&&Set.of(AmazonPublicAdapter.SOURCE,ApifyAdapter.SOURCE).contains(current.provider())&&"PARTIAL".equals(observation.quality());
                 if((!"COMPLETE".equals(observation.quality())&&!partialProduct)||!observation.pagesComplete()){finish(claim,"PARTIAL","分页或字段不完整，保留原基线");notify(claim,"采集不完整，保留原基线");return;}
-                String message=port(current.kind()).apply(target,current.provider(),claim.job().id(),observation);
+                String message=port(current.kind()).apply(target,reading.provider(),claim.job().id(),observation);
                 boolean incompleteMonitor=partialProduct&&current.kind().equals("PRODUCT");
                 String windowReason=current.kind().equals("STORE")&&current.provider().equals(ApifyAdapter.SOURCE)?"已更新本次可见商品；按最新商品窗口采集，非店铺全量，不据此判断下架":"";
-                finish(claim,incompleteMonitor?"PARTIAL":"SUCCEEDED",incompleteMonitor?"部分字段未观测，保留其历史值；已更新本次可见字段":windowReason);if(message!=null&&!message.isBlank())notify(claim,message);
+                if(!reading.reason().isBlank())windowReason=reading.reason();
+                finish(claim,incompleteMonitor||reading.partial()?"PARTIAL":"SUCCEEDED",incompleteMonitor?"部分字段未观测，保留其历史值；已更新本次可见字段":windowReason);if(message!=null&&!message.isBlank())notify(claim,message);
             });
         }catch(Exception e){tx.executeWithoutResult(s->{lock();if(!owns(claim))return;
             if(e instanceof CollectionAdapter.CollectionPending) {
@@ -159,12 +182,12 @@ public class CollectionService {
             if(!retry)notify(claim,"采集失败，请核查来源和授权");
         });}
     }
-    private Optional<CollectionAdapter> adapter(String provider,String kind){if(ApifyAdapter.SOURCE.equals(provider)&&!kind.equals("PRODUCT"))return Optional.empty();return adapters.stream().filter(a->a.provider().equals(provider)&&a.approved()&&a.kinds().contains(kind)).findFirst();}
+    private Optional<CollectionAdapter> adapter(String provider,String kind){if(ApifyAdapter.SOURCE.equals(provider)&&!Set.of("PRODUCT","STORE").contains(kind))return Optional.empty();return adapters.stream().filter(a->a.provider().equals(provider)&&a.approved()&&a.kinds().contains(kind)).findFirst();}
     private CollectionTarget port(String kind){return targets.stream().filter(t->t.kind().equals(kind)).findFirst().orElseThrow(()->error(400,"不支持的监控对象"));}
     static long leaseSeconds(String provider,String kind){return AmazonPublicAdapter.SOURCE.equals(provider)&&"STORE".equals(kind)?AmazonPublicAdapter.STORE_LEASE_SECONDS:300;}
     private boolean owns(Claim claim){return jdbc.sql("SELECT COUNT(*) FROM collection_job WHERE id=:id AND status='RUNNING' AND lease_token=:lease AND lease_until>=:now").param("id",claim.job().id()).param("lease",claim.lease()).param("now",Timestamp.from(Instant.now())).query(Long.class).single()>0;}
     private void cancel(String id){jdbc.sql("UPDATE collection_job SET status='CANCELLED',reason='目标或配置已变更' WHERE id=:id").param("id",id).update();}
-    private void finish(Claim claim,String status,String reason){jdbc.sql("UPDATE collection_job SET status=:status,reason=:reason,lease_token=NULL WHERE id=:id").param("id",claim.job().id()).param("status",status).param("reason",reason).update();}
+    private void finish(Claim claim,String status,String reason){jdbc.sql("UPDATE collection_job SET status=:status,reason=:reason,lease_token=NULL WHERE id=:id").param("id",claim.job().id()).param("status",status).param("reason",reason==null?null:reason.substring(0,Math.min(200,reason.length()))).update();}
     private void notify(Claim c,String message){
         String capability=c.schedule().kind().equals("STORE")?"STORE":"PRODUCT";
         var users=jdbc.sql("SELECT s.user_id FROM collection_subscription s JOIN iam_user u ON u.id=s.user_id WHERE s.enabled=TRUE AND u.status='ENABLED'").query(String.class).list();

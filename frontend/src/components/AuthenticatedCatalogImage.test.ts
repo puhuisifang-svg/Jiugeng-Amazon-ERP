@@ -8,6 +8,23 @@ vi.mock('@/config/runtime', () => ({ runtimeConfig: mode }))
 vi.mock('@/api/catalog',()=>({catalogApi:{imageBlob:vi.fn(async()=>new Blob(['image'])),externalImageBlob:vi.fn(async()=>new Blob(['external']))}}))
 afterEach(()=>{mode.authMode = 'password';clearImageCache();vi.unstubAllGlobals();vi.clearAllMocks();window.localStorage.clear()})
 describe('catalog lazy images',()=>{
+ it('tries a different authorized cover after a broken external image and resets on source change',async()=>{
+  URL.createObjectURL=vi.fn(()=> 'blob:synthetic');URL.revokeObjectURL=vi.fn()
+  const read=vi.mocked(catalogApi.externalImageBlob)
+  read.mockRejectedValueOnce(new Error('missing'))
+  const first='https://example.invalid/missing.jpg',fallbackUrl='https://m.media-amazon.com/images/I/demo.jpg'
+  const w=mount(Image,{props:{imageUrl:first,fallbackUrl,alt:'商品图',variant:'original',draftPermission:'monitoring.read'}})
+  await flushPromises()
+  expect(read.mock.calls.map(args=>args[0])).toEqual([first,fallbackUrl])
+  expect(read.mock.calls[1]?.[4]).toBeUndefined()
+  await w.get('img').trigger('error');await flushPromises()
+  expect(w.find('[role="button"]').exists()).toBe(true)
+  expect(read).toHaveBeenCalledTimes(2)
+  await w.setProps({imageUrl:'https://example.invalid/next.jpg'});await flushPromises()
+  expect(read.mock.calls[2]?.[0]).toContain('next.jpg')
+  expect(w.find('img').exists()).toBe(true)
+  w.unmount()
+ })
  it('retains native external images only in the mock environment',async()=>{
   mode.authMode = 'mock'
   const w=mount(Image,{props:{imageUrl:'https://example.invalid/mock.png',alt:'模拟图片',variant:'original'}})
@@ -22,6 +39,22 @@ describe('catalog lazy images',()=>{
   enter([{isIntersecting:true}]);await flushPromises();expect(w.get('img').attributes('src')).toBe('blob:synthetic')
   const signal=vi.mocked(catalogApi.imageBlob).mock.calls[0]![2]!
   w.unmount();expect(signal.aborted).toBe(true);expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:synthetic')
+ })
+ it('defers high-resolution candidate cards and leaves the interactive preview queue available',async()=>{
+  const observers: Array<(entries:{isIntersecting:boolean}[])=>void>=[]
+  vi.stubGlobal('IntersectionObserver',class {
+    constructor(callback:typeof observers[number]){observers.push(callback)}
+    observe=vi.fn();unobserve=vi.fn();disconnect=vi.fn()
+  })
+  URL.createObjectURL=vi.fn(()=> 'blob:gallery');URL.revokeObjectURL=vi.fn()
+  const url='https://example.invalid/item.jpg'
+  const w=mount(Image,{props:{imageUrl:url,alt:'候选',gallery:true,variant:'original'}})
+  await flushPromises()
+  expect(catalogApi.externalImageBlob).not.toHaveBeenCalled()
+  observers[1]!([{isIntersecting:true}]);await flushPromises()
+  expect(catalogApi.externalImageBlob).toHaveBeenCalledWith(url,'original',expect.any(AbortSignal),'visible',undefined)
+  expect(w.get('img').attributes('src')).toBe('blob:gallery')
+  w.unmount()
  })
  it('clears already rendered content when the session ends',async()=>{
   URL.createObjectURL=vi.fn(()=> 'blob:synthetic');URL.revokeObjectURL=vi.fn()

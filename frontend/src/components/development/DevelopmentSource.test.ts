@@ -9,8 +9,11 @@ describe('development source assessment',()=>{
     expect(w.text()).toContain(long);expect(w.text()).toContain('开发折叠结构');expect(w.text()).toContain('验收要求 0/1')
     expect(w.find('a').attributes('href')).toBe('/selection/candidates/candidate-1');expect(w.find('img').exists()).toBe(false)
   })
-  it('handles historical missing or malformed snapshots',()=>{
-    const w=mount(DevelopmentSource,{props:{document:{styles:[],requirements:[],specifications:[],sourceCandidateId:'old',sourceSnapshot:'invalid'}},global:{stubs:{RouterLink:true}}})
-    expect(w.text()).toContain('来源评估');expect(w.text()).toContain('未填写')
+  it.each(['', 'invalid'])('handles historical missing or malformed snapshots (%s)',sourceSnapshot=>{
+    const w=mount(DevelopmentSource,{props:{document:{styles:[],requirements:[],specifications:[],sourceCandidateId:'old',sourceSnapshot}},global:{stubs:{RouterLink:true}}})
+    expect(w.get('summary').text()).toContain('转入时的候选评估')
+    expect(w.findAll('dt').map(field=>field.text())).toEqual(['评估负责人','机会与依据','开发方向','风险初判依据'])
+    expect(w.findAll('dd').map(field=>field.text())).toEqual(Array(4).fill('未填写'))
+    w.unmount()
   })
 })

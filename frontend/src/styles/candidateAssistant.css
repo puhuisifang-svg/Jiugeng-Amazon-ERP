@@ -1,0 +1,59 @@
+#app dialog.candidate-assistant {
+  width:min(640px,calc(100vw - 24px)); border:0; border-radius:16px; color:#1a2e4a;
+  box-shadow:0 24px 80px #14264738; max-height:calc(100dvh - 32px);
+}
+#app .candidate-assistant>header { padding:14px 22px; background:white }
+#app .candidate-assistant>header h2 { font-size:17px; font-weight:700 }
+#app .candidate-assistant>.access-dialog-body { padding:18px 22px; min-height:0; overflow:auto; overscroll-behavior:contain }
+#app .candidate-assistant>footer { gap:10px; padding:13px 22px; flex-wrap:wrap }
+#app .candidate-assistant>footer .assist-remove { margin-right:auto; color:#ac454b; border-color:transparent }
+#app .candidate-assistant>footer .primary-button { display:inline-flex; gap:6px; align-items:center; background:#4259c7; border-color:#4259c7 }
+.assist-content { font-size:13px; line-height:1.65; display:grid; grid-template-columns:minmax(0,1fr); gap:18px; overflow-wrap:anywhere; color:#283d57 }
+.assist-content .assist-steps { list-style:none; margin:0; padding:0 0 17px; display:flex; align-items:center; gap:6px; border-bottom:1px solid #e8edf5 }
+.assist-content .assist-steps li { font-size:12px; display:flex; align-items:center; gap:6px; color:#64778e; white-space:nowrap }
+.assist-steps li:not(:last-child) { flex:1 }
+.assist-steps li:not(:last-child)::after { content:''; height:1px; flex:1; background:#dde4ef; margin:0 4px }
+.assist-steps li span { display:grid; place-items:center; border-radius:50%; height:23px; width:23px; background:#edf1f7; font-weight:600 }
+.assist-content .assist-steps .active { color:#384bbb; font-weight:650 }
+.assist-steps .active span { background:#4356c9; color:white }
+.assist-steps .done span { color:#0d7467; background:#ddf5ee }
+.assist-content h3 { margin:0; font-size:16px; color:#172d48; line-height:1.45 }
+.assist-content p,.assist-content small { margin:5px 0 0; font-size:12.5px; color:#5d6e86; white-space:pre-wrap }
+.assist-content [role=alert],.assist-content [role=status],.assist-content .assist-note { border-radius:8px; background:#f1f5fc; color:#415c80; padding:10px 12px; margin:0 }
+.assist-content [role=alert] { color:#a7442d; background:#fff3eb }
+.assist-content [role=status] { color:#0c6a5d; background:#e9f8f1 }
+#app .assist-content button { border:1px solid #dce3ee; background:white; border-radius:7px; font:inherit; font-weight:550; line-height:19px; padding:6px 10px; color:#374db2; cursor:pointer; white-space:nowrap }
+#app .assist-content button:hover { background:#f0f3ff; border-color:#abb7ef }
+.assist-command,.assist-bind,.assist-goals,.assist-photos,.assist-answer label { display:flex; align-items:center; gap:10px }
+.assist-command,.assist-bind { border-radius:10px; padding:12px; background:#f4f6fb; justify-content:space-between }
+.assist-command { margin:9px 0; border:1px solid #e0e5ef; flex-wrap:wrap }
+.assist-command code { flex:1 1 280px; font:inherit; user-select:all; color:#273d60 }
+.assist-bind strong { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.assist-content summary { cursor:pointer; font-size:12.5px; color:#455bab }
+#app .assist-content :is(input:not([type=checkbox]),textarea) {
+  display:block; font:inherit; font-size:13px; color:#20344f; width:100%; background:#fff;
+  margin:8px 0 5px; border:1px solid #d6dfec; border-radius:8px; min-height:40px; padding:8px 11px; resize:vertical;
+}
+#app .assist-content :is(input,textarea,button):focus-visible { outline:2px solid #697fe2; outline-offset:2px }
+.assist-goals { flex-wrap:wrap; gap:7px; margin:11px 0 9px }
+#app .assist-goals button[aria-pressed=true] { color:#3548b1; background:#edf0ff; border-color:#a5b1fa }
+.assist-data dl { display:grid; grid-template-columns:86px minmax(0,1fr); gap:6px; font-size:12px; margin:10px 0 0 }
+.assist-data dt { color:#697a90 }
+.assist-data dd { margin:0; white-space:pre-wrap }
+.assist-photos { flex-wrap:wrap; margin-top:8px }
+.assist-photos label { position:relative; display:block; cursor:pointer }
+.assist-photos .idea-picture { height:76px; width:84px; border-radius:8px; border:1px solid #dbe3ed }
+.assist-photos label:has(:checked) .idea-picture { outline:2px solid #5265cd }
+#app .assist-content input[type=checkbox] { margin:0; width:17px; height:17px; min-height:0; accent-color:#4356c9; cursor:pointer }
+.assist-photos input { position:absolute; right:4px; top:4px }
+.assist-answer { border:1px solid #dbe3ed; border-radius:10px; padding:13px }
+.assist-answer:has(:checked) { border-color:#8998e5; background:#f6f8ff }
+.assist-answer label { font-size:14px; font-weight:650; cursor:pointer }
+@media(max-width:560px) {
+  #app .candidate-assistant>.access-dialog-body { padding:14px }
+  #app .candidate-assistant>footer { gap:5px; padding:10px }
+  .assist-content { gap:13px }
+  .assist-content .assist-steps { justify-content:space-between; padding-bottom:12px }
+  .assist-content .assist-steps li { flex:none; flex-direction:column; gap:4px; font-size:11px }
+  .assist-steps li:not(:last-child)::after { display:none }
+}

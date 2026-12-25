@@ -30,7 +30,8 @@ class SelectionController {
     @GetMapping("/{id}") @PreAuthorize("hasAuthority('selection.read')") DetailView detail(@PathVariable String id){return service.detail(id);}
     @PostMapping @PreAuthorize("hasAuthority('selection.write')") CandidateView create(@Valid @RequestBody CreateRequest request,@AuthenticationPrincipal AuthenticatedActor actor){return service.create(request.asinOrUrl(),request.title(),request.score(),actor);}
     @PutMapping("/{id}/evaluation") @PreAuthorize("hasAuthority('selection.write')") CandidateView evaluate(@PathVariable String id,@Valid @RequestBody EvaluationRequest request,@AuthenticationPrincipal AuthenticatedActor actor){return service.evaluate(id,request.input(),request.version(),actor);}
-    @PostMapping("/{id}/transition") @PreAuthorize("hasAuthority('selection.write')") CandidateView transition(@PathVariable String id,@Valid @RequestBody TransitionRequest request,@AuthenticationPrincipal AuthenticatedActor actor){return service.transition(id,request.status(),request.rejectionReason(),request.version(),actor);}
+    @PostMapping("/{id}/transition") @PreAuthorize("hasAuthority('selection.write')")
+    void retiredTransition(){throw new SelectionException(410,"CANDIDATE_APPROVAL_RETIRED","候选审核已取消，请从候选池确认转入新品开发");}
     @PostMapping("/{id}/notes") @PreAuthorize("hasAuthority('selection.write')") DetailView note(@PathVariable String id,@Valid @RequestBody NoteRequest request,@AuthenticationPrincipal AuthenticatedActor actor,Authentication auth){return service.addNote(id,request.content(),role(auth),actor);}
     @PostMapping("/{id}/evidence") @PreAuthorize("hasAuthority('selection.write')") DetailView evidence(@PathVariable String id,@Valid @RequestBody EvidenceRequest request,@AuthenticationPrincipal AuthenticatedActor actor,Authentication auth){return service.addEvidence(id,request.name(),request.url(),request.description(),role(auth),actor);}
     @GetMapping("/{id}/research") @PreAuthorize("hasAuthority('selection.read')")
@@ -48,7 +49,6 @@ class SelectionController {
 
     record CreateRequest(@NotBlank @Size(max=1000) String asinOrUrl,@NotBlank @Size(max=300) String title,@Min(0) @Max(100) Integer score){}
     record EvaluationRequest(@NotNull Long version,@Size(max=100) String category,BigDecimal price,BigDecimal rating,@Min(0) Integer reviewCount,@Size(max=100) String owner,@Size(max=20) List<@Size(max=64) String> tags,@Size(max=1000) String selectionReason){EvaluationInput input(){return new EvaluationInput(category,price,rating,reviewCount,owner,tags,selectionReason);}}
-    record TransitionRequest(@NotNull Long version,@NotNull CandidateStatus status,@Size(max=500) String rejectionReason){}
     record NoteRequest(@NotBlank @Size(max=1000) String content){}
     record EvidenceRequest(@NotBlank @Size(max=200) String name,@NotBlank @Size(max=1000) String url,@Size(max=1000) String description){}
 }

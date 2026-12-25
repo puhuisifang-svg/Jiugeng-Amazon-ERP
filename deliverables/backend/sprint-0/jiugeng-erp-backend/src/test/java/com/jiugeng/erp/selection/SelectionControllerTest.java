@@ -52,15 +52,13 @@ class SelectionControllerTest {
         mvc.perform(post("/api/v1/selection/candidates/{id}/evidence",id).header("Authorization",bearer(token))
                 .contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"报价\",\"url\":\"https://evidence.example/quote?token=secret\"}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.evidence[0].url").value("https://evidence.example/quote?token=secret"));
-        mvc.perform(post("/api/v1/selection/candidates/{id}/transition",id).header("Authorization",bearer(token))
-                .contentType(MediaType.APPLICATION_JSON).content("{\"version\":1,\"status\":\"REVIEWING\"}"))
-                .andExpect(status().isOk());
-        mvc.perform(post("/api/v1/selection/candidates/{id}/transition",id).header("Authorization",bearer(token))
-                .contentType(MediaType.APPLICATION_JSON).content("{\"version\":2,\"status\":\"REJECTED\",\"rejectionReason\":\"利润不足\"}"))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.rejectionReason").value("利润不足"));
-        mvc.perform(get("/api/v1/selection/candidates").header("Authorization",bearer(token)).param("keyword","alice").param("status","REJECTED"))
+        for(String state:java.util.List.of("REVIEWING","APPROVED","REJECTED"))
+            mvc.perform(post("/api/v1/selection/candidates/{id}/transition",id).header("Authorization",bearer(token))
+                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(java.util.Map.of("version",1,"status",state))))
+                .andExpect(status().isGone());
+        mvc.perform(get("/api/v1/selection/candidates").header("Authorization",bearer(token)).param("keyword","alice").param("status","NEW"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$[0].id").value(id));
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM audit_event WHERE resource_id=?",Integer.class,id)).isEqualTo(6);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM audit_event WHERE resource_id=?",Integer.class,id)).isEqualTo(4);
         assertThat(jdbc.queryForObject("SELECT after_value FROM audit_event WHERE action='CANDIDATE_EVIDENCE_APPEND'",String.class))
                 .contains("REDACTED_HTTPS_URL").doesNotContain("token=secret");
     }
@@ -72,7 +70,7 @@ class SelectionControllerTest {
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("CANDIDATE_ASIN_EXISTS"));
         mvc.perform(post("/api/v1/selection/candidates/{id}/transition",id).header("Authorization",bearer(writer)).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"version\":0,\"status\":\"REJECTED\"}"))
-                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("REJECTION_REASON_REQUIRED"));
+                .andExpect(status().isGone()).andExpect(jsonPath("$.code").value("CANDIDATE_APPROVAL_RETIRED"));
         mvc.perform(post("/api/v1/selection/candidates/{id}/evidence",id).header("Authorization",bearer(writer)).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"name\":\"bad\",\"url\":\"http://example.com\"}"))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("CANDIDATE_EVIDENCE_HTTPS_URL_REQUIRED"));

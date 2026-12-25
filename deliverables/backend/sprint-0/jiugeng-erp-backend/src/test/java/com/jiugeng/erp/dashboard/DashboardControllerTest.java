@@ -138,14 +138,15 @@ class DashboardControllerTest {
         }
     }
 
-    @Test void activeVisualDevelopmentAppearsAndPausedProjectsDisappear() throws Exception {
+    @Test void productionRetainsProjectsButHomeRequiresAnIssuedSamplingOrder() throws Exception {
         String token=bearer(user("home-development-admin","ADMIN"));
         String owner=jdbc.queryForObject("SELECT id FROM iam_user WHERE login_name='home-development-admin'",String.class);
         String response=mvc.perform(post("/api/v1/development/projects").header("Authorization",token).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(Map.of("requestId",UUID.randomUUID().toString(),"title","Synthetic linked development","ownerId",owner,"endDate","2099-01-01")))).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         String id=json.readTree(response).path("id").asText();
         for(String state:new String[]{"DRAFT","ACTIVE"}){
             jdbc.update("UPDATE development_project SET state=? WHERE id=?",state,id);
-            mvc.perform(get("/api/v1/dashboard/pending-products").header("Authorization",token)).andExpect(status().isOk()).andExpect(jsonPath("$.items[?(@.developmentId == '"+id+"')].developmentState").value(org.hamcrest.Matchers.hasItem(state)));
+            mvc.perform(get("/api/v1/dashboard/pending-products").header("Authorization",token)).andExpect(status().isOk()).andExpect(jsonPath("$.items[?(@.developmentId == '"+id+"')]").isEmpty());
+            mvc.perform(get("/api/v1/dashboard/production-products").header("Authorization",token)).andExpect(status().isOk()).andExpect(jsonPath("$.items[?(@.developmentId == '"+id+"')].developmentState").value(org.hamcrest.Matchers.hasItem(state)));
         }
         for(String state:new String[]{"PAUSED","COMPLETED","TERMINATED"}){
             jdbc.update("UPDATE development_project SET state=? WHERE id=?",state,id);

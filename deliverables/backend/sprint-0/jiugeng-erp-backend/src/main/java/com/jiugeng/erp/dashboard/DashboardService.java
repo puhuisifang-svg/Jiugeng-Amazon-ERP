@@ -62,8 +62,10 @@ class DashboardService {
             repository.homePendingShipments(),repository.countHomePendingShipments(),date,clock.instant());}
     @Transactional(readOnly=true)
     HomeSlice<HomePendingProduct> homePendingProducts(){
-        var projects=development.pending();
-        return HomeSlice.of(projects.items().stream().map(this::productionItem).toList(),projects.total(),businessDate(),clock.instant());
+        var orders=development.factory();
+        return HomeSlice.of(orders.stream().map(p->new HomePendingProduct(
+            p.id(),p.name(),p.coverId(),null,null,p.remark(),p.endDate(),p.projectId(),p.number(),p.owner(),"ACTIVE",1
+        )).toList(),orders.size(),businessDate(),clock.instant());
     }
     private HomePendingProduct productionItem(com.jiugeng.erp.development.DevelopmentWorklist.Item p){return new HomePendingProduct(p.id(),p.name(),p.coverId(),null,null,p.remark(),p.endDate(),p.id(),p.number(),p.owner(),p.state(),p.stage());}
     @Transactional(readOnly=true)

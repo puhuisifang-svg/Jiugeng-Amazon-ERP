@@ -14,7 +14,8 @@ import org.springframework.web.bind.annotation.*;
 @Transactional
 class WatchWorkbench {
     private final com.jiugeng.erp.selection.SelectionCandidateGateway candidates;private final JdbcClient jdbc;private final WatchRepository repository;private final AuditTrail audit;
-    WatchWorkbench(JdbcClient jdbc,WatchRepository repository,AuditTrail audit,com.jiugeng.erp.selection.SelectionCandidateGateway candidates){this.candidates=candidates;this.jdbc=jdbc;this.repository=repository;this.audit=audit;}
+    private final WatchProducts watchProducts;
+    WatchWorkbench(WatchProducts watchProducts,JdbcClient jdbc,WatchRepository repository,AuditTrail audit,com.jiugeng.erp.selection.SelectionCandidateGateway candidates){this.watchProducts=watchProducts;this.candidates=candidates;this.jdbc=jdbc;this.repository=repository;this.audit=audit;}
     record StoreEdit(Long version,String name,String owner,String remark,boolean enabled){}
     record EventEdit(Long version,boolean ignored,String reason){}
     record Product(String asin,String firstDetectedAt,boolean online,String source){}
@@ -31,7 +32,7 @@ class WatchWorkbench {
         var active=repository.baseline(id);
         var products=jdbc.sql("SELECT a.asin,MIN(r.completed_at) AS first_at FROM watch_snapshot_asin a JOIN watch_run r ON r.id=a.run_id WHERE r.store_id=:id AND r.decision='PROMOTED' GROUP BY a.asin ORDER BY first_at DESC,a.asin")
             .param("id",id).query((r,n)->new Product(r.getString("asin"),r.getTimestamp("first_at").toInstant().toString(),active.contains(r.getString("asin")),"MANUAL")).list();
-        var automatic=jdbc.sql("SELECT provider,asin,title,image_url AS imageUrl,price,price_type AS priceType,rating,(SELECT MIN(history.first_at) FROM watch_presence history WHERE history.store_id=p.store_id AND history.asin=p.asin) AS firstAt,last_at AS lastAt,missing_count AS missingCount,missing_at AS missingAt FROM watch_presence p WHERE store_id=:id AND NOT EXISTS (SELECT 1 FROM watch_presence newer WHERE newer.store_id=p.store_id AND newer.asin=p.asin AND (newer.last_at>p.last_at OR (newer.last_at=p.last_at AND newer.provider>p.provider))) ORDER BY first_at DESC,asin").param("id",id).query().listOfRows();
+        var automatic=watchProducts.list(id,null);
         return new Detail(store,repository.recentRuns(id),products,automatic);
     }
     record CandidateRequest(String asin){}
@@ -40,7 +41,11 @@ class WatchWorkbench {
         var store=repository.store(id).orElseThrow(()->error(404,"店铺不存在"));
         if(jdbc.sql("SELECT removed FROM watch_store WHERE id=:id").param("id",id).query(Boolean.class).single())throw error(409,"店铺已移除");
         String asin=input.asin()==null?"":input.asin().trim().toUpperCase(Locale.ROOT);
-        return jdbc.sql("SELECT asin,title,image_url,first_at FROM watch_presence WHERE store_id=:id AND asin=:asin ORDER BY last_at DESC LIMIT 1").param("id",id).param("asin",asin).query((r,n)->candidates.confirmStoreProduct(r.getString(1),r.getString(2),r.getString(3),id,store.storeName(),r.getTimestamp(4).toInstant(),actor)).optional().orElseThrow(()->error(404,"该店铺没有此商品，请刷新列表后重试"));
+        var row=watchProducts.list(id,asin).stream().findFirst().orElseThrow(()->error(404,"该店铺没有此商品，请刷新列表后重试"));
+        String image=((List<?>)row.getOrDefault("oalurFields",List.of())).contains("imageUrl")?null:(String)row.get("imageUrl");
+        var first=jdbc.sql("SELECT MIN(first_at) FROM watch_presence WHERE store_id=:id AND asin=:asin")
+            .param("id",id).param("asin",asin).query((r,n)->r.getTimestamp(1).toInstant()).single();
+        return candidates.confirmStoreProduct(asin,(String)row.get("title"),image,id,store.storeName(),first,actor);
     }
     @GetMapping("/stores/{id}/events") @PreAuthorize("hasAuthority('watch.read')")
     List<WatchTypes.EventView> events(@PathVariable String id){

@@ -8,24 +8,19 @@ import AccessDialog from '@/components/AccessDialog.vue'
 import { ApiError } from '@/api/client'
 import { createRequestId } from '@/utils/requestId'
 import { shipmentUnit } from '@/ui/shipmentUnits'
-import DevelopmentImage from '@/components/development/DevelopmentImage.vue'
-import ImagePreviewDialog from '@/components/ImagePreviewDialog.vue'
-import { beijingDateTime, beijingDate } from '@/utils/dateTime'
+import { beijingDate } from '@/utils/dateTime'
 
 
 import DashboardPurchaseReceipts from '@/components/DashboardPurchaseReceipts.vue'
 
-import { stateNames } from '@/api/launch'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 
 import { dashboardApi, loadDashboardSummary, type DashboardHomeItem as DashboardItem, type DashboardKind, type DashboardSummaryItem, type HomeSlice, type HomePendingProduct, type PendingShipment, type TodayShipment } from '@/api/dashboard'
-import AuthenticatedDashboardImage from '@/components/AuthenticatedDashboardImage.vue'
-import ShipmentProductImage from '@/components/ShipmentProductImage.vue'
+import FactorySamplingBoard from '@/components/development/FactorySamplingBoard.vue'
 import HomeShipmentBoard from '@/components/HomeShipmentBoard.vue'
 import { foreignShipmentFamilies } from '@/utils/homeShipmentGroups'
 import TableViewport from '@/components/TableViewport.vue'
-import ContinuousWorklist from '@/components/ContinuousWorklist.vue'
 import { runtimeConfig } from '@/config/runtime'
 import { session } from '@/state/session'
 import CartonLabelExport from '@/components/CartonLabelExport.vue'
@@ -36,14 +31,14 @@ const purchaseActive = ref(false), purchaseCount = ref<number>(), purchaseBusy =
 const purchaseList = ref<InstanceType<typeof DashboardPurchaseReceipts>>()
 const formal = runtimeConfig.authMode === 'password'
 const summaries = ref<DashboardSummaryItem[]>([]); const loading = ref(true); const errorMessage = ref('')
-const active = ref<DashboardKind>('today-shipments'); const previewId = ref('')
+const active = ref<DashboardKind>(new URLSearchParams(window.location.search).has('sample') ? 'pending-products' : 'today-shipments')
 const slices = ref<Record<DashboardKind, HomeSlice<DashboardItem> | null>>({
   'today-shipments': null, 'pending-shipments': null, 'pending-products': null,
 })
 const tabs: Array<{ kind: DashboardKind; label: string; route: string; empty: string }> = [
   { kind: 'today-shipments', label: '今日发货', route: '/dashboard-maintenance/today-shipments', empty: '今日暂无发货安排' },
   { kind: 'pending-shipments', label: '待发货', route: '/dashboard-maintenance/pending-shipments', empty: '暂无待发货记录' },
-  { kind: 'pending-products', label: '新品待开发', route: '/product-development', empty: '暂无待开发项目' },
+  { kind: 'pending-products', label: '新品待开发', route: '/product-development', empty: '暂无待打样任务' },
 ]
 const currentTab = computed(() => tabs.find(tab => tab.kind === active.value) ?? tabs[0]!)
 const currentSlice = computed(() => slices.value[active.value])
@@ -179,19 +174,7 @@ async function confirmDispatch() {
 }
 
 function number(value: number) { return new Intl.NumberFormat('zh-CN').format(value) }
-function shanghaiDateTime(value: string) {
-  return beijingDateTime(value)
-}
-function dateOf(item: DashboardItem) {
-  if ('shipDate' in item) return item.shipDate
-  if ('plannedShipDate' in item) return item.plannedShipDate
-  return item.expectedCompletionDate
-}
-function quantityOf(item: DashboardItem) { return 'expectedQuantity' in item ? item.expectedQuantity : item.quantity }
-function isLate(item: DashboardItem, businessDate?: string) {
-  if ('latestShipAt' in item && 'shipDate' in item) return Date.now() > new Date(item.latestShipAt).getTime()
-  return !!dateOf(item) && dateOf(item)! < (businessDate ?? beijingDate())
-}
+const factoryItems = computed(() => (slices.value['pending-products']?.items ?? []) as HomePendingProduct[])
 async function load(silent = false) {
   const sequence = ++loadSequence
   if (!silent) loading.value = true
@@ -223,7 +206,7 @@ onBeforeUnmount(() => { window.removeEventListener('focus', onFocus) })
 <template>
   <section
     class="page-stack"
-    :class="{ 'shipment-home-page': formal && !purchaseActive && active !== 'pending-products' }"
+    :class="{ 'shipment-home-page': formal && !purchaseActive }"
   >
     <SuccessToast :message="dispatchSuccess" />
     <SuccessToast :message="transferSuccess" />
@@ -374,7 +357,7 @@ onBeforeUnmount(() => { window.removeEventListener('focus', onFocus) })
               />
               <path d="M12 11v6M12 7v.01" />
             </svg>
-            {{ purchaseActive ? '核对实物后确认收货' : '查看待开发项目与当前进度' }}
+            {{ purchaseActive ? '核对实物后确认收货' : '查看确认版图纸，反馈问题或回传实拍' }}
           </p>
         </header>
         <DashboardPurchaseReceipts
@@ -390,12 +373,6 @@ onBeforeUnmount(() => { window.removeEventListener('focus', onFocus) })
           >
             正在加载工作清单…
           </p>
-          <div
-            v-else-if="active === 'pending-products' && !currentSlice?.items.length"
-            class="empty-state dashboard-empty"
-          >
-            <h2>{{ currentTab.empty }}</h2>
-          </div>
           <template v-else>
             <TableViewport
               v-if="active !== 'pending-products'"
@@ -413,70 +390,16 @@ onBeforeUnmount(() => { window.removeEventListener('focus', onFocus) })
                 @transfer="openTransfer"
               />
             </TableViewport>
-            <ContinuousWorklist
+            <FactorySamplingBoard
               v-else
-              :key="active"
-              :items="currentSlice?.items ?? []"
-              :label="currentTab.label"
-            >
-              <template #default="{ item }">
-                <DevelopmentImage
-                  v-if="'developmentId' in item && item.developmentId"
-                  :project="item.developmentId"
-                  :file="item.imageId||undefined"
-                  :alt="item.productName"
-                  class="dev-home-cover"
-                />
-                <ShipmentProductImage
-                  v-else-if="'productId' in item"
-                  :product-id="item.productId"
-                  :alt="item.productName"
-                />
-                <button
-                  v-else-if="item.imageId"
-                  class="image-button"
-                  type="button"
-                  aria-label="预览产品图案"
-                  @click="previewId = item.imageId"
-                >
-                  <AuthenticatedDashboardImage
-                    :image-id="item.imageId"
-                    :alt="item.productName"
-                  />
-                </button>
-                <AuthenticatedDashboardImage
-                  v-else
-                  :image-id="undefined"
-                  :alt="item.productName"
-                />
-                <div class="worklist-row__main">
-                  <RouterLink
-                    v-if="'developmentId' in item && item.developmentId && session.canAccess(['development.read'])"
-                    :to="`/product-development/${item.developmentId}`"
-                  >
-                    {{ item.productName }}
-                  </RouterLink><strong v-else>{{ item.productName }}</strong>
-                  <small v-if="'developmentId' in item && item.developmentId">{{ stateNames[item.developmentState ?? ''] ?? item.developmentState }} · {{ item.stage == null ? '阶段待确认' : ['设计方案','打样验收','定型交接'][item.stage] }}</small>
-                  <small v-else-if="active === 'pending-products'">手工待办</small><small v-if="'productCode' in item">{{ item.productCode }}</small><small>{{ item.remark || '无备注' }}</small>
-                </div>
-                <div v-if="'developmentId' in item && item.developmentId">
-                  <span class="worklist-label">负责人</span><strong>{{ item.owner || '待分配' }}</strong>
-                </div>
-                <div v-else>
-                  <span class="worklist-label">{{ 'expectedQuantity' in item ? '预计数量' : '发货数量' }}</span><strong>{{ number(quantityOf(item) ?? 0) }} 套</strong>
-                </div>
-                <div v-if="'boxCount' in item">
-                  <span class="worklist-label">箱数</span><strong>{{ item.boxCount }}</strong>
-                </div>
-                <div><span class="worklist-label">{{ 'expectedCompletionDate' in item ? '预计完成' : 'latestShipAt' in item ? '最晚时间' : '日期' }}</span><strong>{{ 'latestShipAt' in item ? shanghaiDateTime(item.latestShipAt) : dateOf(item) || '待安排' }}</strong></div>
-                <span
-                  v-if="isLate(item, currentSlice?.businessDate)"
-                  class="overdue-badge"
-                >{{ 'shipDate' in item ? '已超时' : '已逾期' }}</span>
-              </template>
-            </ContinuousWorklist>
+              :items="factoryItems"
+              @changed="load(true)"
+            />
           </template>
-          <footer class="dashboard-worklist-footer shipment-home-footer">
+          <footer
+            v-if="active !== 'pending-products'"
+            class="dashboard-worklist-footer shipment-home-footer"
+          >
             <div class="shipment-footer-leading">
               <div
                 v-if="active === 'today-shipments'"
@@ -590,17 +513,6 @@ onBeforeUnmount(() => { window.removeEventListener('focus', onFocus) })
 
     <ShipmentImageExport ref="imageExport" />
 
-    <ImagePreviewDialog
-      v-if="previewId"
-      title="产品图案预览"
-      @close="previewId = ''"
-    >
-      <AuthenticatedDashboardImage
-        :image-id="previewId"
-        variant="original"
-        alt="产品图案原图"
-      />
-    </ImagePreviewDialog>
     <AccessDialog
       v-if="dispatchTarget"
       title="确认发货"
@@ -721,7 +633,7 @@ onBeforeUnmount(() => { window.removeEventListener('focus', onFocus) })
 </template>
 
 <style scoped>
-.dev-home-cover{width:84px;height:84px;flex-shrink:0}.shipment-home-actions{flex-wrap:wrap}
+.shipment-home-actions{flex-wrap:wrap}
 .home-transfer-form{font-size:14px;overflow-wrap:anywhere}
 .home-transfer-form>strong{font-size:16px}
 .home-transfer-form p{margin:8px 0;line-height:1.6}

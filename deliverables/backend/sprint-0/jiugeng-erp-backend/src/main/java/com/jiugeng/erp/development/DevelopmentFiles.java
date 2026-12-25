@@ -29,6 +29,7 @@ class DevelopmentFiles {
         String ext=name.substring(name.lastIndexOf('.')+1).toLowerCase(Locale.ROOT);long mb=1024L*1024;
         check(size>0&&size<=200*mb,"单个源文件不能超过200MB");
         if(Set.of("jpg","jpeg","png","webp").contains(ext)){check(size<=20*mb,"图片不能超过20MB");return "image/"+(ext.equals("jpg")?"jpeg":ext);}
+        if(ext.equals("mp4"))return "video/mp4";
         if(ext.equals("pdf")){check(size<=50*mb,"PDF不能超过50MB");return "application/pdf";}
         check(Set.of("psd","psb","ai","eps","svg","dwg","dxf","step","stp","zip","doc","docx","xls","xlsx","ppt","pptx").contains(ext),"不支持此文件类型");return "application/octet-stream";
     }
@@ -54,12 +55,36 @@ class DevelopmentFiles {
         work.editable(work.project(project,true));var f=file(project,id);check(f.actorId().equals(actor.userId()),"不能完成其他人的上传");if(f.state().equals("READY"))return f;check(f.state().equals("UPLOADING")&&f.offset()==f.size(),"文件尚未上传完成");
         Path temp=path(id,".part"),target=path(id,".bin");check(Files.size(temp)==f.size(),"文件长度不一致，请重新上传");
         byte[] signature;try(var in=Files.newInputStream(temp)){signature=in.readNBytes(16);}
+        if(f.mediaType().equals("video/mp4"))verifyVideo(signature);
         if(f.mediaType().equals("application/pdf")){check(new String(signature,java.nio.charset.StandardCharsets.ISO_8859_1).startsWith("%PDF-"),"文件不是有效PDF");try(var pdf=org.apache.pdfbox.Loader.loadPDF(temp.toFile())){check(!pdf.isEncrypted()&&pdf.getNumberOfPages()>0,"PDF不可加密且至少包含一页");var box=pdf.getPage(0).getCropBox();check(box.getWidth()>0&&box.getHeight()>0,"PDF页面尺寸无效");float scale=640f/Math.max(box.getWidth(),box.getHeight());var rendered=new org.apache.pdfbox.rendering.PDFRenderer(pdf).renderImage(0,Math.min(scale,1),org.apache.pdfbox.rendering.ImageType.RGB);ImageIO.write(rendered,"jpg",path(id,".jpg").toFile());}}
         if(f.mediaType().startsWith("image/")){String magic=HexFormat.of().formatHex(signature);check((f.mediaType().equals("image/png")&&magic.startsWith("89504e470d0a1a0a"))||(f.mediaType().equals("image/jpeg")&&magic.startsWith("ffd8ff"))||(f.mediaType().equals("image/webp")&&magic.startsWith("52494646")&&magic.substring(16,24).equals("57454250")),"图片内容与扩展名不一致");thumbnail(temp,path(id,".jpg"));}
         String digest;try(var stream=new DigestInputStream(Files.newInputStream(temp),MessageDigest.getInstance("SHA-256"))){stream.transferTo(OutputStream.nullOutputStream());digest=HexFormat.of().formatHex(stream.getMessageDigest().digest());}catch(NoSuchAlgorithmException ex){throw new IllegalStateException(ex);}
         Files.copy(temp,target,StandardCopyOption.REPLACE_EXISTING);objects.putFile("development",id,target);if(Files.exists(path(id,".jpg")))objects.putFile("development",id+"-thumb",path(id,".jpg"));
         work.database().sql("UPDATE development_file SET state='READY',sha256=:h,updated_at=CURRENT_TIMESTAMP WHERE id=:id").param("h",digest).param("id",id).update();
         work.database().sql("UPDATE development_project SET revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE id=:id").param("id",project).update();var current=work.project(project,false);if(f.mediaType().startsWith("image/")&&text(current.document(),"coverId").isBlank()){var doc=current.document().deepCopy().put("coverId",id);work.database().sql("UPDATE development_project SET document_json=:d WHERE id=:id").param("d",doc.toString()).param("id",project).update();}work.history(project,"上传"+f.name(),actor,f.category());return file(project,id);
+    }
+    private static void verifyVideo(byte[] bytes) {
+        check(bytes.length>=12&&bytes[4]=='f'&&bytes[5]=='t'&&bytes[6]=='y'&&bytes[7]=='p',"视频不是有效 MP4");
+    }
+    void storeLibrary(String id,Path source,String media) throws IOException {
+        if(media.startsWith("image/")){
+            try(var input=ImageIO.createImageInputStream(source.toFile())){
+                var readers=ImageIO.getImageReaders(input);check(readers.hasNext(),"无法读取图片");var reader=readers.next();
+                try{check(media.equalsIgnoreCase("image/"+reader.getFormatName()),"图片格式与扩展名不符");}finally{reader.dispose();}
+            }
+            Path preview=path(id,".library-thumb");thumbnail(source,preview);objects.putFile("product-library",id+"-thumb",preview);
+        }else if(media.equals("video/mp4")){try(var in=Files.newInputStream(source)){verifyVideo(in.readNBytes(16));}}
+        else if(media.equals("application/pdf")){try(var pdf=org.apache.pdfbox.Loader.loadPDF(source.toFile())){check(!pdf.isEncrypted()&&pdf.getNumberOfPages()>0,"请提供未加密的 PDF");}}
+        objects.putFile("product-library",id,source);
+    }
+    Path libraryPath(String id,boolean thumbnail) throws IOException {
+        Path result=path(id,thumbnail?".library-thumb":".library");
+        if(!Files.exists(result)){
+            var temp=path(id,".library-fetch-"+uuid());
+            try{check(objects.copyTo("product-library",id+(thumbnail?"-thumb":""),temp),"资料暂不可用");Files.move(temp,result,StandardCopyOption.REPLACE_EXISTING);}
+            finally{Files.deleteIfExists(temp);}
+        }
+        return result;
     }
     void thumbnail(Path source,Path target) throws IOException {
         try(var input=ImageIO.createImageInputStream(source.toFile())) {
@@ -68,11 +93,15 @@ class DevelopmentFiles {
         }
     }
     Path ready(String project,String id,boolean thumb) throws IOException {
-        work.project(project,false);var f=file(project,id);check(f.state().equals("READY"),"文件尚未上传完成或已移除");check(!thumb||f.mediaType().startsWith("image/")||f.mediaType().equals("application/pdf"),"此源文件不支持图片预览");Path p=path(id,thumb?".jpg":".bin");
+        work.project(project,false);return retained(project,id,thumb);
+    }
+    // Library access is authorized against a frozen file reference, independent of project visibility.
+    Path retained(String project,String id,boolean thumb) throws IOException {
+        var f=file(project,id);check(f.state().equals("READY"),"文件尚未上传完成或已移除");check(!thumb||f.mediaType().startsWith("image/")||f.mediaType().equals("application/pdf"),"此源文件不支持图片预览");Path p=path(id,thumb?".jpg":".bin");
         if(!Files.exists(p)){Path incoming=path(id,".fetch-"+UUID.randomUUID());try{check(objects.copyTo("development",id+(thumb?"-thumb":""),incoming),"文件暂时不可用");Files.move(incoming,p,StandardCopyOption.REPLACE_EXISTING);}finally{Files.deleteIfExists(incoming);}}
         return p;
     }
-    boolean referenced(String project,String id) {return work.database().sql("SELECT COUNT(*) FROM development_file WHERE project_id=:p AND preview_id=:id AND state='READY'").param("p",project).param("id",id).query(Long.class).single()>0 || work.records(project,"").stream().filter(e->!Set.of("HISTORY","EXPORT").contains(e.kind())).anyMatch(e->e.document().toString().contains("\""+id+"\""));}
+    boolean referenced(String project,String id) {return work.database().sql("SELECT COUNT(*) FROM product_library WHERE document_json LIKE :key").param("key","%\""+id+"\"%").query(Long.class).single()>0 || work.database().sql("SELECT COUNT(*) FROM development_file WHERE project_id=:p AND preview_id=:id AND state='READY'").param("p",project).param("id",id).query(Long.class).single()>0 || work.records(project,"").stream().filter(e->!Set.of("HISTORY","EXPORT").contains(e.kind())).anyMatch(e->e.document().toString().contains("\""+id+"\""));}
     void metadata(String project,String id,ObjectNode input,AuthenticatedActor actor) {
         var p=work.project(project,true);work.editable(p);file(project,id);
         String request=required(input,"requestId",36),fingerprint=hash(project+":"+id+":"+input);check(request.matches("[a-fA-F0-9-]{36}"),"请求标识无效");

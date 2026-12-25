@@ -2,8 +2,8 @@
 import {ref} from 'vue'
 import {uploadDevelopmentFile,fileCategories,type Style} from '@/api/visualDevelopment'
 import {vSingleSelect} from '@/directives/singleSelect'
-const props=defineProps<{project:string;styles:Style[];disabled?:boolean}>(),emit=defineEmits<{changed:[];busy:[value:boolean]}>()
-const category=ref('PRODUCT'),styleId=ref(''),jobs=ref<{file:File;category:string;styleId:string;progress:number;error:string;done:boolean}[]>([]),busy=ref(false),error=ref('')
+const props=defineProps<{project:string;styles:Style[];disabled?:boolean;initialCategory?:string;initialStyle?:string}>(),emit=defineEmits<{changed:[];busy:[value:boolean]}>()
+const category=ref(props.initialCategory||'PRODUCT'),styleId=ref(props.initialStyle||''),jobs=ref<{file:File;category:string;styleId:string;progress:number;error:string;done:boolean}[]>([]),busy=ref(false),error=ref('')
 async function run(){if(busy.value)return;busy.value=true;emit('busy',true);try{for(const job of jobs.value.filter(j=>!j.done)){job.error='';try{await uploadDevelopmentFile(props.project,job.file,job.category,job.styleId,n=>job.progress=n);job.done=true;emit('changed')}catch(e){job.error=e instanceof Error?e.message:'上传失败'}}}finally{busy.value=false;emit('busy',false)}}
 function add(files:File[]){if(busy.value||props.disabled)return;if(files.length>30){error.value='每批最多选择30个文件';return}error.value='';jobs.value=files.map(file=>({file,category:category.value,styleId:styleId.value,progress:0,error:'',done:false}));void run()}
 function select(e:Event){const input=e.target as HTMLInputElement;add(Array.from(input.files??[]));input.value=''}
@@ -42,11 +42,11 @@ function paste(e:ClipboardEvent){const list=Array.from(e.clipboardData?.files??[
         type="file"
         multiple
         :disabled="busy||disabled"
-        accept=".jpg,.jpeg,.png,.webp,.pdf,.psd,.psb,.ai,.eps,.svg,.dwg,.dxf,.step,.stp,.zip,.doc,.docx,.xls,.xlsx,.ppt,.pptx"
+        accept=".jpg,.jpeg,.png,.webp,.mp4,.pdf,.psd,.psb,.ai,.eps,.svg,.dwg,.dxf,.step,.stp,.zip,.doc,.docx,.xls,.xlsx,.ppt,.pptx"
         @change="select"
       ></label>
     </div><p class="dev-muted">
-      图片 ≤20MB · PDF ≤50MB · 源稿 ≤200MB；源稿需另传预览图。文件上传后立即保存。
+      图片 ≤20MB · PDF ≤50MB · MP4 和源稿 ≤200MB；源稿需另传预览图。文件上传后立即保存。
     </p><p
       v-if="error"
       role="alert"

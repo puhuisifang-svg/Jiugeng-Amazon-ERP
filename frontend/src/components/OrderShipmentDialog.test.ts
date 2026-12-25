@@ -8,6 +8,48 @@ import OrderShipmentDialog from './OrderShipmentDialog.vue'
 const order = { id: 'o1', orderNumber: 'SYN-ORDER', customerName: '合成客户', status: 'CONFIRMED', version: 2, details: { source: 'OFFLINE', externalNumber:'SYN-CLIENT-ORDER', recipient: '合成人', phone: 'SYN-PHONE', address: '合成地址', invoiceRequired: true, orderDate: '2026-10-26', deliveryDate: '2026-10-27', lines: [] }, lines: [{ id: 'l1', product: { customerProductCode: 'CLIENT-ORDER' }, details: { name: '合成SKU', quantity: 10.5, unit: '米', deliveryDate: '2026-10-27', remark: '' }, allocatedQuantity: 2, shippedQuantity: 3 }], invoiceTitle: { invoiceTitle: '合成抬头' }, totalAmount: '101.00' } as unknown as CustomerOrder
 
 beforeEach(()=>{HTMLDialogElement.prototype.showModal=function(){this.open=true};HTMLDialogElement.prototype.close=function(){this.open=false};vi.resetAllMocks();state.allowed=true;vi.mocked(ordersApi.get).mockResolvedValue(order);vi.mocked(ordersApi.arrange).mockResolvedValue([])})
+it('seeds each new shipment once and submits the edited or cleared note unchanged', async () => {
+ const source=order.lines[0]!
+ const header='分两批发出\r\n周五到货'
+ const lines=['', '单独装箱', '分两批发出\n周五到货', '轻放'].map((remark,i)=>({
+   ...source,id:'item-'+i,details:{...source.details,quantity:8,remark},
+ }))
+ vi.mocked(ordersApi.get).mockResolvedValueOnce({...order,details:{...order.details,remark:header},lines})
+ const w=mount(OrderShipmentDialog,{props:{orderId:'o1'},global:{stubs:{CustomerProductImage:true}}})
+ await flushPromises()
+ const notes=w.findAll<HTMLTextAreaElement>('[aria-label="发货备注"]')
+ const shared='分两批发出\n周五到货'
+ expect(notes.map(n=>n.element.value)).toEqual([shared,shared+'\n单独装箱',shared,shared+'\n轻放'])
+ await notes[2]!.setValue('')
+ await notes[3]!.setValue('只按本次要求包装')
+ await w.findAll('[aria-label="本次数量"]')[3]!.setValue(2)
+ await w.get('form').trigger('submit')
+ expect(vi.mocked(ordersApi.arrange).mock.calls[0]![1].items.map(row=>row.remark))
+   .toEqual([shared,shared+'\n单独装箱','','只按本次要求包装'])
+ expect(lines[3]!.details.remark).toBe('轻放')
+ w.unmount()
+})
+it('keeps an overlong order note visible and requires shortening only on selected rows', async () => {
+ const source=order.lines[0]!
+ const header='甲'.repeat(500)
+ const lines=['打包', ''].map((remark,i)=>({...source,id:'item-'+i,details:{...source.details,quantity:8,remark}}))
+ vi.mocked(ordersApi.get).mockResolvedValueOnce({...order,details:{...order.details,remark:header},lines})
+ const w=mount(OrderShipmentDialog,{props:{orderId:'o1'},global:{stubs:{CustomerProductImage:true}}})
+ await flushPromises()
+ const input=w.get<HTMLTextAreaElement>('[aria-label="发货备注"]')
+ expect(input.element.value).toBe(header+'\n打包')
+ expect(input.attributes('aria-invalid')).toBe('true')
+ await w.get('form').trigger('submit')
+ expect(ordersApi.arrange).not.toHaveBeenCalled()
+ expect(w.get('[role=alert]').text()).toContain('超出 3 字')
+ await w.get('input[type=checkbox]').setValue(false)
+ expect(w.find('[role=alert]').exists()).toBe(false)
+ await w.get('input[type=checkbox]').setValue(true)
+ await input.setValue('精简内容')
+ await w.get('form').trigger('submit')
+ expect(vi.mocked(ordersApi.arrange).mock.calls[0]![1].items.map(row=>row.remark)).toEqual(['精简内容',header])
+ w.unmount()
+})
 it('prefills remaining quantities and recipient, then saves through the order association API',async()=>{
  const w=mount(OrderShipmentDialog,{props:{orderId:'o1'},global:{stubs:{CustomerProductImage:true}}});await flushPromises()
  expect((w.get('[aria-label="本次数量"]').element as HTMLInputElement).value).toBe('5.5')

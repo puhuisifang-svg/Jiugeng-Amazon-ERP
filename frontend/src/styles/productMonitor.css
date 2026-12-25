@@ -1,0 +1,85 @@
+.product-radar {
+  --pick-ink:#182e4a; --pick-muted:#63758e; --pick-line:#dce5ef;
+  --pick-accent:#245bbb; --pick-soft:#edf4ff; --radar-green:#087765;
+  container:radar / inline-size;
+}
+.product-radar.monitor-page .monitor-list.panel { padding:0 }
+.product-radar .table-viewport { overflow-anchor:none }
+.product-radar .radar-priority b { margin-inline:3px }
+.product-radar [data-tone] { --flag:#526685; --tint:#edf2f8 }
+.product-radar [data-tone=lead] { --flag:#06715b; --tint:#e4f6ef }
+.product-radar [data-tone=watch] { --flag:#275da7; --tint:#ecf3fe }
+.product-radar [data-tone=verify] { --flag:#955914; --tint:#fff4e1 }
+.product-radar.monitor-page button:disabled { opacity:.5; cursor:not-allowed }
+.product-radar.monitor-page :is(a,button):focus-visible { outline:2px solid #588be1; outline-offset:2px }
+.product-radar .monitor-toolbar .mw-link { text-decoration:none; white-space:nowrap }
+.product-radar .monitor-toolbar .monitor-quota { display:inline-flex; gap:5px; align-items:center; color:#667a95; font-size:12px; margin-right:auto }
+.product-radar .monitor-quota i { margin-inline:4px; width:1px; height:13px; background:#dce3ef }
+.product-radar .radar-modes { display:inline-flex; padding:3px; background:#f1f5fa; border-radius:8px; gap:2px }
+.product-radar .mw-toolbar .radar-modes button, .product-radar .mw-toolbar button.radar-priority {
+  border:0; background:transparent; color:#576b86; font-weight:550; padding:4px 11px; border-radius:6px
+}
+.product-radar .mw-toolbar .radar-modes button[aria-pressed=true] { color:#1e57b5; box-shadow:0 1px 4px #2746741e; background:white }
+.product-radar .mw-toolbar button.radar-priority { font-size:12px; color:var(--radar-green); padding-inline:7px }
+.product-radar .mw-toolbar button.radar-priority:is(:hover,[aria-pressed=true]) { background:#e8f7f2 }
+.product-radar .monitor-toolbar button.radar-create,.product-radar .monitor-search button[type=submit],.product-radar .pmd-actions button.pmd-candidate { background:#265dca; color:white; border-color:#265dca }
+.product-radar .monitor-toolbar button.radar-create:hover,.product-radar .monitor-search button[type=submit]:hover,.product-radar .pmd-actions button.pmd-candidate:hover { background:#1b4fae }
+.product-radar .monitor-batch button.mw-link { border:0; background:none; color:#275bc2; padding-inline:4px }
+.product-radar .monitor-table-wrap[aria-busy=true] { opacity:.65; cursor:progress }
+.product-radar table.radar-table { table-layout:fixed; border-collapse:separate; border-spacing:0; width:100%; min-width:1040px; font-variant-numeric:tabular-nums }
+.product-radar.monitor-workbench .radar-table :is(td,th) { min-width:0; padding:9px 8px; vertical-align:middle; overflow-wrap:anywhere; line-height:1.5; white-space:normal }
+.product-radar .radar-table th { position:sticky; top:0; z-index:2; font-size:12px; background:#f4f7fb; color:#526781; font-weight:600 }
+.product-radar .radar-table .fixed-select { width:38px; text-align:center }
+.product-radar .radar-table .fixed-monitor { width:54px; text-align:center }
+.product-radar .radar-table .fixed-image { width:84px; text-align:center }
+.product-radar .radar-table .radar-judgment { width:clamp(145px,14cqw,194px) }
+.product-radar .radar-table .radar-sales { width:clamp(125px,11cqw,150px) }
+.product-radar .radar-table .radar-price { width:clamp(118px,10cqw,145px) }
+.product-radar .radar-table .radar-status { width:118px }
+.product-radar .radar-table .radar-availability { width:92px }
+.product-radar .radar-table .radar-actions { width:72px }
+.product-radar.monitor-workbench .radar-table td:last-child { min-width:0; box-shadow:none }
+.product-radar .radar-table td { background:white; color:#243853 }
+.product-radar .radar-table tr:hover td { background:#f7faff }
+.product-radar .radar-table tr.is-selected td { background:#eff5ff }
+.product-radar .radar-table .fixed-title>a { font-size:14px; font-weight:600; line-height:1.45; color:#1a3557; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; text-decoration:none }
+.product-radar .radar-table .fixed-title>a:hover { color:#245ec5; text-decoration:underline }
+.product-radar .monitor-asin { display:flex; align-items:center; gap:9px; min-width:0 }
+.product-radar .monitor-asin a { text-decoration:none; white-space:nowrap; color:#356298 }
+.product-radar .monitor-asin span,.product-radar .radar-stock small,.product-radar .radar-number small { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.product-radar .radar-table small { display:block; margin-top:4px; color:#677d98; font-size:12px }
+.product-radar .radar-table small.oalur-supplement { color:#177166; font-size:11px; margin-top:2px }
+.product-radar .radar-table .mw-switch { width:34px; min-height:20px; height:20px; padding:2px; border:0; border-radius:15px; background:#bdc8d8 }
+.product-radar .radar-table .mw-switch[aria-checked=true] { background:#3774d8 }
+.product-radar .radar-table .radar-signal a { display:inline-flex; text-decoration:none; color:var(--flag); background:var(--tint); padding:3px 9px; font-size:12px; font-weight:600; border-radius:6px }
+.product-radar .radar-signal a:hover { box-shadow:inset 0 0 0 1px var(--flag) }
+.product-radar .radar-number strong { font-size:15px; font-weight:650; color:#1a365a }
+.product-radar .radar-star { color:#d98116 }
+.product-radar.monitor-page button.mw-remark-edit { display:inline-flex; justify-content:center; align-items:center; width:25px; min-height:24px; padding:0; border:0; color:#3668b5; background:none; vertical-align:middle }
+.product-radar.monitor-page button.mw-remark-edit:hover { background:#edf3ff }
+.product-radar .radar-table .radar-action-cell { text-align:center }
+.product-radar .radar-table th.radar-actions { text-align:center }
+.product-radar .radar-action-cell a { text-decoration:none; color:#225fbc; font-weight:550 }
+.product-radar .radar-action-cell button.monitor-text-button { color:#788ba4; font-size:12px; display:block; margin:auto; min-height:28px; padding:4px 6px }
+.product-radar .radar-action-cell button.monitor-text-button:hover { color:#b42318; background:#fff2ef }
+.product-radar.monitor-workbench .competitor-table th:last-child { position:sticky!important; top:0; right:auto }
+.product-radar .monitor-table .monitor-empty { text-align:center; padding-block:40px; color:#697e96 }
+.product-radar .monitor-table .monitor-empty button { color:#275cc8 }
+@container radar (min-width:680px) and (max-width:1040px) {
+  .product-radar .radar-table .fixed-title { position:sticky; left:0; box-shadow:3px 0 5px -4px #8ca4c8; z-index:1 }
+  .product-radar .radar-table th.fixed-title { z-index:3 }
+}
+@container radar (min-width:890px) and (max-width:1100px) {
+  .product-radar.monitor-workbench .mw-filters.monitor-filters { column-gap:10px }
+  .product-radar.monitor-workbench .monitor-filters .monitor-search { flex-basis:350px }
+  .product-radar.monitor-workbench .monitor-filters label input:not([type=checkbox]) { width:105px }
+}
+@container radar (max-width:889px) {
+  .product-radar.monitor-workbench .monitor-filters .monitor-search { flex-basis:100% }
+}
+@container radar (max-width:780px) {
+  .product-radar .monitor-search { flex-wrap:wrap }
+  .product-radar .monitor-quota { order:9 }
+  .product-radar .monitor-filters label { flex:1 1 120px }
+  .product-radar .monitor-filters { position:static }
+}

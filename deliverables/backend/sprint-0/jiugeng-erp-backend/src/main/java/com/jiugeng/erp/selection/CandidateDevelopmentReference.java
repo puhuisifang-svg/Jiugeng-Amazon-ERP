@@ -10,5 +10,8 @@ class CandidateDevelopmentReference {
     final JdbcClient jdbc;
     CandidateDevelopmentReference(JdbcClient jdbc){this.jdbc=jdbc;}
     @EventListener @Transactional
-    public void linked(DevelopmentLinked event){jdbc.sql("UPDATE selection_candidate SET development_project_id=:p WHERE id=:id").param("p",event.projectId()).param("id",event.candidateId()).update();}
+    public void linked(DevelopmentLinked event){
+        if(event.projectId()==null)jdbc.sql("DELETE FROM selection_project_reference WHERE project_id=(SELECT development_project_id FROM selection_candidate WHERE id=:id)")
+            .param("id",event.candidateId()).update();
+        jdbc.sql("UPDATE selection_candidate SET development_project_id=:p WHERE id=:id").param("p",event.projectId()).param("id",event.candidateId()).update();}
 }

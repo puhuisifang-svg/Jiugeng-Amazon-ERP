@@ -27,10 +27,9 @@ class SelectionService implements SelectionCandidateGateway {
     private final SelectionRepository repository;
     private final AuditTrail audit;
     private final SelectionResearch research;
-    private final org.springframework.context.ApplicationEventPublisher events;
-    SelectionService(SelectionRepository repository, AuditTrail audit, org.springframework.context.ApplicationEventPublisher events, SelectionResearch research,com.jiugeng.erp.launch.LaunchWorkspace work) {
+    SelectionService(SelectionRepository repository, AuditTrail audit, SelectionResearch research,com.jiugeng.erp.launch.LaunchWorkspace work) {
         this.work=work;
-        this.repository=repository; this.audit=audit; this.events=events; this.research=research;
+        this.repository=repository; this.audit=audit; this.research=research;
     }
 
     @Transactional(readOnly=true)
@@ -39,6 +38,19 @@ class SelectionService implements SelectionCandidateGateway {
     }
     @Transactional(readOnly=true)
     DetailView detail(String id) { return new DetailView(candidate(id), repository.notes(id), repository.evidence(id)); }
+
+    /** The desk reopens duplicates, while the legacy create endpoint retains its 409 contract. */
+    @Transactional
+    Confirmation collect(String asinOrUrl,String title,AuthenticatedActor actor) {
+        String asin=extractAsin(required(asinOrUrl,"ASIN 或 URL",1000));
+        var existing=repository.findByAsin(asin);
+        if(existing.isPresent())return new Confirmation(existing.get().id(),true);
+        try{return new Confirmation(create(asin,title,0,actor).id(),false);}
+        catch(SelectionException e){
+            if(!"CANDIDATE_ASIN_EXISTS".equals(e.code()))throw e;
+            return new Confirmation(repository.currentAsinId(asin).orElseThrow(()->e),true);
+        }
+    }
 
     @Transactional
     CandidateView create(String asinOrUrl, String title, Integer score, AuthenticatedActor actor) {
@@ -73,25 +85,6 @@ class SelectionService implements SelectionCandidateGateway {
         repository.updateEvaluation(id,clean,actor.userId());
         CandidateView after=candidate(id);
         audit.record(operation(actor,"CANDIDATE_EVALUATION_UPDATE",id,snapshot(before),snapshot(after),"更新候选评估"));
-        return after;
-    }
-
-    @Transactional
-    CandidateView transition(String id, CandidateStatus target, String rejectionReason, Long version, AuthenticatedActor actor) {
-        repository.lock(id);
-        research.check(id,version);
-        CandidateView before=candidate(id);
-        if(target==null||!allowed(before.status()).contains(target)) throw conflict("INVALID_CANDIDATE_TRANSITION","不允许从 "+before.status()+" 变更为 "+target);
-        String reason=optional(rejectionReason,500);
-        if(target==CandidateStatus.REJECTED&&reason==null) throw invalid("REJECTION_REASON_REQUIRED","淘汰候选必须填写原因");
-        if(target!=CandidateStatus.REJECTED&&reason!=null) throw invalid("REJECTION_REASON_NOT_ALLOWED","仅淘汰状态可以填写原因");
-        if(target==CandidateStatus.REVIEWING||target==CandidateStatus.APPROVED) research.ready(id,target==CandidateStatus.APPROVED);
-        repository.transition(id,target,reason,actor.userId());
-        CandidateView after=candidate(id);
-        audit.record(operation(actor,"CANDIDATE_TRANSITION",id,snapshot(before),snapshot(after),"候选状态流转"));
-        if (target == CandidateStatus.APPROVED) events.publishEvent(new CandidateApproved(after.id(), after.asin(),
-                after.title(), after.category(), after.score(), after.price(), after.sourceUrl(),
-                after.selectionReason(), after.owner(), actor, research.approvalSnapshot(id)));
         return after;
     }
 
@@ -137,12 +130,12 @@ class SelectionService implements SelectionCandidateGateway {
         try{repository.insertWatch(id,normalized,required(title,"标题",300),canonical(normalized),required(storeName,"店铺名称",200),discoveredAt,null,null,actor.userId());}
         catch(DataIntegrityViolationException e){return new Confirmation(repository.findByAsin(normalized).orElseThrow(()->e).id(),true);}
         repository.assignStoreCandidate(id,actor.displayName(),"来自上新监控店铺："+storeName);
-        var c=candidate(id);var d=(com.fasterxml.jackson.databind.node.ObjectNode)work.blank();d.put("name",c.title());d.put("asin",normalized);d.put("market","US");d.put("sourceUrl",c.sourceUrl());d.put("sourceStoreId",storeId);d.put("sourceStoreName",storeName);d.put("owner",actor.displayName());d.put("reason","来自上新监控店铺："+storeName);d.put("specVersion","1");if(imageUrl!=null&&imageUrl.startsWith("https://"))d.put("imageUrl",imageUrl);
+        var c=candidate(id);var d=(com.fasterxml.jackson.databind.node.ObjectNode)work.blank();d.put("name",c.title());d.put("asin",normalized);d.put("market","US");d.put("sourceUrl",c.sourceUrl());d.put("assessmentMode","SIMPLE");d.put("sourceStoreId",storeId);d.put("sourceStoreName",storeName);d.put("owner",actor.displayName());d.put("reason","来自上新监控店铺："+storeName);d.put("specVersion","1");if(imageUrl!=null&&imageUrl.startsWith("https://"))d.put("imageUrl",imageUrl);
         work.create("CANDIDATE",id,"NEW",d,null);audit.record(operation(actor,"CANDIDATE_CREATE_FROM_WATCH",id,null,Map.of("asin",normalized,"storeId",storeId),"店铺商品加入候选池"));return new Confirmation(id,false);
     }
 
     private void seedWorkspace(CandidateView c){
-        var d=(com.fasterxml.jackson.databind.node.ObjectNode)work.blank();d.put("name",c.title());d.put("asin",c.asin());d.put("market","US");d.put("sourceUrl",c.sourceUrl());d.put("owner",c.owner());d.put("reason",c.selectionReason());d.put("specVersion","1");
+        var d=(com.fasterxml.jackson.databind.node.ObjectNode)work.blank();d.put("name",c.title());d.put("assessmentMode","SIMPLE");d.put("asin",c.asin());d.put("market","US");d.put("sourceUrl",c.sourceUrl());d.put("owner",c.owner());d.put("reason",c.selectionReason());d.put("specVersion","1");
         work.create("CANDIDATE",c.id(),"NEW",d,null);
     }
     private CandidateView candidate(String id){ return repository.findById(id).orElseThrow(()->new SelectionException(404,"CANDIDATE_NOT_FOUND","候选不存在："+id)); }
@@ -156,7 +149,6 @@ class SelectionService implements SelectionCandidateGateway {
         throw invalid("INVALID_ASIN_OR_URL","请输入 ASIN 或标准 amazon.com 商品链接");
     }
     private void validateHttps(String value){ try { URI uri=URI.create(value); if(!"https".equalsIgnoreCase(uri.getScheme())||uri.getHost()==null||uri.getHost().isBlank()||uri.getUserInfo()!=null) throw new IllegalArgumentException(); }catch(IllegalArgumentException e){ throw invalid("CANDIDATE_EVIDENCE_HTTPS_URL_REQUIRED","证据链接必须是有效 HTTPS URL"); } }
-    private Set<CandidateStatus> allowed(CandidateStatus status){ return switch(status){case NEW->Set.of(CandidateStatus.REVIEWING,CandidateStatus.REJECTED);case REVIEWING->Set.of(CandidateStatus.APPROVED,CandidateStatus.REJECTED);case APPROVED,REJECTED->Set.of();}; }
     private String required(String value,String label,int max){String clean=blank(value);if(clean==null||clean.length()>max)throw invalid("CANDIDATE_FIELD_INVALID",label+"不能为空且长度不能超过 "+max);return clean;}
     private String optional(String value,int max){String clean=blank(value);if(clean!=null&&clean.length()>max)throw invalid("CANDIDATE_FIELD_INVALID","字段长度不能超过 "+max);return clean;}
     private String blank(String value){if(value==null)return null;String clean=value.trim();return clean.isEmpty()?null:clean;}

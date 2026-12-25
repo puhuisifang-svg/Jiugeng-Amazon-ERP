@@ -107,6 +107,10 @@ class ImageDeliveryTest {
         due(id);when(fetcher.fetch(eq(url),any(),any())).thenThrow(new IOException("synthetic timeout"));
         external.refresh(id);assertThat(external.find(id).original()).isEqualTo(changed.original());assertThat(external.find(id).failures()).isEqualTo(1);
     }
+    @Test void adminImageViewDoesNotGrantArbitraryDrafts(){
+        assertThatThrownBy(()->external.resolve("https://example.invalid/unrelated.png","system.users.manage",
+            auth("system.users.manage"),actor)).isInstanceOf(CatalogImageException.class);
+    }
     @Test void cachedExternalImagesStillRequireResourceOrDraftPermission(){
         String id=external.register("https://example.invalid/"+UUID.randomUUID()+".png",true,actor.userId());
         jdbc.sql("INSERT INTO catalog_external_image_grant(image_id,actor_id,permission) VALUES(:id,:actor,'suppliers.write')").param("id",id).param("actor",actor.userId()).update();
@@ -119,7 +123,7 @@ class ImageDeliveryTest {
         var baseline=mapper.createObjectNode();baseline.putArray("imageUrls").add("https://example.invalid/cover.png").add(url);
         jdbc.sql("INSERT INTO monitor_target(id,marketplace,asin,tags_json,remark,baseline_json) VALUES(:id,'US',:asin,'[]','',:baseline)")
             .param("id",target).param("asin",target.substring(0,10)).param("baseline",mapper.writeValueAsString(baseline)).update();
-        var source=sources.stream().filter(x->x.permission().equals("monitoring.read")).findFirst().orElseThrow();
+        var source=sources.stream().filter(x->x instanceof JsonExternalImageSource&&x.permission().equals("monitoring.read")).findFirst().orElseThrow();
         assertThat(source.contains(url)).isTrue();assertThat(source.contains(old)).isFalse();
         String image=external.register(url,false,actor.userId());
         external.authorized(image,auth("monitoring.read"),actor);

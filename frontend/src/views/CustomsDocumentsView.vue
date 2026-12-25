@@ -17,13 +17,32 @@ import CustomsFileStatus from '@/components/CustomsFileStatus.vue'
 import RowMoreActions from '@/components/RowMoreActions.vue'
 import SuccessToast from '@/components/SuccessToast.vue'
 const fileRow=ref<CustomsSummary>(),fba=ref('')
-const query=ref(''),status=ref(''),applied=ref({q:'',status:'',fba:''}),page=ref(1),size=ref(20),rows=ref<CustomsSummary[]>([]),total=ref(0),loading=ref(false),busy=ref(false),error=ref(''),success=ref(''),editor=ref(false),current=ref<CustomsDocument>(),copy=ref(false),deleting=ref('')
+const query=ref(''),status=ref(''),applied=ref({q:'',status:'',fba:''}),page=ref(1),size=ref(20),rows=ref<CustomsSummary[]>([]),total=ref(0),loading=ref(false),busy=ref(false),error=ref(''),success=ref(''),deleting=ref('')
+type DocumentMode = 'detail' | 'edit' | 'create' | 'copy'
+const mode = ref<DocumentMode>()
+const current = ref<CustomsDocument>()
 const writable=computed(()=>session.canAccess(['products.write'])),exportable=computed(()=>session.canAccess(['products.export']))
 let sequence=0
 const message=(e:unknown)=>e instanceof Error?e.message:'操作失败，请重试'
 async function load(){const seq=++sequence;loading.value=true;error.value='';try{const r=await customsDocumentsApi.list(applied.value.q,applied.value.status,page.value-1,size.value,applied.value.fba);if(seq===sequence){rows.value=r.items;total.value=r.totalCount;const last=Math.max(1,Math.ceil(r.totalCount/size.value));if(page.value>last){page.value=last;await load()}}}catch(e){if(seq===sequence)error.value=message(e)}finally{if(seq===sequence)loading.value=false}}
 function search(){applied.value={q:query.value.trim(),status:status.value,fba:fba.value.trim()};page.value=1;void load()}
-async function open(row?:CustomsSummary,duplicate=false){if(busy.value)return;error.value='';busy.value=true;try{current.value=row?await customsDocumentsApi.get(row.id):undefined;copy.value=duplicate;editor.value=true}catch(e){error.value=message(e)}finally{busy.value=false}}
+function canEdit(row: CustomsSummary) {
+  return writable.value && row.status !== 'VOID' && row.fileStatus !== 'COMPLETED'
+}
+async function open(action: DocumentMode, row?: CustomsSummary) {
+  if (busy.value || (action !== 'detail' && !writable.value)) return
+  if (action !== 'create' && !row) return
+  error.value = ''
+  busy.value = true
+  try {
+    current.value = row ? await customsDocumentsApi.get(row.id) : undefined
+    mode.value = action
+  } catch (e) {
+    error.value = message(e)
+  } finally {
+    busy.value = false
+  }
+}
 async function cancel(row:CustomsSummary){if(!await confirmAction('作废这票报关资料？历史资料保留，作废后不可修改或导出。'))return;busy.value=true;try{await customsDocumentsApi.void(row.id,row.version);success.value='单据已作废';await load()}catch(e){error.value=message(e)}finally{busy.value=false}}
 async function remove(row:CustomsSummary){if(busy.value)return;if(!await confirmAction(`确定删除报关单据「${row.documentNo}」？删除后将从列表移除，不能再查看、编辑或导出；产品资料及审计记录保留。`))return;busy.value=true;deleting.value=row.id;error.value='';try{await customsDocumentsApi.remove(row.id,row.version);success.value='单据已删除';await load()}catch(e){error.value=message(e)}finally{busy.value=false;deleting.value=''}}
 const exportRow=shallowRef<CustomsSummary>()
@@ -87,7 +106,7 @@ onMounted(load);onBeforeUnmount(()=>++sequence)
         v-if="writable"
         type="button"
         :disabled="busy"
-        @click="open()"
+        @click="open('create')"
       >
         新建报关单据
       </button><span class="muted">按票整理资料，一次导出报关单、申报要素、合同、发票和装箱单。</span>
@@ -125,7 +144,7 @@ onMounted(load);onBeforeUnmount(()=>++sequence)
                   type="button"
                   class="text-action"
                   :disabled="busy"
-                  @click="open(r)"
+                  @click="open('detail',r)"
                 >
                   {{ r.documentNo }}
                 </button>
@@ -147,9 +166,16 @@ onMounted(load);onBeforeUnmount(()=>++sequence)
                 <button
                   type="button"
                   :disabled="busy"
-                  @click="open(r)"
+                  @click="open('detail',r)"
                 >
                   详情
+                </button><button
+                  v-if="canEdit(r)"
+                  type="button"
+                  :disabled="busy"
+                  @click="open('edit',r)"
+                >
+                  编辑
                 </button><button
                   v-if="exportable && r.status!=='VOID'"
                   type="button"
@@ -171,7 +197,7 @@ onMounted(load);onBeforeUnmount(()=>++sequence)
                     v-if="writable"
                     type="button"
                     :disabled="busy"
-                    @click="open(r,true)"
+                    @click="open('copy',r)"
                   >
                     复制
                   </button><button
@@ -220,12 +246,12 @@ onMounted(load);onBeforeUnmount(()=>++sequence)
       @changed="load()"
     />
     <CustomsDocumentEditor
-      v-if="editor"
+      v-if="mode"
       :document="current"
-      :copy="copy"
-      :writable="writable"
+      :copy="mode==='copy'"
+      :writable="mode!=='detail' && writable"
       :exportable="exportable"
-      @close="editor=false"
+      @close="mode=undefined"
       @saved="load()"
     />
   </section>

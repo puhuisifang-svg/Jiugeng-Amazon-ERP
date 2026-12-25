@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import CandidateLinks from '@/components/launch/CandidateLinks.vue'
 import { beijingDateTimeInput, beijingInputToIso } from '@/utils/dateTime'
 
 import { createRequestId } from '@/utils/requestId'
@@ -10,6 +11,7 @@ import DatePicker from '@/components/DatePicker.vue'
 import { launchApi } from '@/api/launch'
 import { useCollectionStatus } from '@/composables/useCollectionStatus'
 import '@/styles/monitoringWorkbench.css'
+import '@/styles/productMonitor.css'
 import { confirmAction } from '@/state/uiConfirmation'
 import ProductMonitorDetail from '@/components/ProductMonitorDetail.vue'
 import MonitorInlineEditor from '@/components/MonitorInlineEditor.vue'
@@ -18,11 +20,17 @@ import SuccessToast from "@/components/SuccessToast.vue"
 import HorizontalTableViewport from '@/components/HorizontalTableViewport.vue'
 import MonitoringPencil from '@/components/MonitoringPencil.vue'
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
-import { RouterLink, useRoute } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
+import {useOalurRefresh} from '@/components/oalur/refresh'
+import {monitorInsight} from '@/components/oalur/monitorInsight'
+import {monitorMarket,marketColumns} from '@/components/oalur/monitorMarket'
+import {oalurApi,type OalurData} from '@/api/oalur'
 import { monitoringApi, type FieldName, type MonitorDetail, type MonitorFields, type MonitorResult, type MonitorSnapshot, type MonitorTarget, type SnapshotInput } from '@/api/monitoring'
 import { session } from '@/state/session'
 
 const route = useRoute()
+const router = useRouter()
+const market=ref<Record<string,OalurData>>({})
 const rows = ref<MonitorTarget[]>([]), total = ref(0), active = ref(0)
 const loading = ref(false), busy = ref(false), error = ref(''), notice = ref('')
 const filters = reactive({ q: '', searchBy: 'ASIN', status: 'ALL', owner: '', tag: '', followed: false, page: 0, size: 20 })
@@ -45,9 +53,7 @@ const isDetail = computed(() => typeof route.params.id === 'string')
 const refreshPending = ref(false)
 const collection = useCollectionStatus('PRODUCT', () => { refreshPending.value = true }, undefined,
   () => isDetail.value ? [String(route.params.id)] : rows.value.map(row => row.id))
-watch([refreshPending, busy, loading, () => selected.value.length], () => {
-  if (refreshPending.value && !busy.value && !loading.value && !selected.value.length) void load()
-})
+
 const selectedRows = computed(() => rows.value.filter(row => selected.value.includes(row.id)))
 const allSelected = computed(() => rows.value.length > 0 && selected.value.length === rows.value.length)
 const statusLabels: Record<string, string> = { PENDING: '待首次观测', BASELINE: '已建立基线', SOURCE_BASELINE: '来源切换，重建基线', CHANGED: '发现变化', UNCHANGED: '无变化', PARTIAL: '部分观测', FAILED: '更新失败', OUT_OF_ORDER: '旧观测未采纳' }
@@ -56,6 +62,49 @@ const split = (value: string) => [...new Set(value.split(/[\s,，]+/).map(v => v
 const fail = (e: unknown) => { error.value = e instanceof Error ? e.message : '请求失败，请重试。' }
 function requestKey(signature: string, previous?: { signature: string; id: string }) { return previous?.signature === signature ? previous : { signature, id: createRequestId() } }
 
+const marketError=ref('')
+const full = ref(false), prioritize = ref(false), marketLoading = ref(false)
+const quota = ref(1000)
+const tableWrap = ref<HTMLElement>()
+let listPosition = { top: 0, left: 0 }
+let listMarket: Record<string, OalurData> = {}
+const reviewOrder = ref<string[]>([])
+const reviewIndex = computed(()=>reviewOrder.value.indexOf(String(route.params.id)))
+function moveInPage(delta:number){
+  const id=reviewOrder.value[reviewIndex.value+delta]
+  if(id&&reviewIndex.value>=0&&!busy.value&&!loading.value)void router.replace('/product-monitoring/'+encodeURIComponent(id))
+}
+const displayRows = computed(() => {
+  const list = rows.value.map(row => {
+    const summary = monitorMarket(row,market.value[row.asin])
+    return {...summary, insight:monitorInsight(summary)}
+  })
+  return prioritize.value && !full.value
+    ? list.sort((a,b)=>Number(b.insight.tone==='lead')-Number(a.insight.tone==='lead')) : list
+})
+const leads = computed(()=>displayRows.value.filter(r=>r.insight.tone==='lead').length)
+function switchView(all:boolean) {
+  full.value=all
+  const viewport=tableWrap.value?.querySelector('.table-viewport')
+  if(viewport)viewport.scrollLeft=0
+}
+
+let marketRequest=0
+useOalurRefresh(()=>{if(!loading.value)loadMarket(isDetail.value?(detail.value?[detail.value.target]:[]):rows.value,loadSerial)})
+function loadMarket(items:MonitorTarget[],serial:number){
+  const turn=++marketRequest
+  const asins=items.filter(r=>r.enabled&&r.marketplace==='US').map(r=>r.asin)
+  marketError.value=''
+  marketLoading.value=!!asins.length
+  if(!asins.length)market.value={}
+  if(asins.length)void oalurApi.facts('monitoring',asins).then(data=>{
+    if(serial===loadSerial&&marketRequest===turn)market.value=data
+  }).catch(()=>{
+    if(serial!==loadSerial||marketRequest!==turn)return
+    market.value={}
+    marketError.value='鸥鹭补充数据暂时无法读取，已保留原采集结果'
+  }).finally(()=>{if(marketRequest===turn)marketLoading.value=false})
+}
 async function load() {
   refreshPending.value = false
   const serial = ++loadSerial
@@ -66,22 +115,26 @@ async function load() {
       if (serial !== loadSerial) return
       if(detail.value?.target.id!==value.target.id){historyPage.value=0;history.value=[];historyTotal.value=0}
       detail.value = value
+      loadMarket([value.target],serial)
       const page = await monitoringApi.history(value.target.id, historyPage.value)
       if (serial !== loadSerial) return
       history.value = page.items; historyTotal.value = page.total
     } else {
       const value = await monitoringApi.list({ ...appliedFilters, page: filters.page, size: filters.size })
       if (serial !== loadSerial) return
-      rows.value = value.items; total.value = value.total; active.value = value.activeCount
+      rows.value = value.items; total.value = value.total; active.value = value.activeCount; quota.value=value.limit??1000
+      loadMarket(value.items,serial)
     }
   } catch (e) { if (serial === loadSerial) fail(e) }
   finally { if (serial === loadSerial) loading.value = false }
 }
-async function addSelectedCandidates(){
-  if(!selectedRows.value.length)return
+const candidateLinks=ref<{id:string;asin:string}[]>([])
+async function addCandidates(targets:MonitorTarget[]){
+  if(!targets.length||busy.value||!session.canAccess(['selection.write']))return
+  candidateLinks.value=[]
   busy.value=true;error.value='';const outcome:string[]=[]
-  for(const row of selectedRows.value){try{const added=await launchApi(false).create({type:'AMAZON',asinOrUrl:row.asin,title:row.fields.title||row.asin,owner:row.ownerName||session.user.value?.displayName||'选品负责人',reason:'来自产品监控，待评估客户需求与开发机会',requestId:createRequestId()});outcome.push(`${row.asin} 已关联候选 ${added.id.slice(0,8)}`)}catch(e){outcome.push(`${row.asin}：${e instanceof Error?e.message:'加入失败'}`)}}
-  notice.value=outcome.join('；');busy.value=false
+  for(const row of targets){try{const added=await launchApi(false).create({type:'AMAZON',asinOrUrl:row.asin,title:monitorMarket(row,market.value[row.asin]).fields.title||row.asin,owner:row.ownerName||session.user.value?.displayName||'选品负责人',channel:'MONITOR',reason:'',requestId:createRequestId()});candidateLinks.value.push({id:added.id,asin:row.asin})}catch(e){outcome.push(`${row.asin}：${e instanceof Error?e.message:'加入失败'}`)}}
+  notice.value=[candidateLinks.value.length?'已关联 '+candidateLinks.value.length+' 个候选':'',...outcome].filter(Boolean).join('；');busy.value=false
 }
 async function search() { filters.page = 0; appliedFilters = { ...filters }; await load() }
 async function reset() { Object.assign(filters, { q: '', searchBy: 'ASIN', status: 'ALL', owner: '', tag: '', followed: false, page: 0 }); await search() }
@@ -127,6 +180,9 @@ async function batch(action = batchAction.value, targets = selectedRows.value) {
 }
 const editAnchor=ref<HTMLElement>()
 const editing=ref<MonitorTarget>(), editField=ref<'remark'|'sales30Days'>('remark')
+watch([refreshPending, busy, loading, editing, () => selected.value.length], () => {
+  if (refreshPending.value && !busy.value && !loading.value && !editing.value && !selected.value.length) void load()
+})
 function edit(row:MonitorTarget,field:'remark'|'sales30Days',event:Event){editAnchor.value=event.currentTarget as HTMLElement;editing.value=row;editField.value=field}
 async function toggleMonitor(row:MonitorTarget){if(row.enabled&&!await confirmAction(`是否停止监控 ${row.asin}？历史数据将保留。`))return;await batch(row.enabled?'PAUSE':'ENABLE',[row])}
 async function remove(row:MonitorTarget){if(await confirmAction(`移除 ${row.asin}？将停止监控，历史记录保留，重新添加相同 ASIN 可恢复。`))await batch('REMOVE',[row])}
@@ -166,7 +222,7 @@ async function saveSnapshot() {
 }
 async function historyTurn(delta: number) {
   if (!detail.value || loading.value) return
-  const serial = ++loadSerial, requestedPage = historyPage.value + delta
+  const serial = loadSerial, requestedPage = historyPage.value + delta
   loading.value = true
   try {
     const page = await monitoringApi.history(detail.value.target.id, requestedPage)
@@ -177,14 +233,40 @@ async function historyTurn(delta: number) {
   } catch (e) { if (serial === loadSerial) fail(e) }
   finally { if (serial === loadSerial) loading.value = false }
 }
-watch(() => route.params.id, () => {detail.value=undefined;history.value=[];historyPage.value=0;historyTotal.value=0;void load()})
+watch(() => route.params.id, async (id,previous) => {
+  if(!previous){
+    const viewport = tableWrap.value?.querySelector('.table-viewport')
+    listPosition = { top: viewport?.scrollTop ?? 0, left: viewport?.scrollLeft ?? 0 }
+    reviewOrder.value = displayRows.value.map(item => item.row.id)
+    listMarket = market.value
+  } else if (!id) {
+    // Restore the page's sort inputs before the first paint, then refresh as usual.
+    market.value = listMarket
+    listMarket = {}
+  }
+  editAnchor.value=undefined;editing.value=undefined;candidateLinks.value=[];notice.value=''
+  detail.value=undefined;history.value=[];historyPage.value=0;historyTotal.value=0
+  await load()
+  if (!id && (listPosition.top || listPosition.left)) {
+    await nextTick()
+    const viewport = tableWrap.value?.querySelector('.table-viewport')
+    if (viewport) {
+      viewport.scrollTop = listPosition.top
+      viewport.scrollLeft = listPosition.left
+    }
+  }
+}, {flush:'pre'})
 watch(() => JSON.stringify(filters), () => { selected.value = [] })
 onMounted(async () => { await load(); try { columns.value = (await monitoringApi.preferences()).columns } catch (e) { fail(e) } })
 </script>
 
 <template>
-  <section class="monitor-page page-stack monitor-workbench">
-    <SuccessToast :message="notice" /><MonitorInlineEditor
+  <section class="monitor-page page-stack monitor-workbench product-radar">
+    <SuccessToast :message="notice" /><CandidateLinks
+      v-if="candidateLinks.length"
+      :links="candidateLinks"
+      @close="candidateLinks=[]"
+    /><MonitorInlineEditor
       v-if="editing"
       :target="editing"
       :anchor="editAnchor"
@@ -193,34 +275,17 @@ onMounted(async () => { await load(); try { columns.value = (await monitoringApi
       @saved="editing=undefined;notice='已保存';load()"
     />
     <p
-      v-if="error || collection.error.value"
+      v-if="error || collection.error.value || marketError"
       class="data-state data-state--error"
       role="alert"
     >
-      {{ error || collection.error.value }}
+      {{ error || collection.error.value || marketError }}
     </p>
     <template v-if="!isDetail">
       <form
         class="panel monitor-filters mw-filters"
         @submit.prevent="search"
       >
-        <label>站点<select
-          v-single-select
-          disabled
-        ><option>美国 · USD</option></select></label>
-        <label>监控状态<select
-          v-model="filters.status"
-          v-single-select
-        ><option value="ALL">全部状态</option><option value="ACTIVE">监控中</option><option value="PAUSED">已暂停</option></select></label>
-        <label>监控人<select
-          v-model="filters.owner"
-          v-single-select
-        ><option value="">全部人员</option><option :value="session.user.value?.id">我负责的</option></select></label>
-        <label>标签<input
-          v-model="filters.tag"
-          maxlength="50"
-          placeholder="精确匹配标签"
-        ></label>
         <div class="monitor-search">
           <select
             v-model="filters.searchBy"
@@ -235,9 +300,12 @@ onMounted(async () => { await load(); try { columns.value = (await monitoringApi
           </select><input
             v-model="filters.q"
             aria-label="搜索内容"
-            :placeholder="filters.searchBy === 'ASIN' ? '输入 ASIN，多个用空格或逗号分隔' : '搜索商品标题'"
+            :placeholder="filters.searchBy === 'ASIN' ? 'ASIN 用空格或逗号分隔' : '搜索商品标题'"
             maxlength="2000"
-          ><button :disabled="loading">
+          ><button
+            type="submit"
+            :disabled="loading"
+          >
             搜索
           </button><button
             type="button"
@@ -247,17 +315,65 @@ onMounted(async () => { await load(); try { columns.value = (await monitoringApi
             重置
           </button>
         </div>
+        <label>监控状态<select
+          v-model="filters.status"
+          v-single-select
+        ><option value="ALL">全部状态</option><option value="ACTIVE">监控中</option><option value="PAUSED">已暂停</option></select></label>
+        <label>监控人<select
+          v-model="filters.owner"
+          v-single-select
+        ><option value="">全部人员</option><option :value="session.user.value?.id">我负责的</option></select></label>
+        <label>标签<input
+          v-model="filters.tag"
+          maxlength="50"
+          placeholder="精确匹配标签"
+        ></label>
       </form>
       <article class="panel monitor-list">
         <div class="monitor-toolbar mw-toolbar">
-          <button
-            v-if="session.canAccess(['monitoring.write'])"
-            class="primary"
-            :disabled="busy"
-            @click="show('create')"
+          <div
+            class="radar-modes"
+            role="group"
+            aria-label="列表视图"
           >
-            ＋ 添加监控
-          </button><button
+            <button
+              :aria-pressed="!full"
+              @click="switchView(false)"
+            >
+              机会速览
+            </button>
+            <button
+              :aria-pressed="full"
+              @click="switchView(true)"
+            >
+              全部字段
+            </button>
+          </div>
+          <button
+            v-if="!full"
+            class="radar-priority"
+            :aria-pressed="prioritize"
+            :disabled="marketLoading||loading"
+            title="只调整本页顺序，再次点击恢复"
+            @click="prioritize=!prioritize"
+          >
+            {{ prioritize?'恢复原序':'本页优先跟进' }} <b v-if="!prioritize">{{ marketLoading?'…':leads+' 款' }}</b>
+            <span aria-hidden="true">{{ prioritize?'↓':'↑' }}</span>
+          </button>
+          <span
+            class="monitor-quota"
+            title="亚马逊前台观测 · 每日更新"
+          >
+            美国站 · USD <i /> 启用 <strong>{{ active }}</strong> / {{ quota.toLocaleString() }}
+          </span>
+          <RouterLink
+            v-if="session.canAccess(['system.users.manage'])"
+            class="mw-link"
+            to="/selection/oalur"
+          >
+            鸥鹭同步
+          </RouterLink>
+          <button
             v-if="session.canAccess(['monitoring.collect'])"
             aria-label="更新所选产品"
             :class="{'mw-selected-update':selected.length>0}"
@@ -269,19 +385,32 @@ onMounted(async () => { await load(); try { columns.value = (await monitoringApi
             v-if="session.canAccess(['selection.write'])"
             :disabled="!selected.length||busy"
             class="secondary-button"
-            @click="addSelectedCandidates"
+            @click="addCandidates(selectedRows)"
           >
             加入候选
-          </button><span
-            class="monitor-quota"
-            title="亚马逊前台观测 · 每日更新"
-          >启用目标 <strong>{{ active }}</strong> / 1,000</span>
+          </button>
+          <button
+            v-if="session.canAccess(['monitoring.write'])"
+            class="primary radar-create"
+            :disabled="busy"
+            @click="show('create')"
+          >
+            ＋ 添加监控
+          </button>
         </div>
         <div
           v-if="session.canAccess(['monitoring.write'])"
+          v-show="selected.length"
           class="monitor-batch"
         >
-          <span>已选 {{ selected.length }} 条</span><select
+          <span>已选 {{ selected.length }} 条</span>
+          <button
+            class="mw-link"
+            :disabled="busy"
+            @click="selected=[]"
+          >
+            取消选择
+          </button><select
             v-model="batchAction"
             v-single-select
             aria-label="批量操作"
@@ -312,17 +441,20 @@ onMounted(async () => { await load(); try { columns.value = (await monitoringApi
           </button>
         </div>
         <p
-          v-if="loading"
+          v-if="loading&&!rows.length"
           class="data-state"
         >
           正在加载监控清单…
         </p>
         <div
           v-else
+          ref="tableWrap"
+          :aria-busy="loading"
+          :inert="loading"
           class="monitor-table-wrap"
         >
           <HorizontalTableViewport>
-            <table class="monitor-table competitor-table">
+            <table :class="['monitor-table',full?'competitor-table':'radar-table']">
               <thead>
                 <tr>
                   <th class="fixed-select">
@@ -334,18 +466,45 @@ onMounted(async () => { await load(); try { columns.value = (await monitoringApi
                       @change="toggleAll"
                     >
                   </th><th class="fixed-monitor">
-                    监控状态
+                    {{ full?'监控状态':'监控' }}
                   </th><th class="fixed-image">
                     图片
                   </th><th class="fixed-title">
                     标题 / ASIN
-                  </th><th>采集状态</th><th>站点</th><th>可售状态</th><th>品牌</th><th>最新变动</th><th>近30天销量</th><th>价格</th><th>小类目排名</th><th>大类目排名</th><th>星级评分</th><th>评分数</th><th>上架时间</th><th>产品尺寸&amp;重量</th><th>备注</th><th>操作</th>
+                  </th>
+                  <template v-if="!full">
+                    <th class="radar-judgment">
+                      机会初筛
+                    </th>
+                    <th class="radar-sales">
+                      近30天销量
+                    </th>
+                    <th class="radar-price">
+                      售价 / 评分
+                    </th>
+                  </template>
+                  <th class="radar-status">
+                    采集状态
+                  </th>
+                  <template v-if="full">
+                    <th>站点</th><th>可售状态</th><th>品牌</th><th>最新变动</th><th>近30天销量</th><th>价格</th><th>小类目排名</th><th>大类目排名</th><th>星级评分</th><th>评分数</th><th>上架时间</th><th>产品尺寸&amp;重量</th><th>备注</th>
+                  </template>
+                  <th
+                    v-else
+                    class="radar-availability"
+                  >
+                    可售状态
+                  </th>
+                  <th class="radar-actions">
+                    操作
+                  </th>
                 </tr>
               </thead>
               <tbody>
                 <tr
-                  v-for="row in rows"
+                  v-for="{row,fields,added,note,data,insight} in displayRows"
                   :key="row.id"
+                  :class="{'is-selected':selected.includes(row.id)}"
                 >
                   <td class="fixed-select">
                     <input
@@ -368,21 +527,65 @@ onMounted(async () => { await load(); try { columns.value = (await monitoringApi
                   </td>
                   <td class="fixed-image">
                     <MonitorImageGallery
-                      :images="monitorImages(row.fields)"
+                      :images="monitorImages(fields)"
+                      :fallback-url="data?.imageUrl"
                       :alt="row.asin + ' 商品图片'"
                     />
                   </td>
                   <td class="fixed-title">
-                    <RouterLink :to="`/product-monitoring/${row.id}`">
-                      {{ row.fields.title||'等待首次观测' }}
+                    <RouterLink
+                      :to="`/product-monitoring/${row.id}`"
+                      :title="fields.title||row.asin"
+                    >
+                      {{ fields.title||'等待首次观测' }}
                     </RouterLink><p class="monitor-asin">
                       <a
                         :href="`https://www.amazon.com/dp/${row.asin}`"
                         target="_blank"
                         rel="noopener noreferrer"
-                      >{{ row.asin }}</a>
+                      >{{ row.asin }} ↗</a>
+                      <span v-if="!full&&fields.brand">{{ fields.brand }}</span>
                     </p>
+                    <small
+                      v-if="note"
+                      class="oalur-supplement"
+                      :title="note"
+                    >{{ full?note:'鸥鹭补充 · '+added.size+' 项' }}</small>
                   </td>
+                  <template v-if="!full">
+                    <td class="radar-signal">
+                      <template v-if="marketLoading&&row.enabled">
+                        <small>核对数据中…</small>
+                      </template>
+                      <template v-else>
+                        <RouterLink
+                          :to="`/product-monitoring/${row.id}`"
+                          :data-tone="insight.tone"
+                          :title="insight.next"
+                        >
+                          {{ insight.label }}
+                        </RouterLink>
+                        <small>{{ insight.reason }}</small>
+                      </template>
+                    </td>
+                    <td class="radar-number">
+                      <strong>{{ insight.sales?.toLocaleString()??'—' }}</strong>
+                      <button
+                        v-if="session.canAccess(['monitoring.write'])"
+                        class="mw-link mw-remark-edit"
+                        :aria-label="`编辑 ${row.asin} 近30天销量`"
+                        :disabled="busy"
+                        @click="edit(row,'sales30Days',$event)"
+                      >
+                        <MonitoringPencil />
+                      </button>
+                      <small :title="!insight.manual?insight.salesDate:undefined">{{ insight.salesSource }}{{ !insight.manual&&insight.salesDate?' · '+insight.salesDate.slice(5):'' }}</small>
+                    </td>
+                    <td class="radar-number">
+                      <strong>{{ insight.price }}</strong>
+                      <small :title="[fields.rating,fields.ratingCount].filter(Boolean).join(' · ')"><span class="radar-star">★</span> {{ insight.ratingText }} · {{ insight.countText }}</small>
+                    </td>
+                  </template>
                   <td
                     class="product-collection-status"
                     :aria-label="`${row.asin} 采集状态`"
@@ -401,38 +604,67 @@ onMounted(async () => { await load(); try { columns.value = (await monitoringApi
                       />{{ row.enabled?(collection.state(row.id)?collection.label(row.id):statusLabels[row.lastStatus]):'已暂停' }}
                     </span>
                     <small
-                      v-if="['FAILED','PARTIAL','UNKNOWN'].includes(collection.state(row.id)?.status??'')"
+                      v-if="['FAILED','PARTIAL','UNKNOWN'].includes(collection.state(row.id)?.status??row.lastStatus)"
                       class="collection-status-reason"
-                    >{{ collection.state(row.id)?.reason }}</small>
+                      :title="collection.state(row.id)?.reason||row.lastReason||undefined"
+                    >{{ collection.state(row.id)?.reason||row.lastReason }}</small>
                   </td>
-                  <td>美国</td><td>{{ display(row.fields.availability) }}</td>
-                  <td>{{ display(row.fields.brand) }}</td><td>{{ changes(row) }}</td>
-                  <td>
-                    {{ row.sales30Days??'未填写' }}<button
-                      v-if="session.canAccess(['monitoring.write'])"
-                      class="mw-link mw-remark-edit"
-                      :aria-label="`编辑 ${row.asin} 近30天销量`"
-                      :disabled="busy"
-                      @click="edit(row,'sales30Days',$event)"
+                  <td
+                    v-if="!full"
+                    class="radar-stock"
+                  >
+                    {{ display(fields.availability) }}
+                    <small
+                      v-if="fields.smallCategoryRank"
+                      :title="fields.smallCategoryRank"
+                    >小类 {{ insight.rank }}</small>
+                  </td>
+                  <template v-else>
+                    <td>美国</td><td>{{ display(fields.availability) }}</td>
+                    <td>{{ display(fields.brand) }}</td><td>{{ changes(row) }}</td>
+                    <td>
+                      {{ row.sales30Days??'未填写' }}<button
+                        v-if="session.canAccess(['monitoring.write'])"
+                        class="mw-link mw-remark-edit"
+                        :aria-label="`编辑 ${row.asin} 近30天销量`"
+                        :disabled="busy"
+                        @click="edit(row,'sales30Days',$event)"
+                      >
+                        <MonitoringPencil />
+                      </button>
+                      <small
+                        v-if="data"
+                        style="display:block;color:#255fca;white-space:nowrap"
+                        :title="data?.observedAt"
+                      >
+                        鸥鹭{{ data.channel==='API'?'近 30 天销量':'父体预估' }} {{ data?.sales30??'—' }} · 子体购买 {{ data?.purchases??'—' }}
+                      </small>
+                    </td>
+                    <td
+                      v-for="key in marketColumns"
+                      :key="key"
                     >
-                      <MonitoringPencil />
-                    </button>
-                  </td>
-                  <td>{{ row.fields.price==null?'未观测':`US$ ${row.fields.price.toFixed(2)}` }}</td>
-                  <td>{{ display(row.fields.smallCategoryRank) }}</td><td>{{ display(row.fields.largeCategoryRank) }}</td><td>{{ display(row.fields.rating) }}</td><td>{{ display(row.fields.ratingCount) }}</td><td>{{ display(row.fields.listedAt) }}</td>
-                  <td><div>尺寸：{{ display(row.fields.dimensions) }}</div><div>重量：{{ display(row.fields.weight) }}</div></td>
-                  <td>
-                    <span class="competitor-remark">{{ row.remark||'—' }}</span><button
-                      v-if="session.canAccess(['monitoring.write'])"
-                      class="mw-link mw-remark-edit"
-                      :aria-label="`编辑 ${row.asin} 备注`"
-                      :disabled="busy"
-                      @click="edit(row,'remark',$event)"
-                    >
-                      <MonitoringPencil />
-                    </button>
-                  </td>
-                  <td>
+                      {{ key==='price' ? fields.price==null?'未观测':`US$ ${fields.price.toFixed(2)}` : display(fields[key]) }}
+                      <small
+                        v-if="added.has(key)"
+                        class="oalur-supplement"
+                        :title="note"
+                      >鸥鹭补充</small>
+                    </td>
+                    <td><div>尺寸：{{ display(fields.dimensions) }}</div><div>重量：{{ display(fields.weight) }}</div></td>
+                    <td>
+                      <span class="competitor-remark">{{ row.remark||'—' }}</span><button
+                        v-if="session.canAccess(['monitoring.write'])"
+                        class="mw-link mw-remark-edit"
+                        :aria-label="`编辑 ${row.asin} 备注`"
+                        :disabled="busy"
+                        @click="edit(row,'remark',$event)"
+                      >
+                        <MonitoringPencil />
+                      </button>
+                    </td>
+                  </template>
+                  <td class="radar-action-cell">
                     <RouterLink :to="`/product-monitoring/${row.id}`">
                       详情
                     </RouterLink><button
@@ -446,10 +678,13 @@ onMounted(async () => { await load(); try { columns.value = (await monitoringApi
                   </td>
                 </tr><tr v-if="!rows.length">
                   <td
-                    colspan="19"
+                    :colspan="full?19:10"
                     class="monitor-empty"
                   >
-                    <h3>暂无监控商品</h3><p>添加美国站子 ASIN 后自动采集，首次成功后建立基线。</p><button @click="show('create')">
+                    <h3>暂无监控商品</h3><p>添加美国站子 ASIN 后自动采集，首次成功后建立基线。</p><button
+                      v-if="session.canAccess(['monitoring.write'])"
+                      @click="show('create')"
+                    >
                       添加监控
                     </button>
                   </td>
@@ -471,6 +706,10 @@ onMounted(async () => { await load(); try { columns.value = (await monitoringApi
       v-else-if="detail"
       :key="detail.target.id"
       :target="detail.target"
+      :market="market[detail.target.asin]"
+      :market-loading="marketLoading"
+      :review-index="reviewIndex"
+      :review-count="reviewOrder.length"
       :history="history"
       :history-page="historyPage"
       :history-total="historyTotal"
@@ -478,8 +717,11 @@ onMounted(async () => { await load(); try { columns.value = (await monitoringApi
       :busy="busy"
       :pending="collection.pending(detail.target.id)"
       :collection-enabled="collection.enabled.value"
-      :collection-label="collection.label(detail.target.id)"
+      :collection-label="collection.state(detail.target.id)?.status?collection.label(detail.target.id):(statusLabels[detail.target.lastStatus]??detail.target.lastStatus)"
       :collection-reason="collection.state(detail.target.id)?.reason??null"
+      @move="moveInPage"
+      @back="router.push('/product-monitoring')"
+      @candidate="addCandidates([detail.target])"
       @toggle="toggleMonitor(detail.target)"
       @collect="collection.collect(detail.target.id)"
       @manual="show('snapshot')"
@@ -731,4 +973,6 @@ onMounted(async () => { await load(); try { columns.value = (await monitoringApi
 @media(max-width:800px){.monitor-workbench .monitor-filters label{flex-direction:column;align-items:flex-start}.monitor-workbench .monitor-search{min-width:100%;flex-wrap:wrap}.monitor-workbench .monitor-filters input{width:140px}}
 .monitor-workbench .monitor-detail{min-height:0}.monitor-workbench .monitor-detail .monitor-product p{font-size:13px;color:#728097;margin:8px 0}.monitor-workbench .monitor-detail .monitor-product h2{line-height:1.5}.monitor-workbench .monitor-field-grid{grid-template-columns:repeat(4,minmax(0,1fr));border-top:1px solid #e7ebf0;padding-top:16px}.monitor-workbench .monitor-field-wide{grid-column:1 / -1}.monitor-workbench .monitor-field-grid dd{line-height:1.6}.monitor-workbench .monitor-product a{text-decoration:none}@media(max-width:800px){.monitor-workbench .monitor-field-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.monitor-workbench .monitor-product{min-width:0}.monitor-workbench .monitor-detail .monitor-product{align-items:flex-start}.monitor-workbench .monitor-detail .monitor-product img{width:56px;height:64px}}
 .monitor-workbench .monitor-filters label.monitor-check{flex:0 0 auto;flex-direction:row;align-items:center;gap:8px}.monitor-workbench .monitor-filters label.monitor-check input{width:16px;height:16px;min-height:16px}
+
+.oalur-supplement{display:block;font-size:11px;line-height:16px;color:#186c62;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
 </style>

@@ -1,96 +1,138 @@
 <script setup lang="ts">
-import { ApiError, apiRequest } from '@/api/client'
-import { createRequestId } from '@/utils/requestId'
-
-import SingleFileUpload from '@/components/SingleFileUpload.vue'
-import {computed,onMounted,onBeforeUnmount,ref,watch} from 'vue'
-import {useRouter,onBeforeRouteLeave,onBeforeRouteUpdate} from 'vue-router'
-import {launchApi,defaults,rows,stateNames,actionNames,attachmentList,uploadAttachment,downloadAttachment,type Workspace,type Document,type Row,type Value,type LaunchAttachment} from '@/api/launch'
-import {candidatesApi} from '@/api/candidates'
+import {useOalurRefresh} from '@/components/oalur/refresh'
+import {computed,nextTick,onMounted,onBeforeUnmount,ref,watch} from 'vue'
+import {onBeforeRouteLeave,onBeforeRouteUpdate} from 'vue-router'
+import {launchApi,attachmentList,type Workspace,type Document,type LaunchAttachment} from '@/api/launch'
+import CandidateBrief from './CandidateBrief.vue'
+import CandidatePicture from './CandidatePicture.vue'
+import {candidatesApi,type CandidateItem} from '@/api/candidates'
 import {session} from '@/state/session'
 import {confirmAction} from '@/state/uiConfirmation'
-import {candidateTabs,issueTab,riskLabels,safeLink,formatDate} from '@/utils/candidatePresentation'
-import {sections,quickAssessment,riskNames,type Field,type Section} from './schema'
-import CandidateFields from './CandidateFields.vue'
+import '@/styles/candidateWorkbench.css'
+import '@/styles/candidateDesk.css'
+import {safeLink} from '@/utils/candidatePresentation'
 import AccessDialog from '@/components/AccessDialog.vue'
-import ListPagination from '@/components/ListPagination.vue'
-const props=defineProps<{candidateId:string}>(),emit=defineEmits<{close:[];changed:[]}>(),api=launchApi(false)
-const router=useRouter(),hasDevelopment=ref(false),actionUncertain=ref(false)
-const detailedTabKeys=['market','specs','needs','cost','risk','criteria']
-const snapshot=ref<Document>()
-const dialog=ref<HTMLDialogElement>(),workspace=ref<Workspace>(),loading=ref(true),busy=ref(false),error=ref(''),notice=ref(''),tab=ref('overview'),legacy=ref<Record<string,unknown>>({})
-const doc=computed(()=>defaults(workspace.value?.document??{})),writer=computed(()=>session.canAccess(['selection.write'])),reviewer=computed(()=>session.canAccess(['selection.review'])),editable=computed(()=>writer.value&&['NEW','EVALUATING','RETURNED'].includes(workspace.value?.state??''))
-const editor=ref<{title:string;fields:Field[];key?:string|undefined;id?:Value|undefined}>(),draft=ref<Row>({}),initial=ref(''),editError=ref(''),action=ref(''),reason=ref(''),selfConfirmed=ref(false)
+import type {OalurData} from '@/api/oalur'
+const props=defineProps<{researchEvidence?:string|undefined;market?:OalurData|undefined;candidateId:string;inline?:boolean;toolsTarget?:HTMLElement|undefined;referenceOnly?:boolean;item?:CandidateItem|undefined;previous?:boolean;next?:boolean}>(),emit=defineEmits<{close:[];changed:[];saved:[item:CandidateItem];move:[n:number]}>(),api=launchApi(false)
+const body=ref<HTMLElement>(),heading=ref<HTMLElement>()
+const titleOpen=ref(false),titleClipped=ref(false)
+let headingSize:ResizeObserver|undefined
+function measureTitle(){
+ if(heading.value&&!titleOpen.value)titleClipped.value=heading.value.scrollHeight>heading.value.clientHeight+1
+}
+const hasDevelopment=ref(false)
+const dialog=ref<HTMLDialogElement>(),workspace=ref<Workspace>(),loading=ref(true),busy=ref(false),error=ref(''),notice=ref('')
+const doc=computed(()=>workspace.value?.document??props.item?.document??{}),writer=computed(()=>!props.referenceOnly&&session.canAccess(['selection.write'])),editable=computed(()=>writer.value&&!hasDevelopment.value&&!!workspace.value)
 const jobReason=ref(''),lastJobKey=ref(''),awaitingJob=ref(false)
 let pendingChecks=0
-const dirty=computed(()=>!!editor.value&&JSON.stringify(draft.value)!==initial.value),attachments=ref<LaunchAttachment[]>([]),observation=ref<Record<string,unknown>>({}),job=ref(''),historyPage=ref(1),historySize=ref(10)
-let previous:HTMLElement|null=null,poll:ReturnType<typeof setTimeout>|undefined,alive=true
-const history=computed(()=>[...(workspace.value?.history??[])].sort((a,b)=>b.version-a.version)),historyRows=computed(()=>history.value.slice((historyPage.value-1)*historySize.value,historyPage.value*historySize.value))
-const currentSections=computed(()=>tab.value==='overview'?[quickAssessment]:tab.value==='market'?[{...sections[0]!,key:'background',title:'客户与场景（选填）',fields:sections[0]!.fields!.filter(f=>['customer','scenario','imageUrl'].includes(f.key))},...sections.filter(s=>s.key==='market')]:sections.filter(s=>tab.value==='needs'?['needs','requirements'].includes(s.key):s.key===tab.value))
-const groupedIssues=computed(()=>candidateTabs.map(t=>({...t,issues:(workspace.value?.issues??[]).filter(i=>issueTab(i)===t.key)})).filter(t=>t.issues.length))
-const actions=computed(()=>{if(!workspace.value||!writer.value)return [];const s=workspace.value.state,result:string[]=[];if(['NEW','EVALUATING','RETURNED'].includes(s))result.push('SUBMIT');if(s==='REVIEW'){result.push('WITHDRAW');if(reviewer.value)result.push('APPROVE','RETURN')}if(s==='REJECTED')result.push('REOPEN');if(reviewer.value&&!['APPROVED','REJECTED'].includes(s))result.push('REJECT');return result})
-const actionLabel=(value:string)=>value==='APPROVE'?'通过并进入新品开发':actionNames[value]
-const fields=(section:Section)=> (section.fields??[]).filter(f=>!['buyer','startDate','endDate','legacyNotes','changeReason','budget'].includes(f.key))
-function columns(section:Section,source:Document=doc.value){return (section.columns??[]).filter(f=>section.key!=='requirements'||!['owner','result','testedVersion','evidence','disposition'].includes(f.key)).map(f=>f.key==='needId'?{...f,type:'select' as const,options:rows(source,'needs').map(r=>[String(r.id),String(r.name||r.pain||'未命名需求')])}:f)}
-function tableColumns(section:Section){const keys:Record<string,string[]>={risk:['type','scope','investigator','date','conclusion'],requirements:['needId','proposal','priority','standard'],needs:['name','pain','nature','validation']};return columns(section).filter(f=>!keys[section.key]||keys[section.key]!.includes(f.key))}
-function display(field:Field,value:unknown){if(value==null||value==='')return '—';if(['commission','advertising','loss'].includes(field.key))return `${Number(value)*100}%`;return field.options?.find(o=>o[0]===String(value))?.[1]??String(value)}
-function accept(w:Workspace){workspace.value=w;emit('changed')}
-async function openDevelopment(){try{await router.push(`/product-development/${props.candidateId}?source=candidate`)}catch{error.value='评估已通过，开发项目已关联。暂时无法打开，请点击下方“进入新品开发”。'}}
-async function rebuildDevelopment(){if(busy.value)return;if(!await confirmAction('为这个已通过候选创建新版开发草稿？候选评估与审批记录保持不变。'))return;busy.value=true;error.value='';try{await apiRequest(`/v1/selection/workbench/${props.candidateId}/development`,{method:'POST'});hasDevelopment.value=true;notice.value='开发草稿已创建';busy.value=false;if(session.canAccess(['development.read']))await openDevelopment()}catch(e){error.value=message(e)}finally{busy.value=false}}
-async function load(){loading.value=true;error.value='';try{const result=await api.get(props.candidateId);legacy.value=result.legacy;hasDevelopment.value=result.hasDevelopment===true;if('version'in result.workspace)workspace.value=result.workspace as Workspace;else workspace.value=undefined}catch(e){error.value=message(e)}finally{loading.value=false}}
+const brief=ref<InstanceType<typeof CandidateBrief>>(),briefDirty=ref(false),zoom=ref(false)
+const photoIds=computed(()=>attachments.value.filter(f=>/\.(jpe?g|png)$/i.test(f.name)).map(f=>f.id))
+const pictureId=computed(()=>props.item?.pictureId||attachments.value.find(f=>/\.(jpe?g|png)$/i.test(f.name))?.id)
+const dirty=briefDirty,attachments=ref<LaunchAttachment[]>([]),observation=ref<Record<string,unknown>>({}),job=ref('')
+const observed=ref(false)
+const latestObservation=computed(()=>observed.value?observation.value:props.item?.observation??{})
+let returnFocus:HTMLElement|null=null,poll:ReturnType<typeof setTimeout>|undefined,alive=true
+const current=computed<CandidateItem|undefined>(()=>{
+ const item=props.item,w=workspace.value
+ if(!item||!w)return item
+ return {...item,document:w.document,version:w.version,state:w.state,
+  title:String(w.document.name||item.title),owner:String(w.document.owner||item.owner),
+  hasDevelopment:hasDevelopment.value||!!item.hasDevelopment,
+  observation:latestObservation.value}
+})
+const locked=computed(()=>busy.value||loading.value||!!brief.value?.assistantOpen)
+const failed=computed(()=>!workspace.value&&!!error.value)
+async function persist(){
+ if(locked.value)return false
+ if(!brief.value?.changed)return true
+ const doc=brief.value.document()
+ return doc?saveBrief(doc):false
+}
+defineExpose({persist,current,locked,photoIds,failed,referenceAsin:computed(()=>brief.value?.referenceAsin)})
+function accept(w:Workspace){
+ const stateChanged=workspace.value&&workspace.value.state!==w.state
+ workspace.value=w
+ if(props.inline&&current.value)emit('saved',current.value)
+ if(!props.inline||stateChanged)emit('changed')
+}
+async function load(){loading.value=true;error.value='';try{const result=await api.get(props.candidateId);if(!alive)return
+ hasDevelopment.value=result.hasDevelopment===true||!!props.item?.hasDevelopment||!!props.item?.developmentProjectId;if('version'in result.workspace)workspace.value=result.workspace as Workspace;else workspace.value=undefined}catch(e){error.value=message(e)}finally{loading.value=false}}
 const message=(e:unknown)=>e instanceof Error?e.message:'操作失败，请重试'
 async function initialize(){busy.value=true;try{accept(await api.initialize(props.candidateId))}catch(e){error.value=message(e)}finally{busy.value=false}}
-function edit(section:Section,row?:Row,basic=false){editError.value='';const isRows=!!section.rows&&!basic;editor.value={title:`${row?'编辑':isRows?'新增':'编辑'}${section.title}`,fields:isRows?columns(section):fields(section).filter(f=>f.key!=='asin'),key:isRows?section.rows:undefined,id:row?.id};draft.value=isRows?{id:createRequestId(),...row}:Object.fromEntries(fields(section).map(f=>[f.key,doc.value[f.key] as Value??'']));initial.value=JSON.stringify(draft.value)}
-async function closeEditor(){if(!busy.value&&(!dirty.value||await confirmAction('放弃未保存的修改？', { unsaved: true, discardLabel: '放弃并关闭' })))editor.value=undefined}
-async function saveEditor(){if(busy.value||!editor.value||!workspace.value)return;busy.value=true;editError.value='';try{const next=structuredClone(doc.value),edit=editor.value;if(edit.key){const list=rows(next,edit.key);next[edit.key]=edit.id?list.map(r=>r.id===edit.id?{...r,...draft.value}:r):[...list,{...draft.value}]}else {Object.assign(next,draft.value);if(edit.title==='编辑简要评估')next.assessmentMode='SIMPLE'}accept(await api.save(props.candidateId,workspace.value.version,next));editor.value=undefined;notice.value='资料已保存'}catch(e){editError.value=message(e)}finally{busy.value=false}}
-async function remove(section:Section,row:Row){if(section.rows==='needs'&&rows(doc.value,'requirements').some(r=>r.needId===row.id)){error.value='该需求已关联改进建议，请先修改关联后再移除。';return}if(!workspace.value||!await confirmAction('移除此条评估明细？'))return;busy.value=true;try{accept(await api.save(props.candidateId,workspace.value.version,{...doc.value,[section.rows!]:rows(doc.value,section.rows!).filter(r=>r.id!==row.id)}))}catch(e){error.value=message(e)}finally{busy.value=false}}
-function ask(value:string){if(busy.value||actionUncertain.value)return;error.value='';if(value==='SUBMIT'&&workspace.value?.issues.length){tab.value='overview';error.value='请先完成下方待补充事项，再提交审核。';return}editError.value='';action.value=value;reason.value=value==='APPROVE'?String(doc.value.conclusion??''):'';selfConfirmed.value=false}
-async function runAction(){if(!workspace.value||busy.value||actionUncertain.value)return;busy.value=true;editError.value='';const currentAction=action.value;try{accept(await api.action(props.candidateId,workspace.value.version,currentAction,reason.value,selfConfirmed.value));action.value='';notice.value='操作已完成';if(currentAction==='APPROVE'){hasDevelopment.value=true;busy.value=false;if(session.canAccess(['development.read']))await openDevelopment()}}catch(e){editError.value=message(e);actionUncertain.value=!(e instanceof ApiError&&e.status>=400&&e.status<500)}finally{busy.value=false}}
-async function checkAction(){if(busy.value)return;busy.value=true;try{const result=await api.get(props.candidateId);if('version' in result.workspace){accept(result.workspace as Workspace);hasDevelopment.value=result.hasDevelopment===true;actionUncertain.value=false;action.value='';notice.value='已重新读取当前状态，请核对后继续'}}catch(e){editError.value=message(e)}finally{busy.value=false}}
-async function readObservation(){try{const data=await candidatesApi.observation(props.candidateId);if(!alive)return;observation.value=data.observation??{};const key=String(data.job?.[0]?.created_at??'');if(awaitingJob.value&&key===lastJobKey.value&&pendingChecks++<24){poll=setTimeout(()=>void readObservation(),5000);return}awaitingJob.value=false;lastJobKey.value=key;jobReason.value=String(data.job?.[0]?.reason??'');job.value=String(data.job?.[0]?.status??'');if(['QUEUED','RUNNING','PENDING','RETRY'].includes(job.value)){clearTimeout(poll);poll=setTimeout(()=>void readObservation(),5000)}}catch(e){if(alive)error.value=message(e)}}
+let observationRequest=0
+useOalurRefresh(()=>{if(!loading.value&&!awaitingJob.value&&(doc.value.asin||props.item?.asin))void readObservation()})
+async function readObservation(){const request=++observationRequest;try{const data=await candidatesApi.observation(props.candidateId);if(!alive||request!==observationRequest)return;observation.value=data.observation??{};observed.value=true;const key=String(data.job?.[0]?.created_at??'');if(awaitingJob.value&&key===lastJobKey.value&&pendingChecks++<24){poll=setTimeout(()=>void readObservation(),5000);return}awaitingJob.value=false;lastJobKey.value=key;jobReason.value=String(data.job?.[0]?.reason??'');job.value=String(data.job?.[0]?.status??'');if(['QUEUED','RUNNING','PENDING','RETRY'].includes(job.value)){clearTimeout(poll);poll=setTimeout(()=>void readObservation(),5000)}}catch(e){if(alive)error.value=message(e)}}
 async function collect(){busy.value=true;try{await candidatesApi.collect(props.candidateId);notice.value='已提交采集任务';awaitingJob.value=true;pendingChecks=0;job.value='QUEUED';clearTimeout(poll);poll=setTimeout(()=>void readObservation(),3000)}catch(e){error.value=message(e)}finally{busy.value=false}}
-async function adopt(){if(!workspace.value||!await confirmAction('将最新采集的参考价格、评分、图片和上架日期填入评估？已有对应参考数据将被替换。'))return;busy.value=true;try{const next={...doc.value};for(const [from,to]of Object.entries({title:'referenceTitle',imageUrl:'imageUrl',price:'referencePrice',rating:'rating',ratingCount:'ratingCount',listedAt:'availableDate',brand:'referenceBrand'})){const v=observation.value[from];if(typeof v==='string'||typeof v==='number')next[to]=v}accept(await api.save(props.candidateId,workspace.value.version,next));notice.value='参考数据已采纳'}catch(e){error.value=message(e)}finally{busy.value=false}}
 async function files(){try{attachments.value=await attachmentList('CANDIDATE',props.candidateId)}catch(e){error.value=message(e)}}
-async function upload(file:File){if(busy.value)return false;busy.value=true;try{await uploadAttachment('CANDIDATE',props.candidateId,file);await files();notice.value='附件已上传，可在评估依据中引用附件名称。'}catch(e){error.value=message(e); return false }finally{busy.value=false}}
-async function download(file:LaunchAttachment){try{await downloadAttachment('CANDIDATE',props.candidateId,file)}catch(e){error.value=message(e)}}
-async function guard(){return !busy.value&&!actionUncertain.value&&(!dirty.value||await confirmAction('放弃未保存的评估修改？', { unsaved: true, discardLabel: '放弃并关闭' }))}
-async function close(){if(await guard())emit('close')}
-function unload(e:BeforeUnloadEvent){if(dirty.value||busy.value||actionUncertain.value){e.preventDefault();e.returnValue=''}}
+async function guard(){if(props.inline)return !busy.value&&!brief.value?.assistantOpen&&(!brief.value?.changed||await persist());return !brief.value?.assistantOpen&&!busy.value&&(!dirty.value||await confirmAction('放弃未保存的评估修改？', { unsaved: true, discardLabel: '放弃并关闭' }))}
+async function close(){
+ if(await guard()){briefDirty.value=false;emit('close')}
+}
+async function saveBrief(value:Document){
+ if(!workspace.value||busy.value||!editable.value)return false
+ busy.value=true;error.value=''
+ try{
+  accept(await api.save(props.candidateId,workspace.value.version,value))
+  briefDirty.value=false;notice.value='评估已保存';return true
+ }catch(e){error.value=message(e);return false}finally{busy.value=false}
+}
+function unload(e:BeforeUnloadEvent){if(dirty.value||busy.value){e.preventDefault();e.returnValue=''}}
 onBeforeRouteLeave(guard);onBeforeRouteUpdate(guard)
-watch(tab,v=>{if(v==='market')void readObservation();if(v==='evidence')void files()})
-onMounted(()=>{previous=document.activeElement as HTMLElement;dialog.value?.showModal();void load();window.addEventListener('beforeunload',unload)})
-onBeforeUnmount(()=>{alive=false;clearTimeout(poll);window.removeEventListener('beforeunload',unload);dialog.value?.close();previous?.focus({preventScroll:true})})
+watch(()=>doc.value.name,async()=>{titleOpen.value=false;await nextTick();measureTitle()})
+watch(briefDirty,value=>{if(value){notice.value=''}})
+watch(error,async value=>{if(value){await nextTick();if(body.value)body.value.scrollTop=0}})
+watch(()=>props.item?.version,version=>{
+ if(props.inline&&version!=null&&version>(workspace.value?.version??0)&&!brief.value?.changed&&!busy.value&&!loading.value)void load()
+})
+watch(error,async failure=>{
+ if(!props.inline||!failure)return
+ await nextTick()
+ body.value?.querySelector('[role=alert]')?.scrollIntoView?.({block:'nearest'})
+})
+onMounted(()=>{if(!props.inline){returnFocus=document.activeElement as HTMLElement;dialog.value?.showModal()}
+ if(heading.value&&typeof ResizeObserver!=='undefined'){
+  headingSize=new ResizeObserver(measureTitle)
+  headingSize.observe(heading.value)
+ }
+ void load().then(()=>{if(doc.value.asin||props.item?.asin)void readObservation();if(workspace.value||props.inline)void files()});window.addEventListener('beforeunload',unload)})
+onBeforeUnmount(()=>{headingSize?.disconnect();alive=false;clearTimeout(poll);window.removeEventListener('beforeunload',unload);if(!props.inline)dialog.value?.close();returnFocus?.focus({preventScroll:true})})
 </script>
 <template>
   <!-- eslint-disable vue/max-attributes-per-line, vue/singleline-html-element-content-newline -->
-  <dialog ref="dialog" class="candidate-detail candidate-ui" aria-label="候选评估详情" @cancel.prevent="close">
-    <header class="candidate-detail-header"><div><h2>{{ doc.name||'候选评估' }}</h2><small>{{ doc.asin||'产品机会评估' }} <span class="candidate-badge" :data-state="workspace?.state">{{ stateNames[workspace?.state??''] }}</span></small></div><button aria-label="关闭详情" :disabled="busy||actionUncertain" @click="close">×</button></header>
-    <nav class="candidate-detail-tabs" aria-label="评估内容"><button v-for="t in [{key:'overview',title:'简要评估'},{key:'market',title:'补充资料（选填）'},{key:'evidence',title:'附件资料'},{key:'history',title:'操作记录'}]" :key="t.key" :aria-current="(tab===t.key||(t.key==='market'&&detailedTabKeys.includes(tab)))?'page':undefined" @click="tab=t.key">{{ t.title }}</button></nav>
-    <nav v-if="detailedTabKeys.includes(tab)" class="candidate-detail-tabs candidate-optional-tabs" aria-label="补充资料分类"><button v-for="t in candidateTabs.filter(t=>detailedTabKeys.includes(t.key))" :key="t.key" :aria-current="tab===t.key?'page':undefined" @click="tab=t.key">{{ t.title }}</button></nav>
-    <main class="candidate-detail-body">
+  <component :is="inline?'section':'dialog'" ref="dialog" :class="inline?'pick-assessment':'candidate-detail candidate-ui opportunity-detail'" aria-label="候选评估详情" @cancel.prevent="close">
+    <header v-if="!inline" class="candidate-detail-header">
+      <div class="assessment-heading">
+        <h2 ref="heading" :class="{'title-clamped':!titleOpen}">{{ doc.name||item?.title||'候选评估' }}</h2>
+        <div class="assessment-meta">
+          <span v-if="doc.asin||item?.asin">ASIN {{ doc.asin||item?.asin }}</span>
+          <span v-else>候选资料</span>
+          <button v-if="titleClipped" type="button" :aria-expanded="titleOpen" @click="titleOpen=!titleOpen">{{ titleOpen?'收起标题':'展开完整标题' }}</button>
+        </div>
+      </div><div class="brief-navigation"><button v-if="previous||next" :disabled="!previous||busy" @click="emit('move',-1)">上一款</button><button v-if="previous||next" :disabled="!next||busy" @click="emit('move',1)">下一款</button><button aria-label="关闭详情" :disabled="busy" @click="close">×</button></div>
+    </header>
+    <div ref="body" :class="inline?'pick-assessment-body':'candidate-detail-body'">
       <p v-if="error" role="alert" class="data-state--error">{{ error }} <button v-if="!workspace" @click="load">重试</button></p><p v-if="notice" role="status" class="candidate-notice">{{ notice }}</p>
       <p v-if="loading">正在加载评估资料…</p>
-      <div v-else-if="!workspace" class="data-state"><h3>开始简要评估</h3><p>保留原候选信息，填写开发方向和风险初判后即可送审。</p><button v-if="writer" :disabled="busy" class="candidate-primary" @click="initialize">开始完善评估</button></div>
-      <template v-else>
-        <details v-if="tab!=='overview'&&workspace.issues.some(i=>issueTab(i)===tab)&&!['APPROVED','REJECTED'].includes(workspace.state)" class="candidate-issues"><summary>本模块待补充事项（{{ workspace.issues.filter(i=>issueTab(i)===tab).length }}）</summary><ul><li v-for="(issue,index) in workspace.issues.filter(i=>issueTab(i)===tab)" :key="index">{{ issue.replace('commission','佣金率').replace('advertising','广告率').replace('loss','售后损耗率') }}</li></ul></details>
-        <template v-if="tab==='overview'">
-          <section class="candidate-flow-summary"><strong>简要评估 → 审核确认 → 新品开发</strong><p>通过后自动创建关联项目，开发方向、规格与验收要求一并带入。</p></section>
-          <section v-if="!['APPROVED','REJECTED'].includes(workspace.state)" class="candidate-checklist">
-            <template v-if="doc.assessmentMode==='SIMPLE'"><h3>{{ workspace.state==='REVIEW'?'待审核确认':workspace.issues.length?'待补充':'可以提交审核' }}</h3><ul v-if="workspace.issues.length"><li v-for="issue in workspace.issues" :key="issue">{{ issue }}</li></ul><p v-else>{{ workspace.state==='REVIEW'?'评估资料已锁定，审核通过后即可进入新品开发。':'简要评估已完整。评分、成本试算及详细调查可按需补充。' }}</p></template>
-            <template v-else><h3>已有详细评估已保留</h3><p v-if="editable">点击下方“编辑资料”保存简要评估，即可使用简化流程；原评分、成本与调查不会清空。</p><p v-else>原评分、成本与调查完整保留，可在补充资料中查看。</p><details v-if="groupedIssues.length"><summary>查看原评估待办</summary><div class="candidate-check-grid"><button v-for="group in groupedIssues" :key="group.key" @click="tab=group.key"><b>{{ group.title }} <span>{{ group.issues.length }}</span></b><small>{{ group.issues[0] }}</small></button></div></details></template>
-          </section>
-        </template>
-        <template v-if="tab==='market'"><section class="candidate-section"><div class="candidate-section-heading"><h3>亚马逊参考数据</h3><div><button @click="readObservation">读取采集结果</button><button v-if="editable&&doc.asin" :disabled="busy||['QUEUED','RUNNING','PENDING','RETRY'].includes(job)" @click="collect">{{ ['QUEUED','RUNNING','PENDING','RETRY'].includes(job)?'正在采集…':'采集最新数据' }}</button><button v-if="editable&&Object.keys(observation).length" :disabled="busy" @click="adopt">采纳参考数据</button></div></div><p class="candidate-hint">采集结果与人工评估分开保存，核对后采纳。销量未知时填写无数据原因与验证依据。</p><dl class="candidate-facts"><div v-for="(label,key) in {title:'参考标题',price:'参考价格',rating:'星级',ratingCount:'评分数',listedAt:'上架日期'}" :key="key"><dt>{{ label }}</dt><dd>{{ observation[key]??'尚无数据' }}</dd></div></dl><p v-if="job">采集状态：{{ ({QUEUED:'排队中',PENDING:'等待中',RUNNING:'采集中',SUCCEEDED:'已完成',SUCCESS:'已完成',RETRY:'等待自动重试',PARTIAL:'数据不完整',CANCELLED:'已取消',FAILED:'失败，请稍后重试'} as Record<string,string>)[job]??job }}<span v-if="jobReason"> · {{ jobReason }}</span></p></section></template>
-        <section v-if="tab==='cost'" class="candidate-metrics"><article v-for="(label,key) in {profit:'单件贡献 USD',margin:'贡献率',breakEven:'盈亏平衡售价 USD',monthlyProfit:'预计月贡献 USD'}" :key="key"><span>{{ label }}</span><strong>{{ workspace.calculation?.[key]!=null?(key==='margin'?(Number(workspace.calculation[key])*100).toFixed(1)+'%':Number(workspace.calculation[key]).toFixed(2)):'待完善成本' }}</strong></article></section>
-        <section v-if="tab==='risk'&&doc.assessmentMode!=='SIMPLE'" class="candidate-checklist"><div class="candidate-section-heading"><h3>{{ workspace.riskReview.valid?'风险调查已复核':'风险调查待复核' }}</h3><button v-if="editable&&reviewer" :disabled="busy" @click="ask('REVIEW_RISK')">复核风险调查</button></div><p>方案或调查内容发生变化后，需要重新复核。</p><p v-if="workspace.riskReview.actor">{{ workspace.riskReview.actor }} · {{ formatDate(workspace.riskReview.date) }} · {{ workspace.riskReview.reason }}</p></section>
-        <section v-for="section in currentSections" :key="section.key" class="candidate-section"><div class="candidate-section-heading"><h3>{{ section.title }}</h3><div v-if="editable"><button v-if="fields(section).length" :disabled="busy" @click="edit(section,undefined,true)">编辑资料</button><button v-if="section.rows&&section.key!=='criteria'" :disabled="busy" @click="edit(section)">＋ 新增明细</button></div></div><p class="candidate-hint">{{ section.description }}</p><dl v-if="fields(section).length" class="candidate-facts"><div v-for="field in fields(section)" :key="field.key" :class="{'candidate-field-wide':field.type==='textarea'}"><dt>{{ field.label.replace("（0–1）","（%）") }}</dt><dd><a v-if="['sourceUrl','imageUrl'].includes(field.key)&&safeLink(doc[field.key])" :href="safeLink(doc[field.key])" target="_blank" rel="noopener noreferrer">查看链接 ↗</a><template v-else>{{ display(field,doc[field.key]) }}</template></dd></div></dl><div v-if="section.rows" class="candidate-row-table"><table><thead><tr><th v-for="field in tableColumns(section)" :key="field.key">{{ field.label }}</th><th>操作</th></tr></thead><tbody><tr v-for="row in rows(doc,section.rows)" :key="String(row.id)"><td v-for="field in tableColumns(section)" :key="field.key">{{ field.key==='type'?riskNames[String(row[field.key])]??row[field.key]:field.key==='conclusion'?riskLabels[String(row[field.key])]??row[field.key]:display(field,row[field.key]) }}</td><td><button :disabled="busy" @click="edit(section,row)">{{ editable?'编辑':'查看' }}</button><button v-if="editable&&section.key!=='criteria'" :disabled="busy" @click="remove(section,row)">移除</button></td></tr><tr v-if="!rows(doc,section.rows).length"><td :colspan="tableColumns(section).length+1" class="data-state">暂无明细{{ editable?'，点击“新增明细”开始完善。':'。' }}</td></tr></tbody></table></div></section>
-        <section v-if="tab==='evidence'" class="candidate-section"><div class="candidate-section-heading"><h3>附件资料</h3></div><SingleFileUpload v-if="editable" title="评估附件" accept=".pdf,.png,.jpg,.jpeg" :max-mb="5" :disabled="busy" :upload="upload" /><p v-if="!attachments.length" class="candidate-hint">暂无附件，可上传调查报告、样品图片或客户需求证据。</p><div v-for="file in attachments" :key="file.id" class="candidate-file"><button @click="download(file)">{{ file.name }}</button><small>{{ Math.ceil(file.size/1024) }} KB</small></div><p v-if="doc.legacyNotes">历史记录：{{ doc.legacyNotes }}</p></section>
-        <section v-if="tab==='history'" class="candidate-section"><h3>操作记录 <small>{{ history.length }} 条</small></h3><div v-for="entry in historyRows" :key="entry.version" class="candidate-history"><div><b>{{ actionNames[entry.action]??entry.action }}</b><span>{{ entry.actor }} · {{ formatDate(entry.date) }} · 版本 {{ entry.version }}</span></div><p>{{ entry.reason||'—' }}</p><small>状态：{{ stateNames[entry.snapshot.state]??entry.snapshot.state }}</small> <button @click="snapshot=entry.snapshot.document">查看版本资料</button></div><p v-if="!history.length">暂无操作记录</p></section>
+      <div v-else-if="!workspace&&!error" class="data-state"><h3>尚未填写选品资料</h3><p v-if="writer&&!hasDevelopment">可补充选品依据、改款想法与风险信息。</p><button v-if="writer&&!hasDevelopment" :disabled="busy" class="candidate-primary" @click="initialize">填写资料</button></div>
+      <template v-else-if="workspace">
+        <p v-if="['RETRY','PARTIAL','CANCELLED','FAILED'].includes(job)" role="status" class="candidate-notice">
+          {{ ({RETRY:'等待自动重试',PARTIAL:'采集数据不完整',CANCELLED:'采集已取消',FAILED:'采集失败，请稍后重试'} as Record<string,string>)[job] }}
+          <span v-if="jobReason"> · {{ jobReason }}</span>
+        </p>
+        <CandidateBrief ref="brief" :research-evidence="researchEvidence" :market="market" :inline="inline" :workspace="workspace" :editable="editable" :busy="busy" :item="current" :picture-id="pictureId" :file-ids="photoIds" :observation="latestObservation" :loading="['QUEUED','RUNNING','PENDING','RETRY'].includes(job)" @zoom="zoom=true" @dirty="briefDirty=$event" @collect="collect" />
+        <Teleport v-if="inline" :to="toolsTarget || 'body'" :disabled="!toolsTarget">
+          <div class="pick-tools">
+            <button v-if="editable&&briefDirty" type="button" :disabled="busy" class="text-link pick-save" @click="persist">保存修改</button>
+          </div>
+        </Teleport>
       </template>
-    </main>
-    <footer class="ui-dialog-actions candidate-detail-footer"><ListPagination v-if="tab==='history'" :page="historyPage" :page-size="historySize" :total="history.length" @update:page="historyPage=$event" @update:page-size="historySize=$event;historyPage=1" /><template v-else><span>{{ editable?'保存简要评估后提交审核，通过即创建开发项目。':'当前状态只读，评估资料与审核记录已保留。' }}</span><div><button v-if="workspace?.state==='APPROVED'&&!hasDevelopment&&session.canAccess(['development.write'])" :disabled="busy" @click="rebuildDevelopment">创建新版开发草稿</button><RouterLink v-if="workspace?.state==='APPROVED'&&hasDevelopment&&session.canAccess(['development.read'])" :to="`/product-development/${candidateId}?source=candidate`">进入新品开发 ↗</RouterLink><button v-for="a in actions" :key="a" :class="{'candidate-primary':['SUBMIT','APPROVE'].includes(a)}" :disabled="busy" @click="ask(a)">{{ actionLabel(a) }}</button></div></template></footer>
-  </dialog>
-  <AccessDialog v-if="snapshot" title="历史版本资料（只读）" wide @close="snapshot=undefined"><section v-for="section in [quickAssessment,...sections.filter(s=>candidateTabs.some(t=>t.key===s.key)||s.key==='requirements')]" :key="section.title" class="candidate-section"><h3>{{ section.title }}</h3><dl class="candidate-facts"><div v-for="field in fields(section)" :key="field.key"><dt>{{ field.label.replace("（0–1）","（%）") }}</dt><dd>{{ display(field,snapshot[field.key]) }}</dd></div></dl><div v-if="section.rows"><dl v-for="(row,index) in rows(snapshot,section.rows)" :key="index" class="candidate-facts"><div v-for="field in columns(section,snapshot)" :key="field.key"><dt>{{ field.label.replace("（0–1）","（%）") }}</dt><dd>{{ display(field,row[field.key]) }}</dd></div></dl></div></section></AccessDialog>
-  <AccessDialog v-if="editor" :title="editor.title" :busy="busy" :dirty="dirty" wide @close="editor=undefined"><form id="candidate-edit" @submit.prevent="saveEditor"><p v-if="editError" role="alert" class="data-state--error">{{ editError }}</p><CandidateFields :fields="editor.fields" :model="draft" :disabled="!editable||busy" @change="(key,value)=>draft[key]=value" /></form><template #footer><button :disabled="busy" @click="closeEditor">{{ editable?'取消':'关闭' }}</button><button v-if="editable" class="candidate-primary" form="candidate-edit" :disabled="busy||!dirty">{{ busy?'保存中…':'保存' }}</button></template></AccessDialog>
-  <AccessDialog v-if="action" :title="actionLabel(action)??action" :busy="busy||actionUncertain" @close="action=''"><form id="candidate-action" class="access-form" @submit.prevent="runAction"><p v-if="editError" role="alert" class="data-state--error">{{ editError }}</p><p v-if="action==='APPROVE'">确认开发方向与风险初判。通过后锁定评估并生成关联项目，已有开发项目不会重复创建。</p><p v-if="actionUncertain" role="alert">操作结果尚未确认，请先重新读取状态。<button type="button" :disabled="busy" @click="checkAction">核对操作结果</button></p><label>操作说明<textarea v-model="reason" :disabled="busy||actionUncertain" :required="!['START','SUBMIT','WITHDRAW'].includes(action)" rows="3" /></label><label v-if="action==='APPROVE'"><input v-model="selfConfirmed" :disabled="busy||actionUncertain" type="checkbox">若本人提交，确认执行自审并保留审计记录</label></form><template #footer><button :disabled="busy||actionUncertain" @click="action=''">取消</button><button class="candidate-primary" form="candidate-action" :disabled="busy||actionUncertain">{{ busy?'处理中…':'确认'+actionLabel(action) }}</button></template></AccessDialog>
+    </div>
+    <footer v-if="!inline" class="ui-dialog-actions candidate-detail-footer">
+      <span aria-live="polite">{{ referenceOnly?'候选资料只读，修改开发方向请前往选品分析':editable?(briefDirty?'有未保存的修改':notice):'资料只读' }}</span>
+      <button v-if="editable" :disabled="busy||!briefDirty" @click="persist">保存评估</button>
+    </footer>
+  </component>
+  <AccessDialog v-if="zoom" wide title="竞品参考图" @close="zoom=false">
+    <CandidatePicture :id="candidateId" :title="String(doc.name)" :url="safeLink(doc.imageUrl)||safeLink(observation.imageUrl)" :file="pictureId" style="height:min(65vh,670px)" large />
+  </AccessDialog>
 </template>

@@ -51,6 +51,11 @@ class SelectionRepository {
                 .param("asin", normalized).query(Integer.class).single() > 0;
     }
 
+    Optional<String> currentAsinId(String asin) {
+        return jdbc.sql("SELECT id FROM selection_candidate WHERE asin_normalized=:asin AND deleted_at IS NULL FOR UPDATE")
+                .param("asin",asin).query(String.class).optional();
+    }
+
     Optional<CandidateView> findByAsin(String normalized) {
         return jdbc.sql("SELECT * FROM selection_candidate WHERE asin_normalized=:asin").param("asin", normalized)
                 .query(this::mapCandidate).optional();

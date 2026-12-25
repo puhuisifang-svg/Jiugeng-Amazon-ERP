@@ -4,6 +4,7 @@ import { pageTitles } from '@/state/pageTitles'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 
+import OalurNotice from '@/components/oalur/OalurNotice.vue'
 import { appRoutes } from '@/router'
 import { session } from '@/state/session'
 
@@ -336,6 +337,10 @@ onBeforeUnmount(() => {
       tabindex="-1"
     >
       <RouterView />
+      <OalurNotice
+        v-if="session.canAccess(['system.users.manage'])"
+        :key="session.user.value?.id||'admin'"
+      />
     </main>
     <div
       id="workspace-pagination"

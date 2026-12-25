@@ -1,4 +1,5 @@
 import { customersApi } from '@/api/customers'
+import { session } from '@/state/session'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -70,11 +71,11 @@ describe('ProductsView', () => {
     expect(wrapper.find('.product-parent-row').exists()).toBe(true)
     wrapper.unmount()
   })
-  it('shows only details and more in the parent action column', async () => {
+  it('keeps parent actions in the fixed header and deletion inside the menu', async () => {
     const wrapper = mount(ProductsView, { global: { stubs: { RouterLink, Teleport: true } } })
     await flushPromises()
-    const cell = wrapper.get('.product-parent-row .sticky-action')
-    expect(cell.get('button.row-detail-link').text()).toBe('详情')
+    const cell = wrapper.get('.product-parent-actions')
+    expect(cell.get('button.row-detail-link').text()).toBe('父体详情')
     expect(cell.text()).not.toContain('展开子体')
     expect(cell.get('.row-more-actions__menu').isVisible()).toBe(false)
     await cell.get('.row-more-actions__trigger').trigger('click'); await flushPromises()
@@ -85,7 +86,7 @@ describe('ProductsView', () => {
   it('opens parent details in a dialog and keeps the list when closing', async () => {
     const wrapper = mount(ProductsView, { global: { stubs: { RouterLink, Teleport: true } } })
     await flushPromises()
-    await wrapper.get('.product-parent-row .row-detail-link').trigger('click'); await flushPromises()
+    await wrapper.get('.product-parent-actions .row-detail-link').trigger('click'); await flushPromises()
     expect(wrapper.get('dialog[aria-label="产品详情"]').text()).toContain('SKU 概览')
     await wrapper.get('dialog[aria-label="产品详情"] button[aria-label="关闭"]').trigger('click')
     expect(wrapper.find('dialog[aria-label="产品详情"]').exists()).toBe(false)
@@ -122,7 +123,7 @@ describe('ProductsView', () => {
     expect(wrapper.find('[aria-label="标准款图片预览"]').exists()).toBe(false)
   })
   beforeEach(() => {
-  vi.spyOn(customersApi, 'productLinks').mockResolvedValue({ items: [], totalCount: 0, links: [] })
+    vi.spyOn(customersApi, 'productLinks').mockReset().mockResolvedValue({ items: [], totalCount: 0, links: [] })
     localStorage.clear(); sessionStorage.clear()
     URL.createObjectURL = vi.fn(() => 'blob:synthetic-controlled'); URL.revokeObjectURL = vi.fn()
     vi.mocked(catalogApi.externalImageBlob).mockClear()
@@ -202,7 +203,7 @@ describe('ProductsView', () => {
     expect(wrapper.get('.product-management-filters').text()).toContain('库存')
     expect(wrapper.get('.material-toolbar').text()).toContain('新增产品')
     expect(wrapper.get('.material-toolbar').text()).toContain('列设置')
-    expect(wrapper.find('.product-child-row').exists()).toBe(false)
+    expect(wrapper.find('.product-child-row').exists()).toBe(true)
     await wrapper.get('.parent-toggle').trigger('click')
     await flushPromises()
     const row = wrapper.get('.product-child-row')
@@ -318,7 +319,8 @@ describe('ProductsView', () => {
     const wrapper = mount(ProductsView, { global: { stubs: { RouterLink } } })
     await flushPromises()
     await wrapper.get('.product-management-filters input[type="search"]').setValue('SKU-1')
-    await vi.waitFor(() => expect(wrapper.get('.product-child-row').text()).toContain('标准款'))
+    await vi.waitFor(() => expect(productManagementApi.page).toHaveBeenCalledWith(expect.objectContaining({ q: 'SKU-1' })))
+    expect(wrapper.get('.product-child-row').text()).toContain('标准款')
     vi.mocked(productManagementApi.page).mockResolvedValueOnce(pageOf([]))
     await wrapper.get('.product-management-filters input[type="search"]').setValue('missing')
     await vi.waitFor(() => expect(wrapper.text()).toContain('没有符合条件的产品'))
@@ -389,7 +391,7 @@ describe('ProductsView', () => {
 
   it('shows complete parent inventory while counting only matching children', async () => {
     const sibling = { ...product.variants[0]!, id: 'v2', skuCode: 'SKU-2', variantName: '另一子体' }
-    const response = pageOf([{ ...product, variants: [product.variants[0]!, sibling] }])
+    const response = pageOf([{ ...product, skuCount: 2, variants: [product.variants[0]!, sibling] }])
     response.matchingVariantIds = ['v1']; response.matchingSkuCount = 1
     response.balances = [{ variantId: 'v1', quantity: 3, updatedAt: '' }, { variantId: 'v2', quantity: 7, updatedAt: '' }]
     vi.mocked(productManagementApi.page).mockResolvedValueOnce(response)
@@ -399,6 +401,102 @@ describe('ProductsView', () => {
     await wrapper.get('.parent-toggle').trigger('click')
     expect(wrapper.findAll('.product-child-row')).toHaveLength(1)
     expect(wrapper.get('.product-child-row .product-stock-link').text()).toBe('3')
+    await wrapper.findAll('button').find(b => b.text() === '查看同组全部')!.trigger('click')
+    expect(wrapper.findAll('.product-child-row')).toHaveLength(2)
+    expect(wrapper.get('.is-context input[type=checkbox]').attributes('disabled')).toBeDefined()
+    await wrapper.get('[aria-label="全选本页"]').setValue(true)
+    expect(wrapper.text()).toContain('已选 1 个 SKU')
+    expect(wrapper.findAll('.product-child-row.is-selected')).toHaveLength(1)
+    await wrapper.findAll('button').find(b => b.text() === '只看匹配')!.trigger('click')
+    expect(wrapper.findAll('.product-child-row')).toHaveLength(1)
+  })
+
+  it('keeps selections across parents and restores both offsets after clearing search and remounting', async () => {
+    const second = { ...product, id: 'p2', productName: '第二组', variants: [{ ...product.variants[0]!, id: 'v2', variantName: '加厚款' }] }
+    vi.mocked(productManagementApi.page).mockImplementation(async query => pageOf(query.q ? [product] : [product, second]))
+    const open = () => mount(ProductsView, { global: { stubs: { RouterLink } } })
+    const wrapper = open()
+    await flushPromises()
+    await wrapper.get('[aria-label="选择 标准款"]').setValue(true)
+    await wrapper.get('.parent-toggle').trigger('keydown', { key: 'ArrowDown' })
+    await flushPromises()
+    expect(wrapper.get('.product-context h2').text()).toBe('第二组')
+    await wrapper.get('[aria-label="选择 加厚款"]').setValue(true)
+    expect(wrapper.text()).toContain('已选 2 个 SKU')
+    expect(wrapper.findAll('.product-parent-row.is-selected')).toHaveLength(2)
+    const left = '.product-parent-list', right = '.sku-table-panel .table-viewport'
+    wrapper.get(left).element.scrollTop = 85
+    wrapper.get(right).element.scrollTop = 211
+    const input = wrapper.get('input[type="search"]')
+    for (const query of ['标准', '']) {
+      await input.setValue(query)
+      await wrapper.get('form.product-management-filters').trigger('submit')
+      await flushPromises()
+      expect(wrapper.get('.product-context h2').text()).toBe(query ? product.productName : second.productName)
+      expect(wrapper.get(right).element.scrollTop).toBe(query ? 0 : 211)
+    }
+    wrapper.unmount()
+    const restored = open()
+    await flushPromises()
+    expect(restored.get('.product-context h2').text()).toBe(second.productName)
+    expect(restored.get(left).element.scrollTop).toBe(85)
+    expect(restored.get(right).element.scrollTop).toBe(211)
+  })
+
+  it('allows retry after a customer count failure and opens the correct SKU customer tab', async () => {
+    vi.mocked(customersApi.productLinks).mockRejectedValueOnce(new Error('unavailable')).mockResolvedValueOnce({
+      items: [], totalCount: 0, links: [{ customerId: 'customer-test', variantId: 'v1', status: 'ACTIVE' }],
+    })
+    const wrapper = mount(ProductsView, { global: { stubs: { RouterLink } } })
+    await vi.waitFor(() => expect(wrapper.find('[aria-label="关联客户加载失败，重试"]').exists()).toBe(true))
+    await wrapper.get('[aria-label="关联客户加载失败，重试"]').trigger('click')
+    const customer = '[aria-label="查看标准款的关联客户"]'
+    await vi.waitFor(() => expect(wrapper.get(customer).text()).toBe('1 家'))
+    await wrapper.get(customer).trigger('click')
+    await flushPromises()
+    expect(wrapper.getComponent(ProductForm).props()).toMatchObject({ focusField: 'customers', focusVariantId: 'v1' })
+    expect(wrapper.find('[data-product-field="customers"]').exists()).toBe(true)
+  })
+
+  it('navigates sibling details and confirms unsaved changes before switching the editor', async () => {
+    const sibling = { ...product.variants[0]!, id: 'v2', variantName: '加厚款' }
+    const group = { ...product, skuCount: 2, variants: [product.variants[0]!, sibling] }
+    vi.mocked(productManagementApi.page).mockResolvedValueOnce(pageOf([group]))
+    vi.mocked(domainApi.product).mockResolvedValueOnce(group).mockResolvedValueOnce(group)
+    const wrapper = mount(ProductsView, { global: { stubs: { RouterLink } } })
+    await flushPromises()
+    await wrapper.get('.sku-code-button').trigger('click')
+    const next = '[aria-label="下一个子体"]'
+    await wrapper.get(next).trigger('click')
+    expect(wrapper.get('.sku-detail-header h2').text()).toBe('加厚款')
+    expect(wrapper.get(next).attributes('disabled')).toBeDefined()
+    await wrapper.get('.sku-detail-dialog .operation-dialog__close').trigger('click')
+    await wrapper.get('.child-edit').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-product-field="weight"]').setValue('250')
+    await wrapper.get(next).trigger('click')
+    expect(wrapper.get('.unsaved-discard').text()).toBe('放弃并切换')
+    await wrapper.get('.unsaved-keep').trigger('click')
+    expect(wrapper.getComponent(ProductForm).props('focusVariantId')).toBe('v1')
+    expect((wrapper.get('[data-product-field="weight"]').element as HTMLInputElement).value).toBe('250')
+    await wrapper.get(next).trigger('click')
+    await wrapper.get('.unsaved-discard').trigger('click')
+    await flushPromises()
+    expect(wrapper.getComponent(ProductForm).props('focusVariantId')).toBe('v2')
+    expect(productManagementApi.updateSku).not.toHaveBeenCalled()
+  })
+
+  it('enforces permissions even when customer counts were previously enabled', async () => {
+    const access = vi.spyOn(session, 'canAccess').mockImplementation((keys = []) => keys.every(key => key === 'products.read'))
+    try {
+      localStorage.setItem('jiugeng.product-management.columns.v2.user-1', JSON.stringify(['sku', 'customers', 'supplier', 'stock']))
+      const wrapper = mount(ProductsView, { global: { stubs: { RouterLink } } })
+      await flushPromises()
+      expect(wrapper.find('.product-column--customers, .product-column--supplier, .product-stock-link, .child-edit, .add-child').exists()).toBe(false)
+      expect(wrapper.get('.product-child-row').text()).toContain('标准款')
+      await new Promise(resolve => setTimeout(resolve, 150))
+      expect(customersApi.productLinks).not.toHaveBeenCalled()
+    } finally { access.mockRestore() }
   })
 
   it('restores page size and filters without resetting the saved page', async () => {
@@ -408,7 +506,7 @@ describe('ProductsView', () => {
     await flushPromises()
     expect(productManagementApi.page).toHaveBeenCalledTimes(1)
     expect(productManagementApi.page).toHaveBeenCalledWith(expect.objectContaining({ q: '合成', page: 2, size: 50 }))
-    expect(wrapper.find('.product-child-row').exists()).toBe(false)
+    expect(wrapper.find('.product-child-row').exists()).toBe(true)
   })
 
   it('sends keyword, status and inventory filters to the paginated API', async () => {
@@ -482,6 +580,16 @@ it('opens stock directly from its value without submitting an inventory change',
     expect(wrapper.get('.filter-count').text()).toBe('1')
     await wrapper.get('[aria-label="移除筛选：资料缺项：缺重量"]').trigger('click')
     await vi.waitFor(() => expect(productManagementApi.page).toHaveBeenLastCalledWith(expect.objectContaining({ productStatus: 'ACTIVE', missing: '' })))
+  })
+  it('links missing auxiliary materials to this SKU and opens its materials tab', async () => {
+    const wrapper = mount(ProductsView, { global: { stubs: { RouterLink } } }); await flushPromises()
+    const missing = wrapper.get('.product-missing')
+    expect(missing.get('summary').text()).toContain('待补 4 项')
+    await missing.findAll('button').find(button => button.text().startsWith('补充辅料'))!.trigger('click')
+    await flushPromises()
+    expect(wrapper.getComponent(ProductForm).props()).toMatchObject({ focusVariantId: 'v1', focusField: 'material' })
+    expect(wrapper.get('[data-product-field="material"]').isVisible()).toBe(true)
+    wrapper.unmount()
   })
   it('opens the missing-weight editor at the target child', async () => {
     const wrapper = mount(ProductsView, { global: { stubs: { RouterLink } } }); await flushPromises()

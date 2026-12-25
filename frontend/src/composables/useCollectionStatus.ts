@@ -29,6 +29,8 @@ export function useCollectionStatus(
   }
   function label(id: string) {
     const current = state(id)
+    if (kind === 'STORE' && current?.status === 'PARTIAL' && current.reason?.startsWith('鸥鹭补查匹配')) return '鸥鹭补查'
+    if (kind === 'STORE' && current?.status === 'SUCCEEDED' && /^鸥鹭补充 (?:[1-9]|0 件，另匹配同店 [1-9])/.test(current.reason ?? '')) return '已更新 · 鸥鹭补充'
     if (current?.status === 'FAILED' && (current.reason?.includes('今日采集额度') || current.reason?.includes('今日采集预算'))) return '今日预算已预留完'
     if (current?.status === 'RETRY' && current.reason?.includes('Apify')) return '采集中…'
     return labels[current?.status ?? ''] ?? '等待首次采集'

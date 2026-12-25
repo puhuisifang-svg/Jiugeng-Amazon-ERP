@@ -2,7 +2,7 @@
 import { ref, watch } from 'vue'
 import AuthenticatedCatalogImage from './AuthenticatedCatalogImage.vue'
 import ImagePreviewDialog from './ImagePreviewDialog.vue'
-const props = withDefaults(defineProps<{ images: string[]; alt?: string; expanded?: boolean }>(), { alt: '商品图片', expanded: false })
+const props = withDefaults(defineProps<{ images: string[]; fallbackUrl?: string | undefined; alt?: string; expanded?: boolean }>(), { alt: '商品图片', expanded: false, fallbackUrl: undefined })
 const active = ref<number | null>(null)
 watch(() => props.images.join('\n'), () => { active.value = null })
 function move(delta: number) {
@@ -29,6 +29,7 @@ function open(index: number, event: MouseEvent) {
       >
         <AuthenticatedCatalogImage
           :image-url="url"
+          :fallback-url="index===0?fallbackUrl:undefined"
           :alt="`${alt} ${index + 1}`"
         />
         <span
@@ -51,6 +52,7 @@ function open(index: number, event: MouseEvent) {
         :key="images[active]!"
         variant="original"
         :image-url="images[active]"
+        :fallback-url="active===0?fallbackUrl:undefined"
         :alt="`${alt} ${active + 1}`"
       />
       <template

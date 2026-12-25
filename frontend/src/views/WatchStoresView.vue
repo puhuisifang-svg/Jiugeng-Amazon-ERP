@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { beijingDateTime } from '@/utils/dateTime'
+import { beijingDateTime, beijingDate } from '@/utils/dateTime'
 
 
 import { vSingleSelect } from '@/directives/singleSelect'
@@ -21,6 +21,7 @@ import SuccessToast from '@/components/SuccessToast.vue'
 import SyntheticNotice from '@/components/SyntheticNotice.vue'
 import UnsavedChangesDialog from '@/components/UnsavedChangesDialog.vue'
 import '@/styles/monitoringWorkbench.css'
+import '@/styles/watchDiscovery.css'
 const formal = runtimeConfig.authMode === 'password'
 const writable = computed(() => session.canAccess(['watch.write']))
 const items = shallowRef<WatchStoreDto[]>([]), selectedStore = ref<WatchStoreDto>()
@@ -44,15 +45,30 @@ const searchIndex = computed(() => new Map(items.value.map(s => [s.id, {
  text: [s.storeName, s.storeKey, s.owner, s.remark].join(' ').toLowerCase(),
  created: Date.parse(s.createdAt ?? ''),
 }])))
-const filtered = computed(() => items.value.filter(s => (!status.value || s.status === status.value)
+const matching = computed(() => items.value.filter(s => (!status.value || s.status === status.value)
  && (!owner.value || s.owner === owner.value) && (!appliedQuery.value || searchIndex.value.get(s.id)!.text.includes(appliedQuery.value))))
-type StoreSort = 'today' | 'createdAt'
+type StoreSort = 'today' | 'novel' | 'createdAt'
+const scope = ref<'all'|'today'|'novel'>('all')
+const groups = computed(() => {
+ const all = matching.value
+ return { all, today: all.filter(s=>newCount(s.id)>0), novel: all.filter(s=>novelCount(s.id)>0) }
+})
+const filtered = computed(() => groups.value[scope.value])
+function chooseScope(key:typeof scope.value) {
+ scope.value=key
+ sortKey.value=key==='all'?'createdAt':key
+ sortDirection.value='descending'
+ page.value=1
+ selected.value=[]
+}
+function sortValue(s:WatchStoreDto) {
+ return sortKey.value==='today' ? newCount(s.id) : sortKey.value==='novel' ? novelCount(s.id) : searchIndex.value.get(s.id)!.created
+}
 const sortKey = ref<StoreSort>('createdAt'), sortDirection = ref<'ascending' | 'descending'>('descending')
 const sorted = computed(() => {
  if (!sortKey.value) return filtered.value
  return [...filtered.value].sort((a,b) => {
-  const left=sortKey.value==='today'?newCount(a.id):searchIndex.value.get(a.id)!.created
-  const right=sortKey.value==='today'?newCount(b.id):searchIndex.value.get(b.id)!.created
+  const left=sortValue(a), right=sortValue(b)
   if(!Number.isFinite(left)||!Number.isFinite(right))return Number.isFinite(left)?-1:Number.isFinite(right)?1:a.id.localeCompare(b.id)
   return (left-right)*(sortDirection.value==='ascending'?1:-1)||a.id.localeCompare(b.id)
  })
@@ -62,7 +78,8 @@ function sortIcon(key:StoreSort){return sortKey.value===key?(sortDirection.value
 const visible = computed(() => sorted.value.slice((page.value-1)*pageSize.value,page.value*pageSize.value))
 const collection = useCollectionStatus('STORE', () => { void load() }, (id, result) => {
  const name=items.value.find(item=>item.id===id)?.storeName??'店铺'
- if(result.status==='SUCCEEDED')success.value=`${name}：更新完成`
+ if(result.status==='PARTIAL'&&result.reason?.startsWith('鸥鹭补查匹配'))success.value=name+' · '+result.reason
+ else if(result.status==='SUCCEEDED')success.value=`${name}：更新完成`
  else error.value=`${name}：${result.status==='PARTIAL'?'部分更新':result.status==='CANCELLED'?'更新已取消':'更新失败'}${result.reason?'，'+result.reason:''}`
 }, () => [...visible.value.map(s => s.id), ...selected.value])
 const addDialog = ref<HTMLDialogElement>(), addOpen = ref(false), urls = ref(''), storeName = ref(''), addOwner = ref(''), saving = ref(false), addError = ref(''), unsaved = ref(false)
@@ -70,11 +87,30 @@ const addNotice=ref('')
 const initialTab=ref('online')
 interface TodayCounts { storeId: string; listed: number; novel: number }
 const counts = shallowRef(new Map<string, TodayCounts>())
-const countsError = ref(''), countsReady = ref(!formal)
+const countsError = ref(''), countsReady = ref(false), countsDay = ref('')
+function storeState(s:WatchStoreDto) {
+ if (s.status!=='ACTIVE') return '已暂停'
+ if (collection.state(s.id)?.status||collection.pending(s.id)) return collection.label(s.id)
+ if (s.lastRunStatus==='FAILED'||s.lastIntegrityStatus==='FAILED') return '上次采集失败'
+ if (s.lastIntegrityStatus==='INCOMPLETE') return '上次采集不完整'
+ return s.lastRunStatus==='SUCCEEDED' ? '上次采集成功' : s.lastRunAt ? '已有记录' : '等待首次采集'
+}
+function storeWarning(s:WatchStoreDto) {
+ const job = collection.state(s.id)
+ return s.status==='ACTIVE' && (job?.status ? ['FAILED','PARTIAL','RETRY','UNKNOWN'].includes(job.status??'') :
+  s.lastRunStatus==='FAILED'||['FAILED','INCOMPLETE'].includes(s.lastIntegrityStatus??''))
+}
+watch(filtered, list=>{
+ page.value=Math.min(page.value,Math.max(1,Math.ceil(list.length/pageSize.value)))
+ const ids = new Set(list.map(s=>s.id))
+ if(selected.value.some(id=>!ids.has(id)))selected.value=selected.value.filter(id=>ids.has(id))
+})
 let listSerial = 0, countsSerial = 0, summaryTimer: ReturnType<typeof setInterval> | undefined
 async function loadCounts() {
  if (!formal || document.hidden) return
  const serial = ++countsSerial
+ const day = beijingDate()
+ if (countsDay.value && countsDay.value !== day) { countsReady.value=false; counts.value=new Map(); chooseScope('all') }
  try {
   const rows = await apiRequest<TodayCounts[]>('/v1/watch/today')
   if (serial !== countsSerial) return
@@ -82,6 +118,7 @@ async function loadCounts() {
   if (rows.length !== previous.size || rows.some(r => previous.get(r.storeId)?.listed !== r.listed || previous.get(r.storeId)?.novel !== r.novel)) {
    counts.value = new Map(rows.map(r => [r.storeId, r]))
   }
+  countsDay.value = day
   countsReady.value = true
   countsError.value = ''
  } catch {
@@ -94,7 +131,7 @@ watch([appliedQuery,status,owner,pageSize],()=>{page.value=1;selected.value=[]})
 function time(value?: string) { return value ? beijingDateTime(value) : '—' }
 function newCount(id: string) { return counts.value.get(id)?.listed ?? 0 }
 function novelCount(id: string) { return counts.value.get(id)?.novel ?? 0 }
-function showDetail(item:WatchStoreDto,todayOnly=false,novelty=false){initialTab.value=novelty?'novelty':todayOnly?'new':'online';selectedStore.value=item}
+function showDetail(item:WatchStoreDto,todayOnly=false,novelty=false){initialTab.value=novelty?'novelty':todayOnly?'new':'recent';selectedStore.value=item}
 function closeDetail() { selectedStore.value = undefined; void loadCounts() }
 let remarkAnchor:HTMLElement|undefined
 const {position:remarkPosition,reposition:positionRemark}=useAnchoredPopover(remarkDialog,()=>remarkAnchor)
@@ -116,7 +153,7 @@ async function load() {
 }
 async function toggle(item: WatchStoreDto) {
  busyId.value=item.id;error.value=''
- try { await apiRequest(`/v1/watch/stores/${item.id}`,{method:'PUT',body:JSON.stringify({name:item.storeName,owner:item.owner??'',remark:item.remark??'',enabled:item.status!=='ACTIVE',version:item.version})}); if(item.status!=='ACTIVE')await collection.collect(item.id);await load() }
+ try { await apiRequest(`/v1/watch/stores/${item.id}`,{method:'PUT',body:JSON.stringify({name:item.storeName,owner:item.owner??'',remark:item.remark??'',enabled:item.status!=='ACTIVE',version:item.version})}); if(item.status!=='ACTIVE'&&session.canAccess(['watch.collect']))await collection.collect(item.id);await load() }
  catch(e){error.value=e instanceof Error?e.message:'更新失败，请刷新后重试'}finally{busyId.value=''}
 }
 async function showAdd() {success.value='';addNotice.value='';addError.value='';urls.value='';storeName.value='';addOwner.value=session.user.value?.displayName??'';addOpen.value=true;await nextTick();addDialog.value?.showModal()}
@@ -141,7 +178,7 @@ async function createStore(){
   if(!store.owner&&addOwner.value){
    try{
     store=await apiRequest<WatchStoreDto>(`/v1/watch/stores/${store.id}`,{method:'PUT',body:JSON.stringify({name:store.storeName,owner:addOwner.value,remark:store.remark??'',enabled:store.status==='ACTIVE',version:store.version})})
-    if(store.status==='ACTIVE')await apiRequest(`/v1/watch/stores/${store.id}/collect`,{method:'POST'})
+    if(store.status==='ACTIVE'&&session.canAccess(['watch.collect']))await apiRequest(`/v1/watch/stores/${store.id}/collect`,{method:'POST'})
    }catch(e){warnings.push(`${store.storeName}已保存，${e instanceof Error?e.message:'监控人设置或采集排队失败'}，请在列表检查监控人并点击“更新所选”。`)}
   }
   items.value=[store,...items.value.filter(item=>item.id!==store.id)]
@@ -157,7 +194,7 @@ async function createStore(){
  if(count) void load()
 }
 async function refreshSelected(){
- if(!writable.value||!selected.value.length||busyId.value)return
+ if(!writable.value||!session.canAccess(['watch.collect'])||!selected.value.length||busyId.value)return
  busyId.value='refresh-selected';error.value='';success.value='';let count=0;let skipped=0;const failed:string[]=[]
  try{for(const item of items.value.filter(s=>selected.value.includes(s.id))){
   if(item.status!=='ACTIVE'||collection.pending(item.id)){skipped++;continue}
@@ -189,16 +226,25 @@ onBeforeUnmount(() => {
 })
 </script>
 <template>
-  <section class="page-stack monitor-workbench">
+  <section class="page-stack monitor-workbench watch-desk">
     <SyntheticNotice v-if="!formal" />
     <form
       class="panel mw-filters"
       @submit.prevent="applyQuery"
     >
-      <label>站点<select
-        v-single-select
-        disabled
-      ><option>美国</option></select></label>
+      <div class="watch-search">
+        <input
+          v-model="query"
+          aria-label="搜索店铺"
+          placeholder="店铺名称、标识或备注"
+        >
+        <button
+          type="submit"
+          class="mw-primary"
+        >
+          搜索
+        </button>
+      </div>
       <label>监控人<select
         v-model="owner"
         v-single-select
@@ -210,14 +256,11 @@ onBeforeUnmount(() => {
         v-model="status"
         v-single-select
       ><option value="">全部状态</option><option value="ACTIVE">监控中</option><option value="DISABLED">已暂停</option></select></label>
-      <label>店铺名称<input
-        v-model="query"
-        placeholder="店铺名称、标识或备注"
-      ></label>
+      <span class="watch-market">美国站</span>
       <button
         type="button"
         class="filter-reset-button"
-        @click="query='';owner='';status=''"
+        @click="query='';owner='';status='';chooseScope('all')"
       >
         重置
       </button>
@@ -231,14 +274,41 @@ onBeforeUnmount(() => {
       {{ error||collection.error.value||countsError }}
     </p>
     <div class="panel mw-table-panel">
-      <div class="mw-toolbar">
-        <button
-          v-if="writable&&formal"
-          class="mw-primary"
-          @click="showAdd"
+      <div class="mw-toolbar watch-toolbar">
+        <div
+          v-if="formal"
+          class="watch-scopes"
+          role="group"
+          aria-label="按今日发现筛选店铺"
         >
-          ＋ 添加店铺
-        </button>
+          <button
+            :aria-pressed="scope==='all'"
+            @click="chooseScope('all')"
+          >
+            全部店铺 <b>{{ matching.length }}</b>
+          </button>
+          <button
+            :aria-pressed="scope==='novel'"
+            :disabled="!countsReady"
+            @click="chooseScope('novel')"
+          >
+            今日有新品 <b>{{ countsReady?groups.novel.length:'—' }}</b>
+          </button>
+          <button
+            :aria-pressed="scope==='today'"
+            :disabled="!countsReady"
+            @click="chooseScope('today')"
+          >
+            今日有上架 <b>{{ countsReady?groups.today.length:'—' }}</b>
+          </button>
+        </div>
+        <span
+          class="watch-status"
+          :title="collection.enabled.value?'按计划更新，缺项由鸥鹭补查':'店铺采集未启用，仅展示已有记录和鸥鹭缓存'"
+        >
+          {{ selected.length?'已选 '+selected.length+' 家':'监控中 '+items.filter(s=>s.status==='ACTIVE').length+' 家' }}
+          <span v-if="!collection.enabled.value"> · 采集未启用</span><span v-if="countsReady&&countsError"> · 上次统计</span>
+        </span>
         <button
           v-if="writable&&formal"
           :disabled="!assignableStores.length||!!busyId||loading"
@@ -248,17 +318,23 @@ onBeforeUnmount(() => {
         </button>
         <button
           v-if="(formal) && session.canAccess(['watch.collect'])"
-          :disabled="!writable||!selected.length||!!busyId"
+          :disabled="!writable||!selected.length||!!busyId||!collection.enabled.value"
           :class="{'mw-selected-update':selected.length>0}"
           aria-label="更新所选店铺"
           @click="refreshSelected"
         >
           更新所选<span v-if="selected.length">（{{ selected.length }}）</span>
         </button>
-        <span class="mw-note">监控店铺 {{ items.filter(s=>s.status==='ACTIVE').length }} · 按计划更新</span>
+        <button
+          v-if="writable&&formal"
+          class="mw-primary"
+          @click="showAdd"
+        >
+          ＋ 添加店铺
+        </button>
       </div>
       <TableViewport>
-        <table class="mw-table ui-action-table">
+        <table class="mw-table ui-action-table watch-stores">
           <thead>
             <tr>
               <th>
@@ -268,7 +344,7 @@ onBeforeUnmount(() => {
                   :checked="!!visible.length&&visible.every(s=>selected.includes(s.id))"
                   @change="selected=($event.target as HTMLInputElement).checked?visible.map(s=>s.id):[]"
                 >
-              </th><th>监控</th><th>店铺名称</th><th>站点</th><th
+              </th><th>监控</th><th>店铺 / 监控人</th><th
                 :aria-sort="sortKey==='today'?sortDirection:'none'"
                 title="今日首次在该店铺监测到的商品，不代表实际首次上架日期"
               >
@@ -278,10 +354,19 @@ onBeforeUnmount(() => {
                   @click="sortBy('today')"
                 >
                   今日上架 <span aria-hidden="true">{{ sortIcon('today') }}</span>
-                </button> ⓘ
-              </th><th title="今日首次发现且符合新品条件的商品；统一日期窗口60天，包含疑似新品和人工确认">
-                今日新品 ⓘ
-              </th><th>状态</th><th :aria-sort="sortKey==='createdAt'?sortDirection:'none'">
+                </button>
+              </th><th
+                :aria-sort="sortKey==='novel'?sortDirection:'none'"
+                title="按首次发现日统计，含疑似新品和人工确认，窗口 60 天"
+              >
+                <button
+                  class="sort-button"
+                  aria-label="按今日新品排序"
+                  @click="sortBy('novel')"
+                >
+                  今日新品 <span aria-hidden="true">{{ sortIcon('novel') }}</span>
+                </button>
+              </th><th>采集 / 最近运行</th><th :aria-sort="sortKey==='createdAt'?sortDirection:'none'">
                 <button
                   class="sort-button"
                   aria-label="按开始监控时间排序"
@@ -289,13 +374,14 @@ onBeforeUnmount(() => {
                 >
                   开始监控时间 <span aria-hidden="true">{{ sortIcon('createdAt') }}</span>
                 </button>
-              </th><th>更新时间</th><th>备注</th><th>监控人</th><th>操作</th>
+              </th><th>备注</th><th>操作</th>
             </tr>
           </thead>
           <tbody>
             <tr
               v-for="item in visible"
               :key="item.id"
+              :class="{'watch-checked':selected.includes(item.id)}"
             >
               <td>
                 <input
@@ -325,11 +411,13 @@ onBeforeUnmount(() => {
                   :aria-label="`${item.storeName}（打开亚马逊店铺）`"
                 >
                   {{ item.storeName }}
-                </a><span v-else>{{ item.storeName }}</span><small>{{ item.storeKey }}</small>
+                </a><span v-else>{{ item.storeName }}</span><small>{{ item.storeKey }} · {{ item.owner||'未分配' }}</small>
               </td>
-              <td>美国</td><td>
+              <td>
                 <button
                   class="mw-link mw-count-link"
+                  :disabled="!formal"
+                  :class="{'has-count':countsReady&&newCount(item.id)}"
                   :aria-label="`${item.storeName} 今日上架 ${countsReady ? newCount(item.id) : '待更新'}`"
                   @click="showDetail(item,true)"
                 >
@@ -338,6 +426,8 @@ onBeforeUnmount(() => {
               </td><td>
                 <button
                   class="mw-link mw-count-link"
+                  :disabled="!formal"
+                  :class="{'has-count novel':countsReady&&novelCount(item.id)}"
                   :aria-label="`${item.storeName} 今日新品 ${countsReady ? novelCount(item.id) : '待更新'}`"
                   @click="showDetail(item,true,true)"
                 >
@@ -347,11 +437,15 @@ onBeforeUnmount(() => {
               <td>
                 <span
                   class="mw-status"
-                  :class="{good:item.status==='ACTIVE',warn:['FAILED','PARTIAL'].includes(collection.state(item.id)?.status??'')}"
-                  :title="collection.state(item.id)?.reason??''"
-                >{{ item.status!=='ACTIVE'?'已暂停':collection.label(item.id) }}</span>
+                  :class="{good:item.status==='ACTIVE'&&!storeWarning(item),warn:storeWarning(item)}"
+                  :title="collection.state(item.id)?.reason||item.lastReasonCode||''"
+                >{{ storeState(item) }}</span>
+                <small :title="time(item.lastRunAt)">{{ item.lastRunAt?time(item.lastRunAt).slice(0,16):'—' }}</small>
               </td>
-              <td>{{ time(item.createdAt) }}</td><td>{{ time(item.lastRunAt) }}</td><td :title="item.remark">
+              <td :title="time(item.createdAt)">
+                {{ time(item.createdAt).slice(0,10) }}<small>{{ time(item.createdAt).slice(11) }}</small>
+              </td>
+              <td :title="item.remark">
                 {{ item.remark ? item.remark.slice(0,30) : '—' }}<button
                   v-if="writable&&formal"
                   class="mw-link mw-remark-edit"
@@ -361,7 +455,7 @@ onBeforeUnmount(() => {
                 >
                   <MonitoringPencil />
                 </button>
-              </td><td>{{ item.owner||'未分配' }}</td>
+              </td>
               <td>
                 <button
                   class="mw-link"
@@ -380,10 +474,18 @@ onBeforeUnmount(() => {
             </tr>
             <tr v-if="!visible.length">
               <td
-                colspan="12"
+                colspan="9"
                 class="mw-empty"
               >
-                <strong>{{ loading?'正在加载店铺…':'暂无监控店铺' }}</strong>添加对标店铺，自动发现新商品。
+                <strong>{{ loading?'正在加载店铺…':items.length?'没有符合条件的店铺':'暂无监控店铺' }}</strong>
+                <button
+                  v-if="!loading&&items.length"
+                  class="mw-link"
+                  @click="query='';owner='';status='';chooseScope('all')"
+                >
+                  清除筛选
+                </button>
+                <span v-else-if="!loading&&writable">添加对标店铺，自动发现新商品。</span>
               </td>
             </tr>
           </tbody>
@@ -466,7 +568,7 @@ onBeforeUnmount(() => {
           maxlength="200"
           :disabled="saving"
         ></label>
-        <p>支持含 seller= 或 me= 的亚马逊美国站店铺地址。首次采集建立商品清单，后续新发现的商品进入上架记录。</p>
+        <p>支持含 seller= 或 me= 的亚马逊美国站店铺地址。首次采集建立清单，后续新发现的商品进入上架记录。启用 Apify 后优先使用，缺项或失败时会用鸥鹭补查，可能消耗额度。</p>
         <p
           v-if="addNotice"
           class="watch-add-notice"

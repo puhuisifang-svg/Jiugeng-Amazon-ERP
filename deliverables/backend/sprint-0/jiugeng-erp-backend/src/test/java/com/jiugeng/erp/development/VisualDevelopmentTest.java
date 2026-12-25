@@ -25,6 +25,33 @@ class VisualDevelopmentTest {
  JsonNode getProject(String id)throws Exception{return json.readTree(mvc.perform(get(BASE+"/"+id).header("Authorization",token)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString());}
  ObjectNode command(String id,String action,ObjectNode data)throws Exception{return object().put("requestId",UUID.randomUUID().toString()).put("revision",getProject(id).path("project").path("revision").asLong()).put("action",action).set("data",data);}
  JsonNode send(String id,ObjectNode command,int status)throws Exception {var response=mvc.perform(post(BASE+"/"+id+"/commands").header("Authorization",token).contentType(MediaType.APPLICATION_JSON).content(command.toString())).andExpect(status().is(status)).andReturn().getResponse();return json.readTree(response.getContentAsString());}
+ @Test void candidateMarketEvidenceFollowsTheChosenSalesValue(){
+  var snapshot=object();
+  var draft=snapshot.putObject("workspace").put("salesValue","0").put("salesSource","候选池 · 人工录入近月购买")
+      .put("salesMissingReason","暂无记录").put("ratingCount","0").put("rating","4.3").put("referencePrice","27.99 USD").put("rank","#60 in Example");
+  snapshot.putObject("observation").put("salesValue","100+").put("salesSource","监控来源").put("salesPeriod","采集周期")
+      .put("ratingCount",20).put("rating",5).put("price",33).put("rank","#20");
+  var doc=object();
+  CandidateIntake.draft(doc,snapshot);
+  var analysis=doc.path("analysis");
+  assertThat(analysis.path("monthlySales").asText()).isEqualTo("0");
+  assertThat(analysis.path("price").asText()).isEqualTo("27.99 USD");
+  assertThat(analysis.path("rating").asText()).isEqualTo("4.3");
+  assertThat(analysis.path("marketEvidence").asText()).contains("候选池 · 人工录入近月购买","评分数 0","#60 in Example")
+      .doesNotContain("监控来源","采集周期","暂无记录");
+  draft.remove("salesValue");
+  CandidateIntake.draft(doc,snapshot);
+  assertThat(doc.at("/analysis/monthlySales").asText()).isEqualTo("100+");
+  assertThat(doc.at("/analysis/marketEvidence").asText()).contains("监控来源","采集周期").doesNotContain("人工录入","暂无记录");
+ }
+ @Test void pausingAssessmentPersistsEvidenceAndResumesTheSameDraft()throws Exception{
+  String id=create();
+  var body=object().put("marketEvidence","有待核查的合成依据").put("pause",true);
+  var paused=send(id,command(id,"SAVE_ANALYSIS",body),200);
+  assertThat(paused.at("/project/state").asText()).isEqualTo("PAUSED");
+  assertThat(paused.at("/project/document/analysis/marketEvidence").asText()).isEqualTo("有待核查的合成依据");
+  assertThat(send(id,command(id,"RESUME",object()),200).at("/project/state").asText()).isEqualTo("DRAFT");
+ }
  @Test void createAndCommandsAreIdempotentAndNoopDoesNotAudit()throws Exception{
   String id=create();for(String sort:List.of("updated","due"))mvc.perform(get(BASE).param("sort",sort).header("Authorization",token)).andExpect(status().isOk());mvc.perform(get(BASE).param("state","PENDING").header("Authorization",token)).andExpect(status().isOk());var start=command(id,"START",object());send(id,start,200);send(id,start,200);assertThat(getProject(id).path("project").path("revision").asLong()).isEqualTo(2);
   var reused=start.deepCopy();reused.put("action","PAUSE");send(id,reused,400);
@@ -108,4 +135,22 @@ class VisualDevelopmentTest {
   mvc.perform(get(BASE+"/"+id+"/exports/"+job+"/download").header("Authorization",token)).andExpect(status().isGone());
  }
  List<JsonNode> records(JsonNode detail,String kind){List<JsonNode> result=new ArrayList<>();detail.path("records").forEach(e->{if(e.path("kind").asText().equals(kind))result.add(e);});return result;}
+
+ @Test void projectCreationStoresInitialSourceAndStylesTogetherAndRejectsDuplicateIds()throws Exception{
+  var d=object().put("title","测试创意").put("ownerId",userId).put("requestId",UUID.randomUUID().toString())
+          .put("sourceKind","IDEA").put("sourceUrl","https://example.com/product")
+          .put("idea","改进收纳结构").put("target","方便折叠");
+  var styles=d.putArray("styles");
+  styles.addObject().put("id","a").put("name","黑色").put("width",120);
+  styles.addObject().put("id","b").put("name","灰色").put("width",150);
+  var response=mvc.perform(post(BASE).header("Authorization",token).contentType(MediaType.APPLICATION_JSON)
+          .content(d.toString())).andExpect(status().isOk()).andReturn().getResponse();
+  String id=json.readTree(response.getContentAsByteArray()).path("id").asText();
+  var doc=getProject(id).at("/project/document");
+  for(String key:List.of("sourceKind","sourceUrl","idea","target","styles"))assertThat(doc.path(key)).isEqualTo(d.path(key));
+  d.put("requestId",UUID.randomUUID().toString());
+  styles.addObject().put("id","b").put("name","重复款式");
+  mvc.perform(post(BASE).header("Authorization",token).contentType(MediaType.APPLICATION_JSON)
+          .content(d.toString())).andExpect(status().isBadRequest());
+ }
 }

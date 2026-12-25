@@ -147,6 +147,10 @@ onBeforeUnmount(() => { sequence++ })
             {{ error }}
           </p><div class="sku-identity">
             <p><span>所属父体</span> {{ detailRow.productName }} <span :class="['status-badge', `status-badge--${detailVariant.status.toLowerCase()}`]">{{ labelStatus(detailVariant.status) }}</span></p>
+            <slot
+              v-if="detailTab !== 'manual'"
+              name="siblings"
+            />
           </div>
         </div>
       </header><nav class="product-editor-tabs">

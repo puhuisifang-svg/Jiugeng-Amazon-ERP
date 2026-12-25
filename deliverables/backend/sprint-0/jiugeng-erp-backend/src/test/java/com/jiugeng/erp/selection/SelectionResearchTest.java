@@ -28,14 +28,14 @@ class SelectionResearchTest {
         var missing=new SelectionResearch.EstimateInput(0L,"test-missing","test",new BigDecimal("20"),"USD",null,new BigDecimal(".15"),new BigDecimal(".1"),new BigDecimal(".05"),LocalDate.now(),"test");
         assertThatThrownBy(()->SelectionResearch.calculate(missing)).isInstanceOf(SelectionException.class);
     }
-    @Test void approvalRequiresCompleteResearchFreezesItAndProtectsVersions()throws Exception{
+    @Test void preservesResearchAndRejectsRetiredApprovalActions()throws Exception{
         String token=user("SELECTION"),readonly=user("PRODUCT_MATERIAL");
         String id=json.readTree(mvc.perform(post("/api/v1/selection/candidates").header("Authorization",token).contentType(MediaType.APPLICATION_JSON)
             .content("{\"asinOrUrl\":\"B0RES98001\",\"title\":\"Synthetic research\"}")).andExpect(status().isOk()).andReturn().getResponse().getContentAsString()).path("id").asText();
         // Exercise the retained pre-workbench research contract on a migrated legacy fixture.
         jdbc.update("DELETE FROM launch_workspace WHERE entity_id=?",id);
         try {
-            mvc.perform(post(base(id)+"/transition").header("Authorization",token).contentType(MediaType.APPLICATION_JSON).content("{\"version\":0,\"status\":\"REVIEWING\"}")).andExpect(status().isBadRequest());
+            mvc.perform(post(base(id)+"/transition").header("Authorization",token).contentType(MediaType.APPLICATION_JSON).content("{\"version\":0,\"status\":\"REVIEWING\"}")).andExpect(status().isGone());
             mvc.perform(put(base(id)+"/evaluation").header("Authorization",token).contentType(MediaType.APPLICATION_JSON).content("{\"version\":0,\"owner\":\"Researcher\",\"selectionReason\":\"Market evidence\"}")).andExpect(status().isOk());
             mvc.perform(put(base(id)+"/evaluation").header("Authorization",token).contentType(MediaType.APPLICATION_JSON).content("{\"version\":0,\"owner\":\"stale\"}")).andExpect(status().isConflict());
             mvc.perform(post(base(id)+"/evidence").header("Authorization",token).contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"Synthetic evidence\",\"url\":\"https://example.com/evidence\"}")).andExpect(status().isOk());
@@ -47,16 +47,17 @@ class SelectionResearchTest {
             var research=new SelectionResearch.Research(2L,"Customers","Difference","Supplier","ACCEPTABLE","Checked synthetic evidence",Collections.nCopies(5,new SelectionResearch.Criterion(4,"Evidence checked")),estimate,"Proceed with prototype");
             mvc.perform(put(base(id)+"/research").header("Authorization",readonly).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(research))).andExpect(status().isForbidden());
             mvc.perform(put(base(id)+"/research").header("Authorization",token).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(research))).andExpect(status().isOk()).andExpect(jsonPath("$.weightedScore").value(80));
-            mvc.perform(post(base(id)+"/transition").header("Authorization",token).contentType(MediaType.APPLICATION_JSON).content("{\"version\":3,\"status\":\"REVIEWING\"}")).andExpect(status().isOk());
-            mvc.perform(post(base(id)+"/transition").header("Authorization",token).contentType(MediaType.APPLICATION_JSON).content("{\"version\":4,\"status\":\"APPROVED\"}")).andExpect(status().isOk());
-            assertThat(jdbc.queryForObject("SELECT document_json FROM development_project WHERE candidate_id=?",String.class,id)).contains("Proceed with prototype",estimate);
+            mvc.perform(post(base(id)+"/transition").header("Authorization",token).contentType(MediaType.APPLICATION_JSON).content("{\"version\":3,\"status\":\"REVIEWING\"}")).andExpect(status().isGone());
+            mvc.perform(post(base(id)+"/transition").header("Authorization",token).contentType(MediaType.APPLICATION_JSON).content("{\"version\":4,\"status\":\"APPROVED\"}")).andExpect(status().isGone());
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM development_project WHERE candidate_id=?",Long.class,id)).isZero();
+            assertThat(jdbc.queryForObject("SELECT research_json FROM selection_candidate WHERE id=?",String.class,id)).contains("Proceed with prototype",estimate);
             mvc.perform(put(base(id)+"/research").header("Authorization",token).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(new SelectionResearch.Research(5L,"change","","","PENDING","",research.criteria(),estimate,"")))).andExpect(status().isConflict());
-            mvc.perform(post(base(id)+"/notes").header("Authorization",token).contentType(MediaType.APPLICATION_JSON).content("{\"content\":\"Append after approval\"}")).andExpect(status().isOk());
+            mvc.perform(post(base(id)+"/notes").header("Authorization",token).contentType(MediaType.APPLICATION_JSON).content("{\"content\":\"Append after research\"}")).andExpect(status().isOk());
             mvc.perform(get(base(id)+"/research")).andExpect(status().isUnauthorized());
             long deletionVersion=jdbc.queryForObject("SELECT version FROM selection_candidate WHERE id=?",Long.class,id);
             mvc.perform(delete("/api/v1/selection/workbench/"+id).param("version",""+deletionVersion).header("Authorization",token)).andExpect(status().isOk());
-            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM development_project WHERE candidate_id=?",Long.class,id)).isEqualTo(1);
-            assertThat(jdbc.queryForObject("SELECT document_json FROM development_project WHERE candidate_id=?",String.class,id)).contains("Proceed with prototype");
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM development_project WHERE candidate_id=?",Long.class,id)).isZero();
+            assertThat(jdbc.queryForObject("SELECT research_json FROM selection_candidate WHERE id=?",String.class,id)).contains("Proceed with prototype",estimate);
         }finally{jdbc.update("DELETE FROM product_development WHERE id=?",id);jdbc.update("DELETE FROM selection_candidate WHERE id=?",id);}
     }
     @Test void candidateDeletionPreservesHistoryAndAllowsReaddingAsin() throws Exception {

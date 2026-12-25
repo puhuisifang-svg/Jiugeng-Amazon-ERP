@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import {computed,nextTick,onBeforeUnmount,ref,watch} from 'vue'
+import {computed,defineAsyncComponent,nextTick,onBeforeUnmount,ref,watch,provide} from 'vue'
 import {useRoute,useRouter,onBeforeRouteLeave,onBeforeRouteUpdate} from 'vue-router'
 import {visualDevelopment as api,devStates,devStages,fileCategories,devDownload,devBlob,type Bundle,type Project,type Entry,type EntryDocument,type DevFile} from '@/api/visualDevelopment'
 import {ApiError} from '@/api/client'
-import {beijingDate,beijingDateTime} from '@/utils/dateTime'
+import {beijingDateTime} from '@/utils/dateTime'
 import {createRequestId} from '@/utils/requestId'
 import {session} from '@/state/session'
 import {confirmAction} from '@/state/uiConfirmation'
@@ -14,71 +14,203 @@ import SuccessToast from '@/components/SuccessToast.vue'
 import DevelopmentImage from '@/components/development/DevelopmentImage.vue'
 import DevelopmentSource from '@/components/development/DevelopmentSource.vue'
 import DevelopmentUpload from '@/components/development/DevelopmentUpload.vue'
+import DevelopmentStudio from '@/components/development/DevelopmentStudio.vue'
+import SamplingDesk from '@/components/development/SamplingDesk.vue'
 import DevelopmentEditor from '@/components/development/DevelopmentEditor.vue'
+import {apiRequest} from '@/api/client'
+import ProjectCreate from '@/components/development/ProjectCreate.vue'
+import DeskIcon from '@/components/development/DeskIcon.vue'
+import DesignWorkspace from '@/components/development/DesignWorkspace.vue'
+import {tabs,phase,source,jobStatus,type DeskJob} from '@/components/development/deskProgress'
+import '@/styles/newProductDesk.css'
+import '@/styles/unifiedDevelopment.css'
+import {createDeskState, deskStateKey} from '@/components/development/workOrderDrafts'
+const deskState=createDeskState()
+provide(deskStateKey,deskState)
+const fromOverview=ref(false)
+const pendingReply=computed(()=>Object.values(deskState.reviews).some(d=>d.checked.length||d.reason.trim())||[...deskState.drafts.values()].some(d=>d.reply.trim()||d.photos.length))
 const route=useRoute(),router=useRouter(),id=computed(()=>String(route.params.id??''))
-const bundle=ref<Bundle>(),items=ref<{project:Project;owner:string;fileCount:number;nextAction:string}[]>([]),employees=ref<{id:string;name:string}[]>([]),total=ref(0)
-const query=ref(''),state=ref(''),owner=ref(''),stage=ref(''),market=ref(''),sort=ref('updated'),page=ref(1),size=ref(20),view=ref(localStorage.getItem('jg.development.view')||'cards'),tab=ref('info'),fileCategory=ref(''),loading=ref(false),error=ref(''),success=ref(''),busy=ref(false),uploadBusy=ref(false)
-const applied=ref({q:'',state:'',owner:'',stage:'',market:'',sort:'updated'}),createOpen=ref(false),createDraft=ref({title:'',ownerId:'',market:'US',requestId:''}),editor=ref<{action:string;title:string;seed?:EntryDocument}>(),editError=ref('')
+const bundle=ref<Bundle>(),items=ref<{project:Project;owner:string;fileCount:number;nextAction:string;thumbnail?:string;linked?:number;actions?:{id:string;label:string;tab:string}[]}[]>([]),employees=ref<{id:string;name:string}[]>([]),total=ref(0)
+const query=ref(''),state=ref(''),owner=ref(''),stage=ref(''),market=ref(''),sort=ref('updated'),page=ref(1),size=ref(20),view=ref(localStorage.getItem('jg.development.view')||'cards'),tab=ref('overview'),fileCategory=ref(''),loading=ref(false),error=ref(''),success=ref(''),busy=ref(false),uploadBusy=ref(false)
+const applied=ref({q:'',state:'',owner:'',stage:'',market:'',sort:'updated'}),createOpen=ref(false),editor=ref<{action:string;title:string;seed?:EntryDocument}>(),editError=ref('')
 const metadataRequest=ref<{requestId:string;revision:number;remove?:boolean;previewId?:string;sortOrder?:number}>()
-const createRequest=ref<object>(),createUncertain=ref(false)
 const pending=ref<{requestId:string;revision:number;action:string;data:object}>(),uncertain=ref(false)
 const selectedFiles=ref<string[]>([]),preview=ref<DevFile>(),compare=ref(false),pdfUrl=ref(''),exportJob=ref<Entry>(),fileEdit=ref<DevFile>(),previewId=ref(''),sortOrder=ref(0)
 let read=0,poll:ReturnType<typeof setTimeout>|undefined
+const sharedProof=ref('')
+watch(()=>[session.user.value?.id,session.canAccess(['selection.read']),bundle.value?.project.id,bundle.value?.project.document.asin,bundle.value?.project.document.market].join('/'),()=>{sharedProof.value=''},{flush:'sync'})
 const writer=computed(()=>session.canAccess(['development.write'])),reviewer=computed(()=>session.canAccess(['development.review'])),editable=computed(()=>writer.value&&bundle.value&&['DRAFT','ACTIVE'].includes(bundle.value.project.state))
-const project=computed(()=>bundle.value?.project),designs=computed(()=>bundle.value?.records.filter(r=>r.kind==='DESIGN')??[]),samples=computed(()=>bundle.value?.records.filter(r=>r.kind==='SAMPLE')??[]),annotations=computed(()=>bundle.value?.records.filter(r=>r.kind==='ANNOTATION')??[]),handover=computed(()=>bundle.value?.records.find(r=>r.kind==='HANDOVER'))
-const currentDesign=computed(()=>designs.value.find(r=>r.state==='CONFIRMED')),draftDesign=computed(()=>designs.value.find(r=>['DRAFT','PENDING'].includes(r.state)))
+const project=computed(()=>bundle.value?.project),annotations=computed(()=>bundle.value?.records.filter(r=>r.kind==='ANNOTATION')??[]),handover=computed(()=>bundle.value?.records.find(r=>r.kind==='HANDOVER'))
 const visibleFiles=computed(()=>bundle.value?.files.filter(f=>!fileCategory.value||f.category===fileCategory.value)??[])
 const stateLabel=(s:string)=>({CONFIRMED:'当前方案',HISTORICAL:'历史方案',PENDING:'待确认',DRAFT:'草稿',SENT:'已寄样',RECEIVED:'已收到',REVIEWED:'已验收',PASS:'合格',FIX:'需改进',FAIL:'不合格',OPEN:'待处理',RESOLVED:'已处理'} as Record<string,string>)[s]??s
 const date=beijingDateTime
-const detailTabs=computed(()=>[
- {id:'info',name:'产品资料',count:bundle.value?.files.length??0},
- {id:'designs',name:'设计方案',count:designs.value.length},
- {id:'samples',name:'打样验收',count:samples.value.length},
- {id:'handover',name:'定型交接'},
- {id:'history',name:'变更记录'},
-])
+const pickedStyle=ref(''),studioDirty=ref(false)
 const hasFilters=computed(()=>Object.entries(applied.value).some(([key,value])=>key!=='sort'&&!!value))
 function resetFilters(){query.value='';owner.value='';stage.value='';market.value='';state.value='';apply()}
 async function tabKey(e:KeyboardEvent){
  const keys=['ArrowLeft','ArrowRight','Home','End'];if(!keys.includes(e.key))return
- e.preventDefault();const tabs=detailTabs.value,index=tabs.findIndex(t=>t.id===tab.value)
+ e.preventDefault();const tabs=detailTabs,index=tabs.findIndex(t=>t.id===tab.value)
  const target=e.key==='Home'?0:e.key==='End'?tabs.length-1:(index+(e.key==='ArrowRight'?1:-1)+tabs.length)%tabs.length
- tab.value=tabs[target]!.id;await nextTick();document.getElementById(`dev-tab-${tab.value}`)?.focus()
+ await switchTab(tabs[target]!.id);await nextTick();document.getElementById(`dev-tab-${tab.value}`)?.focus()
 }
 const styleName=(value:string)=>project.value?.document.styles.find(s=>s.id===value)?.name??'款式'
 const file=(value:string)=>bundle.value?.files.find(f=>f.id===value)
 function apply(){applied.value={q:query.value,state:state.value,owner:owner.value,stage:stage.value,market:market.value,sort:sort.value};page.value=1;void load()}
-async function load(){const n=++read;loading.value=true;error.value='';try{if(id.value){if(route.query.source==='candidate'){const linked=await api.candidate(id.value);if(!linked.id)throw new Error('该候选尚未关联新版开发项目');await router.replace(`/product-development/${linked.id}`);return}const result=await api.get(id.value);if(n===read)bundle.value=result}else{const result=await api.list({...applied.value,page:page.value-1,size:size.value});if(n===read){items.value=result.items;total.value=result.total}}}catch(e){if(n===read)error.value=message(e)}finally{if(n===read)loading.value=false}}
+async function load(){const n=++read;loading.value=true;error.value='';try{if(id.value){if(route.query.source==='candidate'){const linked=await api.candidate(id.value);if(!linked.id)throw new Error('该候选尚未关联新版开发项目');await router.replace(`/product-development/${linked.id}`);return}const result=await api.get(id.value);if(n===read)bundle.value=result}else{const result=await api.list({...applied.value,page:page.value-1,size:size.value});if(n===read){
+ const last=Math.max(1,Math.ceil(result.total/size.value))
+ if(page.value>last){page.value=last;await load();return}
+ items.value=result.items;total.value=result.total
+}}}catch(e){if(n===read)error.value=message(e)}finally{if(n===read)loading.value=false}}
+type ProjectRemoval={id:string;title:string;command:{requestId:string;revision:number;action:'DELETE';data:Record<string,never>}}
+const unconfirmedRemoval=ref<ProjectRemoval>()
+const removalError=ref('')
+const deleteOptions={title:'删除开发项目',destructiveLabel:'确认删除'}
+function deletionPrompt(project:Project,linked=0){
+ const linkedText=linked?'已有 '+linked+' 款建档，请先确认所需上架资料已交接。\n':''
+ return '确定删除「'+project.title+'」吗？删除后无法在页面恢复。\n\n'+linkedText+'系统将解除候选关联，保留历史资料和已建档产品。'
+}
+async function removeFromList(project:Project,linked=0){
+ if(!writer.value||id.value||busy.value||loading.value||unconfirmedRemoval.value)return
+ if(!await confirmAction(deletionPrompt(project,linked),deleteOptions))return
+ if(id.value||busy.value||!writer.value||!items.value.some(row=>row.project.id===project.id&&row.project.revision===project.revision))return
+ await submitRemoval({id:project.id,title:project.title,command:{action:'DELETE',requestId:createRequestId(),revision:project.revision,data:{}}})
+}
+async function submitRemoval(request:ProjectRemoval){
+ if(busy.value||!writer.value||id.value)return
+ busy.value=true
+ removalError.value='';success.value=''
+ try{
+   const result=await api.command(request.id,request.command)
+   if(!result.deleted)throw new Error('服务端未返回删除结果')
+   unconfirmedRemoval.value=undefined
+   const visible=items.value.some(row=>row.project.id===request.id)
+   if(visible){
+     items.value=items.value.filter(row=>row.project.id!==request.id)
+     total.value=Math.max(0,total.value-1)
+     if(!items.value.length&&page.value>1)page.value--
+   }
+   success.value='项目已删除'
+   await load()
+   if(error.value)error.value='项目已删除，列表刷新失败。'+error.value
+ }catch(e){
+   if(e instanceof ApiError&&e.status>=400&&e.status<500){
+     unconfirmedRemoval.value=undefined
+     removalError.value='删除失败。'+message(e)
+     if([404,409,410].includes(e.status))await load()
+   }else{
+     unconfirmedRemoval.value=request
+     removalError.value='「'+request.title+'」的删除结果尚未确认。'+message(e)
+   }
+ }finally{busy.value=false}
+}
 function message(e:unknown){return e instanceof Error?e.message:'操作失败，请重试'}
-function openCreate(){createDraft.value={title:'',ownerId:session.user.value?.id??'',market:localStorage.getItem('jg.development.market')||'US',requestId:createRequestId()};createOpen.value=true}
-async function cancelCreate(){if(busy.value||createUncertain.value)return;if(!createDraft.value.title||await confirmAction('放弃未保存的项目？',{unsaved:true,discardLabel:'放弃并关闭'}))createOpen.value=false}
-async function create(){if(busy.value)return;busy.value=true;editError.value='';try{const result=await api.create(createRequest.value??=JSON.parse(JSON.stringify(createDraft.value)));localStorage.setItem('jg.development.market',createDraft.value.market);createUncertain.value=false;createRequest.value=undefined;createOpen.value=false;busy.value=false;await router.push(`/product-development/${result.id}`);success.value='项目已创建，可上传产品图片'}catch(e){editError.value=message(e);createUncertain.value=!(e instanceof ApiError&&e.status>=400&&e.status<500);if(!createUncertain.value)createRequest.value=undefined}finally{busy.value=false}}
 function edit(action:string,title:string,seed?:EntryDocument){if(uncertain.value||busy.value||uploadBusy.value)return;editor.value={action,title,...(seed?{seed}:{})};editError.value='';pending.value=undefined}
 async function execute(action:string,data:object={}){if(!bundle.value||busy.value||uploadBusy.value)return;busy.value=true;error.value='';editError.value='';
  const command=pending.value??{requestId:createRequestId(),revision:bundle.value.project.revision,action,data};pending.value=command
- try{const result=await api.command(id.value,command);pending.value=undefined;uncertain.value=false;editor.value=undefined;preview.value=undefined;if(result.deleted){busy.value=false;await router.push('/product-development');success.value='项目已删除'}else{bundle.value=result;success.value='已保存';if(action==='CONFIRM_DESIGN')tab.value='samples';if(action==='COMPLETE')tab.value='handover'}}
+ try{const result=await api.command(id.value,command);pending.value=undefined;uncertain.value=false;editor.value=undefined;preview.value=undefined;if(result.deleted){busy.value=false;await router.push('/product-development');success.value='项目已删除'}else{bundle.value=result;success.value='已保存';if(action==='SAVE_ANALYSIS'||action==='SAVE_LISTING')studioDirty.value=false;if(action==='SAVE_ANALYSIS'&&(data as {confirmed?:boolean}).confirmed)tab.value='design'
+ if(['DELETE','PAUSE','TERMINATE','RESUME','COMPLETE'].includes(action))panel.value=''
+ ;if(action==='COMPLETE')tab.value='handover'}}
  catch(e){const text=message(e);editError.value=text;error.value=text;uncertain.value=!(e instanceof ApiError&&e.status>=400&&e.status<500);if(!uncertain.value)pending.value=undefined}
  finally{busy.value=false}}
-async function quick(action:string,title:string,data:object={}){if(busy.value||uncertain.value)return;if(await confirmAction(title))await execute(action,data)}
-async function refreshedUpload(){try{bundle.value=await api.get(id.value)}catch(e){error.value='文件已上传，列表刷新失败：'+message(e)}}
-async function show(f:DevFile){if(f.mediaType==='application/octet-stream'){if(f.previewId&&file(f.previewId))return show(file(f.previewId)!);error.value='此源稿尚未关联预览图，可下载后打开';return}preview.value=f;selectedFiles.value=[];if(pdfUrl.value)URL.revokeObjectURL(pdfUrl.value);pdfUrl.value='';if(f.mediaType==='application/pdf')try{pdfUrl.value=URL.createObjectURL(await devBlob(`${id.value}/files/${f.id}/preview`))}catch(e){error.value=message(e)}}
-function stepPreview(delta:number){const files=bundle.value?.files.filter(f=>f.mediaType.startsWith('image/')||f.mediaType==='application/pdf')??[];const index=files.findIndex(f=>f.id===preview.value?.id);if(files.length)void show(files[(index+delta+files.length)%files.length]!)}
+async function quick(action:string,title:string,data:object={}){if(busy.value||uncertain.value)return;if(await (action==='DELETE'?confirmAction(title,deleteOptions):confirmAction(title)))await execute(action,data)}
+let refreshSeq=0
+async function refreshedUpload(next?:Bundle){
+ if(next?.project?.id===id.value&&(!bundle.value||next.project.revision>=bundle.value.project.revision)){bundle.value=next;return}
+ const key=id.value,revision=read,seq=++refreshSeq
+ const current=()=>key===id.value&&revision===read&&seq===refreshSeq
+ try{
+  const result=await api.get(key)
+  if(current()&&(!bundle.value||result.project.revision>=bundle.value.project.revision))bundle.value=result
+ }catch(e){if(current())error.value='操作已完成，列表刷新失败：'+message(e)}
+}
+async function show(f:DevFile){if(f.mediaType==='application/octet-stream'){if(f.previewId&&file(f.previewId))return show(file(f.previewId)!);error.value='此源稿尚未关联预览图，可下载后打开';return}preview.value=f;selectedFiles.value=[];if(pdfUrl.value)URL.revokeObjectURL(pdfUrl.value);pdfUrl.value='';if(['application/pdf','video/mp4'].includes(f.mediaType))try{const blob=await devBlob(`${id.value}/files/${f.id}/preview`);if(preview.value?.id===f.id)pdfUrl.value=URL.createObjectURL(blob)}catch(e){if(preview.value?.id===f.id)error.value=message(e)}}
+watch(preview,file=>{if(!file&&pdfUrl.value){URL.revokeObjectURL(pdfUrl.value);pdfUrl.value=''}})
+function stepPreview(delta:number){const files=bundle.value?.files.filter(f=>f.mediaType.startsWith('image/')||['application/pdf','video/mp4'].includes(f.mediaType))??[];const index=files.findIndex(f=>f.id===preview.value?.id);if(files.length)void show(files[(index+delta+files.length)%files.length]!)}
 async function download(f:DevFile){try{await devDownload(`${id.value}/files/${f.id}/download`,f.name)}catch(e){error.value=message(e)}}
-function reuseSample(round:Entry){const results=(round.document.results??[]).filter(r=>currentDesign.value?.document.styles?.some(s=>s.id===r.styleId)).map(r=>({...r,conclusion:'PASS',final:false,evidence:'',reason:'',checks:[]}));if(!results.length){error.value='原样品款式不在当前方案中，请登记新样品';return}edit('SAVE_SAMPLE','复核复用样品',{supplier:round.document.supplier||'',status:'RECEIVED',receivedDate:beijingDate(),results,reuseFrom:round.id})}
 function point(e:MouseEvent){if(!preview.value||!editable.value||uncertain.value)return;const rect=(e.currentTarget as HTMLElement).getBoundingClientRect();edit('ANNOTATE','添加图片标注',{fileId:preview.value.id,x:(e.clientX-rect.left)/rect.width,y:(e.clientY-rect.top)/rect.height})}
 async function cover(f:DevFile){if(!project.value)return;await execute('SAVE_PROJECT',{...project.value.document,title:project.value.title,ownerId:project.value.ownerId,coverId:f.id})}
 async function metadata(remove=false){if(!fileEdit.value||busy.value)return;if(remove&&!await confirmAction('移除此文件？已被设计或样品引用的文件不能移除。'))return;busy.value=true;editError.value='';try{metadataRequest.value??={requestId:createRequestId(),revision:bundle.value!.project.revision,...(remove?{remove:true}:{previewId:previewId.value,sortOrder:sortOrder.value})};bundle.value=await api.metadata(id.value,fileEdit.value.id,metadataRequest.value);metadataRequest.value=undefined;fileEdit.value=undefined;success.value='文件展示已更新'}catch(e){editError.value=message(e);if(e instanceof ApiError&&e.status<500)metadataRequest.value=undefined}finally{busy.value=false}}
 async function startExport(){if(busy.value)return;busy.value=true;try{const result=await api.export(id.value);await checkExport(result.id)}catch(e){error.value=message(e)}finally{busy.value=false}}
 async function checkExport(job:string){try{exportJob.value=await api.exportState(id.value,job);if(exportJob.value.state==='QUEUED')poll=setTimeout(()=>void checkExport(job),3000)}catch(e){error.value=message(e)}}
 async function downloadExport(){if(!exportJob.value)return;try{await devDownload(`${id.value}/exports/${exportJob.value.id}/download`,`${project.value?.title||'新品'}-交接包.zip`)}catch(e){error.value=message(e)}}
-async function canLeave(){if(busy.value||uploadBusy.value||uncertain.value||createUncertain.value)return false;return !editor.value&&!createOpen.value&&!fileEdit.value||await confirmAction('离开页面并放弃当前未保存内容？',{unsaved:true,discardLabel:'放弃并离开'})}
+async function canLeave(){if(deskState.sending||busy.value||uploadBusy.value||uncertain.value)return false;return !pendingReply.value&&!studioDirty.value&&!editor.value&&!createOpen.value&&!fileEdit.value||await confirmAction('离开页面并放弃当前未保存内容？',{unsaved:true,discardLabel:'放弃并离开'})}
 onBeforeRouteLeave(canLeave);onBeforeRouteUpdate(canLeave)
-function beforeUnload(e:BeforeUnloadEvent){if(busy.value||uploadBusy.value||editor.value||createOpen.value||uncertain.value||fileEdit.value){e.preventDefault();e.returnValue=''}}
+function beforeUnload(e:BeforeUnloadEvent){if(deskState.sending||pendingReply.value||studioDirty.value||busy.value||uploadBusy.value||editor.value||createOpen.value||uncertain.value||fileEdit.value){e.preventDefault();e.returnValue=''}}
 window.addEventListener('beforeunload',beforeUnload)
 onBeforeUnmount(()=>{window.removeEventListener('beforeunload',beforeUnload);read++;if(poll)clearTimeout(poll);if(pdfUrl.value)URL.revokeObjectURL(pdfUrl.value)})
 watch(view,v=>localStorage.setItem('jg.development.view',v))
-function selectInitialTab(){const requested=String(route.query.tab??'');tab.value=detailTabs.value.some(t=>t.id===requested)?requested:bundle.value?.project.state==='DRAFT'?'info':({DESIGN:'designs',SAMPLE:'samples',HANDOVER:'handover'} as Record<string,string>)[bundle.value?.project.stage??'']??'info'}
-watch(()=>route.fullPath,async()=>{bundle.value=undefined;editor.value=undefined;preview.value=undefined;selectedFiles.value=[];exportJob.value=undefined;if(poll)clearTimeout(poll);await load();selectInitialTab();if(route.path.endsWith('/new')&&writer.value)openCreate()},{immediate:true})
+const CandidateAssessmentDialog=defineAsyncComponent(()=>import('@/components/launch/CandidateAssessmentDialog.vue'))
+const sourceCandidate=computed(()=>session.canAccess(['selection.read'])?project.value?.document.sourceCandidateId:undefined)
+const panel=ref(''),desk=ref<InstanceType<typeof DevelopmentStudio>>(),designPage=ref<InstanceType<typeof DesignWorkspace>>(),samplingPage=ref<InstanceType<typeof SamplingDesk>>()
+const taskList=ref<DeskJob[]>([]),taskFailure=ref(''),taskCount=computed(()=>taskList.value.filter(j=>j.state==='RETURNED').length)
+const taskTitle=computed(()=>taskCount.value?'核对 Codex 草稿 · '+taskCount.value:taskList.value.length?'Codex 任务 · '+taskList.value.length:'提交 Codex 任务')
+const activeCount=computed(()=>new Set(bundle.value?.records.filter(e=>e.kind==='SAMPLE'&&e.state==='RECEIVED'||e.kind==='ANNOTATION'&&e.state==='OPEN'&&e.document.sampleId).map(e=>e.document.styleId||e.id)).size)
+const detailTabs=Object.entries(tabs).map(([id,name])=>({id,name}))
+const selected=computed(()=>project.value?.document.styles.find(s=>s.id===pickedStyle.value)||project.value?.document.styles[0])
+const fileMode=ref('media')
+let taskEpoch=0
+async function loadJobs(){
+ const epoch=++taskEpoch
+ if(!id.value||!writer.value)return
+ try{const result=await apiRequest<DeskJob[]>('/v1/development/codex/tasks?projectId='+encodeURIComponent(id.value));if(epoch===taskEpoch){taskList.value=result;taskFailure.value=''}}
+ catch(e){if(epoch===taskEpoch)taskFailure.value=message(e)}
+}
+window.addEventListener('jg:codex-tasks',loadJobs)
+window.addEventListener('focus',loadJobs)
+onBeforeUnmount(()=>{window.removeEventListener('jg:codex-tasks',loadJobs);window.removeEventListener('focus',loadJobs)})
+function openCreate(){createOpen.value=true}
+function created(key:string,existing:boolean){
+ createOpen.value=false;busy.value=false
+ if(key===id.value){void switchTab('overview');return}
+ void router.push('/product-development/'+key+(existing?'':'?tab=analysis'))
+}
+function previewFile(key:string){const f=file(key);if(f)void show(f)}
+async function switchTab(target:string,style?:string){
+ if(deskState.sending||busy.value||uploadBusy.value||uncertain.value)return false
+ if(target==='new'){openCreate();return false}
+ if(['info','reference','media','history','archive','codex'].includes(target)){
+  if(['info','reference','media'].includes(target)){fileMode.value=target;fileCategory.value=target==='reference'?'REFERENCE':target==='media'?'PRODUCT':'';panel.value='files'}
+  else panel.value=target
+  if(target==='codex')void loadJobs()
+  return false
+ }
+ const next=({issue:'sampling',reply:'sampling',review:'sampling',styles:'design',samples:'sampling',designs:'design',transfer:'handover'} as Record<string,string>)[target]||target
+ if(!Object.hasOwn(tabs,next))return false
+ if(studioDirty.value&&(next!==tab.value||(style&&selected.value?.id!==style))&&!await confirmAction('离开后未保存的修改将丢失，继续吗？',{unsaved:true}))return false
+ panel.value=''
+ if(style)pickedStyle.value=style
+ if(tab.value!==next){fromOverview.value=tab.value==='overview';studioDirty.value=false;tab.value=next;await nextTick();document.getElementById('np-desk-top')?.scrollIntoView?.({block:'nearest'})}
+ await nextTick()
+ if(target==='issue')samplingPage.value?.openIssue()
+ if(target==='reply')samplingPage.value?.openReply()
+ if(target==='review')samplingPage.value?.openReview()
+ if(target==='styles')designPage.value?.openStyles()
+ return true
+}
+async function openJob(job:DeskJob){
+ if(!await switchTab(job.kind,job.styleId))return
+ await nextTick()
+ if(job.kind==='design')designPage.value?.openCodex()
+ else desk.value?.openCodex()
+}
+function selectInitialTab(){
+ const name=String(route.query.tab||'overview')
+ tab.value=Object.hasOwn(tabs,name)?name:'overview'
+ if(name!==tab.value)void switchTab(name)
+}
+watch(()=>route.fullPath,async()=>{
+ const target=route.fullPath
+ unconfirmedRemoval.value=undefined;removalError.value=''
+ deskState.images.clear();deskState.drafts.clear();deskState.reviews={};fromOverview.value=false
+ studioDirty.value=false;pickedStyle.value=String(route.query.styleId||route.query.style||'')
+ bundle.value=undefined;editor.value=undefined;preview.value=undefined;selectedFiles.value=[];exportJob.value=undefined;panel.value='';taskList.value=[];taskFailure.value='';taskEpoch++
+ if(poll)clearTimeout(poll)
+ await load()
+ if(route.fullPath!==target)return
+ selectInitialTab()
+ if(id.value)void loadJobs()
+ if(route.path.endsWith('/new')&&writer.value)openCreate()
+},{immediate:true})
 void api.employees().then(v=>employees.value=v).catch(e=>error.value=message(e))
 </script>
 <template>
@@ -109,8 +241,80 @@ void api.employees().then(v=>employees.value=v).catch(e=>error.value=message(e))
       </button>
     </div>
     <template v-if="!id">
+      <div
+        v-if="removalError"
+        class="project-remove-alert"
+        role="alert"
+      >
+        <span>{{ removalError }}</span>
+        <button
+          v-if="unconfirmedRemoval"
+          class="dev-secondary"
+          :disabled="busy||loading"
+          @click="submitRemoval(unconfirmedRemoval)"
+        >
+          核对原请求结果
+        </button>
+        <button
+          v-else
+          class="dev-secondary"
+          @click="removalError=''"
+        >
+          关闭
+        </button>
+      </div>
+      <div class="npd sheet np-index">
+        <div class="spread">
+          <h1>全部项目 <span class="matrixCount">{{ total }} 个开发项目</span></h1>
+          <div class="dev-view-switch project-options">
+            <label>排序<select
+              v-model="sort"
+              v-single-select
+              :disabled="busy"
+              @change="apply"
+            >
+              <option value="updated">最近更新</option><option value="due">计划完成日</option>
+            </select></label>
+            <div
+              class="project-display"
+              role="group"
+              aria-label="项目显示方式"
+            >
+              <button
+                type="button"
+                :aria-pressed="view==='cards'"
+                @click="view='cards'"
+              >
+                <DeskIcon
+                  name="cards"
+                  :size="15"
+                />卡片
+              </button>
+              <button
+                type="button"
+                :aria-pressed="view==='list'"
+                @click="view='list'"
+              >
+                <DeskIcon
+                  name="rows"
+                  :size="15"
+                />列表
+              </button>
+            </div>
+            <button
+              v-if="writer"
+              class="go"
+              :disabled="busy"
+              @click="openCreate"
+            >
+              <DeskIcon name="plus" />新建项目
+            </button>
+          </div>
+        </div>
+      </div>
       <form
-        class="filter-panel dev-filter ui-filter-row"
+        class="filter-panel dev-filter ui-filter-row project-filters"
+        :inert="busy"
         @submit.prevent="apply"
       >
         <label class="dev-search-field">搜索<input
@@ -123,7 +327,21 @@ void api.employees().then(v=>employees.value=v).catch(e=>error.value=message(e))
           v-for="e in employees"
           :key="e.id"
           :value="e.id"
-        >{{ e.name }}</option></select></label><label>阶段<select
+        >{{ e.name }}</option></select></label>
+        <label class="project-state">状态<select
+          v-model="state"
+          v-single-select
+          aria-label="项目状态"
+          @change="apply"
+        >
+          <option value="">全部状态</option>
+          <option
+            v-for="(name,key) in devStates"
+            :key="key"
+            :value="key"
+          >{{ name }}</option>
+        </select></label>
+        <label>阶段<select
           v-model="stage"
           v-single-select
         ><option value="">全部阶段</option><option
@@ -149,51 +367,6 @@ void api.employees().then(v=>employees.value=v).catch(e=>error.value=message(e))
           重置
         </button>
       </form>
-      <div class="dev-toolbar">
-        <button
-          v-if="writer"
-          class="dev-primary"
-          @click="openCreate"
-        >
-          ＋ 新建开发项目
-        </button><nav
-          class="dev-tabs"
-          aria-label="项目状态"
-        >
-          <button
-            :aria-pressed="!state"
-            @click="state='';apply()"
-          >
-            全部
-          </button><button
-            v-for="(name,key) in devStates"
-            :key="key"
-            :aria-pressed="state===key"
-            @click="state=key;apply()"
-          >
-            {{ name }}
-          </button>
-        </nav><div class="dev-view-switch">
-          <label>排序<select
-            v-model="sort"
-            v-single-select
-            @change="apply"
-          ><option value="updated">最近更新</option><option value="due">计划完成日</option></select></label>
-          <button
-            class="dev-secondary"
-            :aria-pressed="view==='cards'"
-            @click="view='cards'"
-          >
-            卡片
-          </button><button
-            class="dev-secondary"
-            :aria-pressed="view==='list'"
-            @click="view='list'"
-          >
-            列表
-          </button>
-        </div>
-      </div>
       <div
         v-if="loading"
         class="dev-loading"
@@ -219,80 +392,311 @@ void api.employees().then(v=>employees.value=v).catch(e=>error.value=message(e))
           class="dev-primary"
           @click="openCreate"
         >
-          ＋ 新建开发项目
+          ＋ 新建项目
         </button>
       </div>
       <div
-        class="dev-projects"
-        :aria-busy="loading"
-        :class="{'dev-projects-list':view==='list'}"
+        v-if="items.length"
+        class="npd"
       >
-        <article
-          v-for="item in items"
-          :key="item.project.id"
-          class="dev-project-card"
+        <section
+          class="box np-collection"
+          :class="{compact:view==='list'}"
         >
-          <RouterLink
-            class="dev-card-cover"
-            :to="`/product-development/${item.project.id}`"
+          <article
+            v-for="item in items"
+            :key="item.project.id"
           >
-            <DevelopmentImage
-              :project="item.project.id"
-              :file="item.project.document.coverId"
-              :alt="item.project.title"
-            />
-          </RouterLink><div class="dev-card-body">
-            <div class="dev-section-head">
-              <span
-                class="dev-badge"
-                :data-state="item.project.state"
-              >{{ devStates[item.project.state] }}</span><small>{{ item.project.document.market }} · {{ item.fileCount }} 份资料</small>
-            </div><RouterLink
-              class="dev-title"
-              :to="`/product-development/${item.project.id}`"
-            >
-              {{ item.project.title }}
-            </RouterLink><dl class="dev-card-meta">
-              <div><dt>当前阶段</dt><dd>{{ devStages[item.project.stage] }}</dd></div>
-              <div><dt>负责人</dt><dd>{{ item.owner }}</dd></div>
-            </dl><p class="dev-card-date">
-              <span>计划完成</span> {{ item.project.document.endDate||'待安排' }}<span
-                v-if="item.project.document.endDate&amp;&amp;item.project.document.endDate&lt;beijingDate()&amp;&amp;['DRAFT','ACTIVE'].includes(item.project.state)"
-                class="dev-overdue"
-              >已逾期</span>
-            </p><RouterLink
-              class="dev-next"
-              :to="`/product-development/${item.project.id}`"
-            >
-              <span>{{ item.nextAction }}</span><span aria-hidden="true">→</span>
-            </RouterLink>
-          </div>
-        </article>
+            <div class="listrow">
+              <span class="mini"><DevelopmentImage
+                v-if="item.project.document.coverId||item.thumbnail"
+                :project="item.project.id"
+                :file="item.project.document.coverId||item.thumbnail"
+              /><DeskIcon
+                v-else
+                name="handover"
+                :size="28"
+              /></span>
+              <div class="grow">
+                <h3>
+                  <RouterLink :to="'/product-development/'+item.project.id">
+                    {{ item.project.title }}
+                  </RouterLink>
+                </h3>
+                <small>{{ source(item.project) }} · {{ item.project.document.styles?.length||0 }} 个款式 · {{ item.linked||0 }} 个已建档</small>
+              </div>
+              <div class="np-owner">
+                <strong>{{ item.owner||'未分配' }} · {{ item.project.document.market||'—' }}</strong><small>{{ item.project.document.endDate?'计划 '+item.project.document.endDate:'更新 '+date(item.project.updatedAt) }} · {{ item.fileCount }} 份资料</small>
+              </div>
+              <span class="pill info">{{ phase(item.project) }}</span>
+              <div class="project-row-actions">
+                <RouterLink
+                  class="link"
+                  :to="'/product-development/'+item.project.id"
+                >
+                  进入项目 <DeskIcon
+                    name="next"
+                    :size="14"
+                  />
+                </RouterLink>
+                <button
+                  v-if="writer"
+                  class="project-remove"
+                  type="button"
+                  :aria-label="'删除项目「'+item.project.title+'」'"
+                  :disabled="loading||busy||!!unconfirmedRemoval"
+                  @click="removeFromList(item.project,item.linked)"
+                >
+                  <DeskIcon
+                    name="trash"
+                    :size="15"
+                  />删除
+                </button>
+              </div>
+            </div>
+            <div class="blurb row">
+              <RouterLink
+                v-for="k in (['analysis','design','listing'] as const)"
+                :key="k"
+                class="link"
+                :to="{path:'/product-development/'+item.project.id,query:{tab:k}}"
+              >
+                <DeskIcon name="link" />{{ tabs[k] }}
+              </RouterLink>
+              <RouterLink
+                v-for="a in item.actions"
+                :key="a.id+a.label"
+                class="link"
+                :to="{path:'/product-development/'+item.project.id,query:{tab:a.tab,styleId:a.id}}"
+              >
+                <DeskIcon name="link" />{{ item.project.document.styles.find(s=>s.id===a.id)?.name }} · {{ a.label }}
+              </RouterLink>
+            </div>
+          </article>
+        </section>
       </div>
       <ListPagination
         :page="page"
         :page-size="size"
         :total="total"
-        :disabled="loading"
+        :disabled="loading||busy"
         @update:page="page=$event;load()"
         @update:page-size="size=$event;page=1;load()"
       />
     </template>
     <template v-else-if="bundle&&project">
-      <header class="dev-detail-header">
-        <RouterLink
-          to="/product-development"
-          class="dev-secondary"
-        >
-          ← 新品开发
-        </RouterLink><div class="dev-header-title">
-          <h1>{{ project.title }}</h1><div class="dev-header-meta">
-            <span>负责人 {{ bundle.owner }}</span><span>{{ project.document.market }} 站</span><span>计划完成 {{ project.document.endDate||'待安排' }}</span><span>更新于 {{ date(project.updatedAt) }}</span>
+      <header
+        id="np-desk-top"
+        class="ndx np-head"
+      >
+        <div class="nhead">
+          <div class="nl nbetween ntitle">
+            <div class="nl project-identity">
+              <RouterLink
+                class="ntoprojects"
+                to="/product-development"
+                aria-label="全部项目"
+              >
+                <DeskIcon name="back" /><span>全部项目</span>
+              </RouterLink>
+              <h1>{{ project.title }}</h1><span class="nchip">{{ phase(project) }}</span>
+            </div>
+            <div class="nl project-tools">
+              <button
+                v-if="sourceCandidate"
+                class="candidate-details"
+                type="button"
+                aria-haspopup="dialog"
+                title="查看来源候选的选品资料"
+                @click="panel='candidate'"
+              >
+                <DeskIcon name="rows" />更多资料
+              </button>
+              <button
+                class="nquiet"
+                aria-label="项目记录"
+                @click="switchTab('history')"
+              >
+                <DeskIcon name="history" /><span class="nhide">项目记录</span>
+              </button>
+              <button
+                v-if="writer"
+                class="nplain"
+                :title="taskTitle"
+                aria-label="Codex 助手"
+                @click="switchTab('codex')"
+              >
+                <DeskIcon name="codex" /><span class="nhide">Codex 助手{{ taskList.length?' · '+taskList.length:'' }}</span>
+              </button>
+            </div>
           </div>
-        </div><span
-          class="dev-badge"
-          :data-state="project.state"
-        >{{ devStates[project.state] }}</span><div
+          <nav
+            role="tablist"
+            class="nnav"
+            aria-label="新品开发"
+          >
+            <button
+              v-for="t in detailTabs"
+              :id="'dev-tab-'+t.id"
+              :key="t.id"
+              role="tab"
+              :tabindex="tab===t.id?0:-1"
+              :aria-pressed="tab===t.id"
+              :aria-selected="tab===t.id"
+              aria-controls="np-desk-panel"
+              @keydown="tabKey"
+              @click="switchTab(t.id)"
+            >
+              <DeskIcon :name="t.id" />{{ t.name }}<span
+                v-if="t.id==='sampling'&&activeCount"
+                class="nbadge"
+              >{{ activeCount }}</span>
+            </button>
+          </nav>
+        </div>
+      </header>
+      <section
+        id="np-desk-panel"
+        class="np-content"
+        role="tabpanel"
+        :aria-labelledby="'dev-tab-'+tab"
+      >
+        <DesignWorkspace
+          v-if="tab==='design'"
+          ref="designPage"
+          :shared-proof="sharedProof"
+          :bundle="bundle"
+          :style-id="pickedStyle"
+          :writable="!!editable&&!uncertain"
+          :reviewer="reviewer"
+          @back="switchTab('overview')"
+          @pick="pickedStyle=$event"
+          @changed="refreshedUpload"
+          @navigate="switchTab"
+          @dirty="studioDirty=$event"
+        />
+        <SamplingDesk
+          v-else-if="tab==='sampling'"
+          ref="samplingPage"
+          :focused="fromOverview"
+          :bundle="bundle"
+          :style-id="pickedStyle"
+          :writable="!!editable&&!uncertain"
+          :reviewer="reviewer"
+          @back="switchTab('overview')"
+          @dirty="studioDirty=$event"
+          @changed="refreshedUpload"
+          @navigate="switchTab"
+        />
+        <DevelopmentStudio
+          v-else
+          ref="desk"
+          :key="tab"
+          :shared-proof="sharedProof"
+          :jobs="taskList"
+          :tab="tab"
+          :style-id="pickedStyle"
+          :bundle="bundle"
+          :writable="!!editable&&!uncertain"
+          :writer="writer"
+          :reviewer="reviewer"
+          :busy="busy||uploadBusy"
+          @market-proof="sharedProof=$event"
+          @tab="switchTab"
+          @pick="pickedStyle=$event"
+          @save="execute"
+          @changed="refreshedUpload"
+          @dirty="studioDirty=$event"
+          @preview="previewFile"
+          @job="openJob"
+        />
+      </section>
+      <CandidateAssessmentDialog
+        v-if="panel==='candidate'&&sourceCandidate"
+        :key="sourceCandidate"
+        :candidate-id="sourceCandidate"
+        reference-only
+        @close="panel=''"
+      />
+      <AccessDialog
+        v-if="panel==='codex'"
+        title="Codex 任务"
+        dialog-class="npd-modal"
+        @close="panel=''"
+      >
+        <div class="npd sheet stack">
+          <div class="spread">
+            <h2>当前项目</h2><button
+              class="link"
+              @click="loadJobs"
+            >
+              刷新状态
+            </button>
+          </div>
+          <p
+            v-if="taskFailure"
+            role="alert"
+            class="warn"
+          >
+            {{ taskFailure }}
+          </p>
+          <button
+            v-for="j in taskList"
+            :key="j.kind+j.styleId"
+            class="queueLine"
+            @click="openJob(j)"
+          >
+            <span class="qGlyph info"><DeskIcon name="codex" /></span><span><strong>{{ tabs[j.kind] }} · {{ j.styleId?styleName(j.styleId):project.title }}</strong><small>{{ jobStatus(j) }}</small></span><span class="qgo">{{ j.state==='RETURNED'?'核对草稿':'查看任务' }} <DeskIcon name="next" /></span>
+          </button>
+          <p
+            v-if="!taskFailure&&!taskList.length"
+            class="blurb"
+          >
+            暂无进行中的任务。选择任务后核对资料，在开发机 Codex 手动领取，回传的草稿由你逐项确认。
+          </p>
+          <div
+            v-if="editable"
+            class="rule stack smallgap"
+          >
+            <h2>提交新任务</h2>
+            <button
+              v-for="k in (['analysis','design','listing'] as const)"
+              :key="k"
+              class="queueLine"
+              @click="openJob({kind:k,styleId:k==='analysis'?'':selected?.id||'',state:''})"
+            >
+              <span class="qGlyph info"><DeskIcon :name="k" /></span>
+              <span><strong>{{ tabs[k] }}</strong><small>{{ k==='analysis'?'判断市场机会、改款方向和风险':(selected?.name||'')+' · '+(k==='design'?'生成设计草图或核查已有图纸':'准备上架素材与广告建议') }}</small></span><span class="qgo">核对资料 <DeskIcon name="next" /></span>
+            </button>
+          </div>
+        </div>
+      </AccessDialog>
+      <AccessDialog
+        v-if="panel==='history'"
+        title="项目记录"
+        wide
+        @close="panel=''"
+      >
+        <div class="npd sheet stack">
+          <div class="spread">
+            <h2>{{ project.title }}</h2><span class="pill info">{{ devStates[project.state] }}</span>
+          </div>
+          <small>负责人 {{ bundle.owner }} · {{ project.document.market }} 站 · 计划完成 {{ project.document.endDate||'待安排' }}</small>
+          <div class="row">
+            <button
+              class="plain"
+              @click="switchTab('info')"
+            >
+              项目资料与文件 · {{ bundle.files.length }}
+            </button><button
+              class="plain"
+              @click="switchTab('archive')"
+            >
+              项目归档与导出
+            </button>
+          </div>
+        </div>
+        <div
           v-if="writer&&!uncertain"
           class="dev-inline"
         >
@@ -306,7 +710,7 @@ void api.employees().then(v=>employees.value=v).catch(e=>error.value=message(e))
           </button><button
             class="dev-danger"
             :disabled="busy||uploadBusy"
-            @click="quick('DELETE',`删除项目「${project.title}」？删除后将从新品开发列表移除，无法在页面恢复。历史资料保留，候选关联解除，已关联的产品不受影响。`)"
+            @click="quick('DELETE',deletionPrompt(project))"
           >
             删除项目
           </button><button
@@ -332,39 +736,28 @@ void api.employees().then(v=>employees.value=v).catch(e=>error.value=message(e))
             终止
           </button>
         </div>
-      </header>
-      <div class="dev-stage-summary">
-        <span>当前阶段</span><strong>{{ devStages[project.stage] }}</strong><span class="dev-muted">{{ project.state==='DRAFT'?'完善产品资料后开始开发':project.state==='COMPLETED'?'已完成交接，资料保留可查':project.state==='PAUSED'?'项目已暂停，恢复后可继续开发':project.state==='TERMINATED'?'项目已终止，历史资料保留':project.stage==='DESIGN'?'整理设计图片，确认采用方案':project.stage==='SAMPLE'?'依据确认方案打样，记录各款验收结果':'核对资料与产品关联，完成定型交接' }}</span>
-      </div>
-      <nav
-        class="dev-tabs dev-detail-tabs"
-        aria-label="开发资料"
-        role="tablist"
-        @keydown="tabKey"
-      >
-        <button
-          v-for="t in detailTabs"
-          :id="`dev-tab-${t.id}`"
-          :key="t.id"
-          role="tab"
-          :aria-selected="tab===t.id"
-          :aria-controls="`dev-panel-${t.id}`"
-          :tabindex="tab===t.id?0:-1"
-          @click="tab=t.id"
+        <p
+          v-if="!bundle.records.some(r=>r.kind==='HISTORY')"
+          class="dev-empty"
         >
-          {{ t.name }}<span
-            v-if="t.count"
-            class="dev-tab-count"
-          >{{ t.count }}</span>
-        </button>
-      </nav>
-      <div
-        v-if="tab==='info'"
-        id="dev-panel-info"
-        role="tabpanel"
-        aria-labelledby="dev-tab-info"
-        tabindex="0"
-        class="dev-detail-content"
+          暂无变更记录
+        </p>
+        <article
+          v-for="h in bundle.records.filter(r=>r.kind==='HISTORY')"
+          :key="h.id"
+          class="dev-history"
+        >
+          <span>{{ date(h.createdAt) }}</span><strong>{{ h.document.action }}</strong><span>{{ h.document.actor }}</span><p v-if="h.document.detail">
+            {{ h.document.detail }}
+          </p>
+        </article>
+      </AccessDialog>
+      <AccessDialog
+        v-if="panel==='files'"
+        title="项目资料与文件"
+        wide
+        :busy="uploadBusy"
+        @close="panel=''"
       >
         <div class="dev-section">
           <div class="dev-section-head">
@@ -388,6 +781,8 @@ void api.employees().then(v=>employees.value=v).catch(e=>error.value=message(e))
         <DevelopmentUpload
           v-if="editable&&!uncertain"
           :project="id"
+          :initial-category="fileMode==='reference'?'REFERENCE':'PRODUCT'"
+          :initial-style="fileMode==='media'?selected?.id||'':''"
           :styles="project.document.styles"
           :disabled="busy"
           @busy="uploadBusy=$event"
@@ -437,7 +832,7 @@ void api.employees().then(v=>employees.value=v).catch(e=>error.value=message(e))
               /><span
                 v-else
                 class="dev-file-icon"
-              >{{ f.mediaType==='application/pdf'?'PDF':'设计源稿' }}</span>
+              >{{ f.mediaType==='application/pdf'?'PDF':f.mediaType==='video/mp4'?'▶ MP4':'设计源稿' }}</span>
             </button><div class="dev-file-info">
               <strong>{{ f.name }}</strong><small>{{ fileCategories[f.category] }} · {{ (f.sizeBytes/1048576).toFixed(1) }} MB {{ f.styleId?'· '+styleName(f.styleId):'' }}</small><div class="dev-inline">
                 <label
@@ -501,255 +896,15 @@ void api.employees().then(v=>employees.value=v).catch(e=>error.value=message(e))
             </button>
           </div>
         </section>
-      </div>
-      <div
-        v-if="tab==='designs'"
-        id="dev-panel-designs"
-        role="tabpanel"
-        aria-labelledby="dev-tab-designs"
-        tabindex="0"
-        class="dev-detail-content"
-      >
-        <div class="dev-section-head">
-          <div>
-            <h2>设计方案</h2><p class="dev-muted">
-              图片与源稿一起确认；确认后的内容保留为独立版本。
-            </p>
-          </div><button
-            v-if="editable&&!draftDesign"
-            class="dev-primary"
-            @click="edit('SAVE_DESIGN','新建设计版本',currentDesign?.document)"
-          >
-            ＋ 新建设计版本
-          </button>
-        </div><p
-          v-if="!designs.length"
-          class="dev-empty"
-        >
-          上传设计图和源稿后，新建第一版方案。
-        </p><article
-          v-for="v in designs"
-          :key="v.id"
-          class="dev-version"
-        >
-          <div class="dev-section-head">
-            <div>
-              <strong>V{{ v.sequence }} · {{ v.document.name||'设计方案' }}</strong> <span
-                class="dev-badge"
-                :data-state="v.state"
-              >{{ stateLabel(v.state) }}</span><p class="dev-muted">
-                {{ v.document.confirmedBy?'确认人 '+v.document.confirmedBy:'创建于 '+date(v.createdAt) }}
-              </p>
-            </div><div
-              v-if="editable"
-              class="dev-inline"
-            >
-              <button
-                v-if="v.state==='DRAFT'"
-                class="dev-secondary"
-                @click="edit('SAVE_DESIGN','编辑设计草稿',{...v.document,id:v.id})"
-              >
-                编辑
-              </button><button
-                v-if="v.state==='DRAFT'"
-                class="dev-primary"
-                :disabled="busy"
-                @click="quick('SUBMIT_DESIGN','提交此设计版本确认？',{id:v.id})"
-              >
-                提交确认
-              </button><button
-                v-if="v.state==='PENDING'"
-                class="dev-secondary"
-                :disabled="busy"
-                @click="quick('WITHDRAW_DESIGN','撤回后继续修改？',{id:v.id})"
-              >
-                撤回
-              </button><button
-                v-if="v.state==='PENDING'&&reviewer"
-                class="dev-primary"
-                :disabled="busy"
-                @click="quick('CONFIRM_DESIGN','确认这版方案？后续打样将依据这版方案。',{id:v.id})"
-              >
-                确认方案
-              </button>
-            </div>
-          </div><div class="dev-design-layout">
-            <div class="dev-design-previews">
-              <button
-                v-for="f in v.document.previewIds??[]"
-                :key="f"
-                @click="file(f)&&show(file(f)!)"
-              >
-                <DevelopmentImage
-                  :project="id"
-                  :file="f"
-                />
-              </button>
-            </div><div class="dev-design-description">
-              <p v-if="v.document.description">
-                {{ v.document.description }}
-              </p><div class="dev-style-tags">
-                <span
-                  v-for="s in v.document.styles??[]"
-                  :key="s.id"
-                >{{ s.name }}</span>
-              </div><h3 v-if="v.document.specifications?.length">
-                规格参数
-              </h3><dl
-                v-if="v.document.specifications?.length"
-                class="dev-specs"
-              >
-                <template
-                  v-for="s in v.document.specifications??[]"
-                  :key="s.id"
-                >
-                  <dt>{{ s.name }}</dt><dd>{{ s.value }}</dd>
-                </template>
-              </dl><h3 v-if="v.document.requirements?.length">
-                验收要求
-              </h3><ul v-if="v.document.requirements?.length">
-                <li
-                  v-for="r in v.document.requirements??[]"
-                  :key="r.id"
-                >
-                  {{ r.name }}
-                </li>
-              </ul><div class="dev-inline">
-                <button
-                  v-for="f in v.document.sourceIds??[]"
-                  :key="f"
-                  class="dev-link"
-                  :disabled="!session.canAccess(['development.download'])"
-                  @click="file(f)&&download(file(f)!)"
-                >
-                  {{ file(f)?.name||'源稿' }} ↓
-                </button><span
-                  v-if="!(v.document.sourceIds?.length)"
-                  class="dev-muted"
-                >无需源稿：{{ v.document.noSourceReason }}</span>
-              </div>
-            </div>
-          </div>
-        </article>
-      </div>
-      <div
-        v-if="tab==='samples'"
-        id="dev-panel-samples"
-        role="tabpanel"
-        aria-labelledby="dev-tab-samples"
-        tabindex="0"
-        class="dev-detail-content"
-      >
-        <div class="dev-section-head">
-          <div>
-            <h2>打样与验收</h2><p class="dev-muted">
-              每轮对应一个供应商和设计版本；实拍图按款式留存。
-            </p>
-          </div><div class="dev-inline">
-            <button
-              v-if="editable&&reviewer&&currentDesign"
-              class="dev-secondary"
-              @click="edit('EXEMPT_SAMPLE','批准免打样')"
-            >
-              无需打样
-            </button><button
-              v-if="editable&&currentDesign"
-              class="dev-primary"
-              @click="edit('SAVE_SAMPLE','登记新一轮打样')"
-            >
-              ＋ 登记打样
-            </button>
-          </div>
-        </div><p
-          v-if="!currentDesign"
-          class="dev-empty"
-        >
-          先在设计方案中确认当前版本。
-        </p><article
-          v-for="round in samples"
-          :key="round.id"
-          class="dev-version"
-        >
-          <div class="dev-section-head">
-            <div>
-              <strong>第 {{ round.sequence }} 轮 · {{ round.document.supplier }}</strong> <span class="dev-badge">{{ stateLabel(round.state) }}</span><p class="dev-muted">
-                依据方案 V{{ designs.find(v=>v.id===round.document.designId)?.sequence }} · 收到日期 {{ round.document.receivedDate||'待收样' }}
-              </p>
-            </div><div class="dev-inline">
-              <button
-                v-if="editable&&round.state!=='REVIEWED'&&round.document.designId===currentDesign?.id"
-                class="dev-secondary"
-                @click="edit('SAVE_SAMPLE','更新打样进度',{...round.document,id:round.id})"
-              >
-                编辑
-              </button><button
-                v-if="editable&&reviewer&&round.state==='RECEIVED'&&round.document.designId===currentDesign?.id"
-                class="dev-primary"
-                @click="edit('REVIEW_SAMPLE','样品验收',{...round.document,id:round.id})"
-              >
-                验收样品
-              </button><button
-                v-if="editable&&currentDesign&&round.state==='REVIEWED'"
-                class="dev-secondary"
-                @click="reuseSample(round)"
-              >
-                复核复用
-              </button>
-            </div>
-          </div><div class="dev-sample-styles">
-            <section
-              v-for="r in round.document.results??[]"
-              :key="r.styleId"
-            >
-              <h3>
-                {{ styleName(r.styleId) }} <span
-                  v-if="round.state==='REVIEWED'"
-                  class="dev-badge"
-                >{{ stateLabel(r.conclusion) }}{{ project.document.finalSamples?.[r.styleId]===round.id?' · 最终样品':'' }}</span>
-              </h3><div class="dev-design-previews">
-                <button
-                  v-for="f in r.photoIds"
-                  :key="f"
-                  @click="file(f)&&show(file(f)!)"
-                >
-                  <DevelopmentImage
-                    :project="id"
-                    :file="f"
-                  />
-                </button>
-              </div><ul v-if="r.checks?.length">
-                <li
-                  v-for="check in r.checks"
-                  :key="check.requirementId"
-                >
-                  {{ designs.find(v=>v.id===round.document.designId)?.document.requirements?.find(q=>q.id===check.requirementId)?.name }}：{{ check.result==='PASS'?'符合':'不符合' }} {{ check.note }}
-                </li>
-              </ul><p>{{ r.evidence }}</p><p
-                v-if="r.reason"
-                class="dev-error"
-              >
-                {{ r.reason }}
-              </p>
-            </section>
-          </div><small v-if="round.document.reviewer">验收人：{{ round.document.reviewer }}</small>
-        </article><article
-          v-for="r in bundle.records.filter(r=>r.kind==='EXEMPTION')"
-          :key="r.id"
-          class="dev-version"
-        >
-          <strong>免打样批准 · {{ r.document.reviewer }}</strong><p>{{ r.document.reason }}</p>
-        </article>
-      </div>
-      <div
-        v-if="tab==='handover'"
-        id="dev-panel-handover"
-        role="tabpanel"
-        aria-labelledby="dev-tab-handover"
-        tabindex="0"
-        class="dev-detail-content"
+      </AccessDialog>
+      <AccessDialog
+        v-if="panel==='archive'"
+        title="项目归档与导出"
+        wide
+        @close="panel=''"
       >
         <section class="dev-section">
-          <h2>定型交接</h2><template v-if="!handover">
+          <h2>项目归档</h2><template v-if="!handover">
             <p>设计方案、样品验收和款式对应 SKU 准备齐全后，交给接收人。</p><ul
               v-if="bundle.readiness.length"
               class="dev-checklist"
@@ -769,13 +924,13 @@ void api.employees().then(v=>employees.value=v).catch(e=>error.value=message(e))
               v-if="editable&&reviewer"
               class="dev-primary"
               :disabled="busy||!!bundle.readiness.length"
-              @click="edit('COMPLETE','确认定型交接')"
+              @click="edit('COMPLETE','确认项目归档')"
             >
-              关联产品并确认交接
+              核对各款并归档
             </button>
           </template><template v-else>
             <p class="dev-ready">
-              ✓ 已完成定型交接，资料已冻结
+              ✓ 已完成项目归档，资料已冻结
             </p><dl class="dev-specs">
               <dt>产品</dt><dd>{{ handover.document.productName }}</dd><dt>接收人</dt><dd>{{ handover.document.receiver }}</dd><dt>完成时间</dt><dd>{{ date(String(handover.document.completedAt)) }}</dd>
             </dl><div
@@ -801,91 +956,15 @@ void api.employees().then(v=>employees.value=v).catch(e=>error.value=message(e))
             </div>
           </template>
         </section>
-      </div>
-      <div
-        v-if="tab==='history'"
-        id="dev-panel-history"
-        role="tabpanel"
-        aria-labelledby="dev-tab-history"
-        tabindex="0"
-        class="dev-detail-content"
-      >
-        <p
-          v-if="!bundle.records.some(r=>r.kind==='HISTORY')"
-          class="dev-empty"
-        >
-          暂无变更记录
-        </p>
-        <article
-          v-for="h in bundle.records.filter(r=>r.kind==='HISTORY')"
-          :key="h.id"
-          class="dev-history"
-        >
-          <span>{{ date(h.createdAt) }}</span><strong>{{ h.document.action }}</strong><span>{{ h.document.actor }}</span><p v-if="h.document.detail">
-            {{ h.document.detail }}
-          </p>
-        </article>
-      </div>
+      </AccessDialog>
     </template>
-    <AccessDialog
+    <ProjectCreate
       v-if="createOpen"
-      title="新建开发项目"
-      :dirty="!!createDraft.title"
-      :busy="busy||createUncertain"
-      dialog-class="dev-editor"
+      :employees="employees"
+      @busy="busy=$event"
       @close="createOpen=false"
-    >
-      <form
-        id="dev-create"
-        class="dev-form"
-        @submit.prevent="create"
-      >
-        <p
-          v-if="editError"
-          class="dev-error"
-          role="alert"
-        >
-          {{ editError }}
-        </p><label>项目名称<input
-          v-model.trim="createDraft.title"
-          maxlength="300"
-          required
-          placeholder="给这个产品想法起个好识别的名字"
-        ></label><div class="dev-fields">
-          <label>负责人<select
-            v-model="createDraft.ownerId"
-            v-single-select
-            required
-          ><option
-            v-for="e in employees"
-            :key="e.id"
-            :value="e.id"
-          >{{ e.name }}</option></select></label><label>Amazon 站点<select
-            v-model="createDraft.market"
-            v-single-select
-          ><option
-            v-for="s in ['US','CA','MX','UK','DE','FR','IT','ES','JP','AU']"
-            :key="s"
-          >{{ s }}</option></select></label>
-        </div><p class="dev-muted">
-          创建后上传产品参考图、设计图和源稿。
-        </p>
-      </form><template #footer>
-        <button
-          class="dev-secondary"
-          :disabled="busy||createUncertain"
-          @click="cancelCreate"
-        >
-          取消
-        </button><button
-          form="dev-create"
-          class="dev-primary"
-          :disabled="busy"
-        >
-          {{ busy?'创建中…':createUncertain?'核对原创建结果':'创建项目' }}
-        </button>
-      </template>
-    </AccessDialog>
+      @created="created"
+    />
     <DevelopmentEditor
       v-if="editor&&bundle"
       :key="editor.action"
@@ -930,11 +1009,22 @@ void api.employees().then(v=>employees.value=v).catch(e=>error.value=message(e))
             :title="note.document.description"
           >{{ i+1 }}</span>
         </div>
-      </template><iframe
+      </template><video
+        v-else-if="pdfUrl&&preview.mediaType==='video/mp4'"
+        :src="pdfUrl"
+        controls
+        style="width:100%;max-height:65vh"
+      />
+      <iframe
         v-else-if="pdfUrl"
         :src="pdfUrl"
         title="PDF预览"
-      /><template #footer>
+      /><p
+        v-else
+        role="status"
+      >
+        {{ error||'正在加载预览…' }}
+      </p><template #footer>
         <button
           class="dev-secondary"
           @click="stepPreview(-1)"

@@ -27,7 +27,7 @@ class ExternalImageService {
     private ExternalImageSource source(String url,Authentication a){return sources.stream().filter(s->has(a,s.permission())&&s.contains(url)).findFirst().orElse(null);}
     String resolve(String url,String draftPermission,Authentication a,AuthenticatedActor actor)throws IOException {
         ExternalImageFetcher.validate(url);var source=source(url,a);
-        boolean draft=source==null&&sources.stream().anyMatch(s->s.permission().equals(draftPermission)&&has(a,draftPermission.replace(".read",".write")));
+        boolean draft=source==null&&sources.stream().anyMatch(s->s.permission().endsWith(".read")&&s.permission().equals(draftPermission)&&has(a,draftPermission.replace(".read",".write")));
         if(source==null&&!draft)throw new CatalogImageException(403,"IMAGE_SOURCE_DENIED","当前资料未关联此图片，或没有查看权限");
         boolean lossless=source!=null?source.lossless():"suppliers.read".equals(draftPermission);
         String id=register(url,lossless,draft?actor.userId():null);

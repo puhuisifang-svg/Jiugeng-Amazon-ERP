@@ -7,6 +7,8 @@ import {vSingleSelect} from '@/directives/singleSelect'
 import {domainApi,type ProductDetailDto} from '@/api/domain'
 import {createRequestId} from '@/utils/requestId'
 import {type Bundle,type EntryDocument,type SampleResult,type Style,type Requirement} from '@/api/visualDevelopment'
+import CodexTasks from './CodexTasks.vue'
+import {getProjectHandovers} from '@/api/developmentHandover'
 import DevelopmentFilePicker from './DevelopmentFilePicker.vue'
 const props=defineProps<{action:string;title:string;bundle:Bundle;employees:{id:string;name:string}[];seed?:EntryDocument|undefined;busy:boolean;uncertain?:boolean;error:string}>(),emit=defineEmits<{close:[];save:[data:object];retry:[]}>()
 const d=props.bundle.project.document,current=props.bundle.records.find(e=>e.kind==='DESIGN'&&e.state==='CONFIRMED')
@@ -14,6 +16,7 @@ const seed=props.seed??{}
 const form=ref({id:String(seed.id??''),title:props.bundle.project.title,ownerId:props.bundle.project.ownerId,goal:d.goal??'',market:d.market||'US',category:d.category||'',endDate:d.endDate||'',sourceUrl:d.sourceUrl||'',asin:d.asin||'',styles:JSON.parse(JSON.stringify(seed.styles??d.styles)) as Style[],requirements:JSON.parse(JSON.stringify(seed.requirements??d.requirements)) as Requirement[],specifications:JSON.parse(JSON.stringify(seed.specifications??d.specifications)) as Requirement[],name:seed.name||'',description:seed.description||'',previewIds:seed.previewIds??[],sourceIds:seed.sourceIds??[],noSourceReason:seed.noSourceReason||'',supplier:seed.supplier||'',status:seed.status||'PENDING',sentDate:seed.sentDate||'',receivedDate:seed.receivedDate||'',results:JSON.parse(JSON.stringify(seed.results??(current?.document.styles??d.styles).map(s=>({styleId:s.id,photoIds:[],conclusion:'PASS',evidence:'',reason:'',final:false})))) as SampleResult[],reuseFrom:String(seed.reuseFrom??''),reason:'',receiverId:'',productId:'',mappings:(current?.document.styles??d.styles).map(s=>({styleId:s.id,skuId:''})),styleIds:[] as string[],evidenceIds:[] as string[],fileId:String(seed.fileId??''),x:Number(seed.x??0.5),y:Number(seed.y??0.5),required:true,reply:'',photoIds:[] as string[]})
 const reviewDesign=props.bundle.records.find(e=>e.kind==='DESIGN'&&e.id===seed.designId)??current
 const checks=reviewDesign?.document.requirements??[]
+for(const result of form.value.results)if(!result.conclusion)result.conclusion=''
 for(const result of form.value.results)result.checks=checks.map(r=>result.checks?.find(c=>c.requirementId===r.id)??{requirementId:r.id,result:'',note:''})
 const initial=JSON.stringify(form.value),dirty=computed(()=>JSON.stringify(form.value)!==initial),products=ref<ProductDetailDto[]>([]),query=ref(''),productError=ref('')
 const filtered=computed(()=>products.value.filter(p=>`${p.productName} ${p.productCode}`.toLowerCase().includes(query.value.toLowerCase()))),product=computed(()=>products.value.find(p=>p.id===form.value.productId))
@@ -22,7 +25,13 @@ const styleName=(id:string)=>(current?.document.styles??d.styles).find(s=>s.id==
 function addRow(key:'styles'|'requirements'|'specifications'){form.value[key].push({id:createRequestId(),name:'',...(key==='specifications'?{value:''}:{})})}
 async function cancel(){if(!props.busy&&!props.uncertain&&(!dirty.value||await confirmAction('放弃未保存的修改？',{unsaved:true,discardLabel:'放弃并关闭'})))emit('close')}
 function save(){const f=form.value;let result:object=f;if(props.action==='SAVE_PROJECT')result={title:f.title,ownerId:f.ownerId,goal:f.goal,market:f.market,category:f.category,endDate:f.endDate,sourceUrl:f.sourceUrl,asin:f.asin,styles:f.styles,requirements:f.requirements,specifications:f.specifications};else if(props.action==='SAVE_DESIGN')result={id:f.id,name:f.name,description:f.description,styles:f.styles,requirements:f.requirements,specifications:f.specifications,previewIds:f.previewIds,sourceIds:f.sourceIds,noSourceReason:f.noSourceReason};else if(props.action==='SAVE_SAMPLE')result={id:f.id,supplier:f.supplier,status:f.status,sentDate:f.sentDate,receivedDate:f.receivedDate,results:f.results,reuseFrom:f.reuseFrom,reason:f.reason};else if(props.action==='REVIEW_SAMPLE')result={id:f.id,results:f.results};else if(props.action==='COMPLETE')result={receiverId:f.receiverId,productId:f.productId,mappings:f.mappings};emit('save',result)}
-onMounted(async()=>{if(props.action==='COMPLETE')try{products.value=(await domainApi.products()).items.filter(p=>p.status==='ACTIVE')}catch{productError.value='产品加载失败，请关闭后重试'}})
+const aiStyle=ref(d.styles[0]?.id||'')
+const designFiles=computed(()=>props.bundle.files.filter(f=>form.value.previewIds.includes(f.id)&&(!f.styleId||f.styleId===aiStyle.value)).slice(0,6).map(f=>f.id))
+onMounted(async()=>{if(props.action==='COMPLETE')try{
+ products.value=(await domainApi.products()).items.filter(p=>p.status==='ACTIVE')
+ const rows=await getProjectHandovers(props.bundle.project.id)
+ if(rows.length){form.value.productId=rows[0]!.productId;for(const item of form.value.mappings)item.skuId=rows.find(r=>r.styleId===item.styleId)?.skuId||''}
+}catch{productError.value='产品或交接记录加载失败，请关闭后重试'}})
 </script>
 <template>
   <AccessDialog
@@ -100,7 +109,27 @@ onMounted(async()=>{if(props.action==='COMPLETE')try{products.value=(await domai
             maxlength="2000"
             placeholder="这一版改了什么"
           ></label>
-        </div><DevelopmentFilePicker
+        </div>
+        <label v-if="d.styles.length>1">核图款式<select
+          v-model="aiStyle"
+          v-single-select
+        ><option
+          v-for="s in d.styles"
+          :key="s.id"
+          :value="s.id"
+        >{{ s.name }}</option></select></label>
+        <CodexTasks
+          v-if="aiStyle"
+          :project-id="bundle.project.id"
+          :style-id="aiStyle"
+          kind="design"
+          :values="{name:form.name,description:form.description,goal:d.goal||'',risk:d.analysis?.risk||'',requirements:JSON.stringify(form.requirements).slice(0,10000),specifications:JSON.stringify(form.specifications).slice(0,10000)}"
+          :labels="{name:'方案名称',description:'图纸核查与工厂说明'}"
+          :file-ids="designFiles"
+          :readonly="busy||!!uncertain"
+          @apply="Object.assign(form,$event)"
+        />
+        <DevelopmentFilePicker
           v-model="form.previewIds"
           :project="bundle.project.id"
           :files="bundle.files"
@@ -204,6 +233,16 @@ onMounted(async()=>{if(props.action==='COMPLETE')try{products.value=(await domai
               本轮不包含此款
             </button>
           </div><DevelopmentFilePicker
+            v-if="action==='REVIEW_SAMPLE'&&seed.factoryOrder"
+            :model-value="result.photoIds"
+            :project="bundle.project.id"
+            :files="bundle.files.filter(f=>result.photoIds.includes(f.id))"
+            disabled
+            images
+            label="工厂回传实拍 · 本轮原图已锁定"
+          />
+          <DevelopmentFilePicker
+            v-else
             v-model="result.photoIds"
             :project="bundle.project.id"
             :files="bundle.files"
@@ -214,7 +253,12 @@ onMounted(async()=>{if(props.action==='COMPLETE')try{products.value=(await domai
               <label>验收结果<select
                 v-model="result.conclusion"
                 v-single-select
-              ><option value="PASS">合格</option><option value="FIX">需要改进</option><option value="FAIL">不合格</option></select></label><label class="dev-checkbox"><input
+                required
+                @change="result.final=false"
+              ><option
+                value=""
+                disabled
+              >选择验收结果</option><option value="PASS">合格</option><option value="FIX">需要改进</option><option value="FAIL">不合格</option></select></label><label class="dev-checkbox"><input
                 v-model="result.final"
                 type="checkbox"
                 :disabled="result.conclusion!=='PASS'"

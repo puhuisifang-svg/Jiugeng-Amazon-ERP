@@ -1,11 +1,24 @@
 import type { NameStyleSpan } from '@/utils/productName'
 import type { TodayShipment } from '@/api/dashboard'
 
-// Compare whole fields only. Keep the original remark intact so its style offsets remain valid.
-export function separateRequirements(item: Pick<TodayShipment, 'remark' | 'customerProduct'>) {
+const normalized = (text?: string) => text?.trim().replace(/\r\n?/g, '\n') ?? ''
+
+// Seed the editable draft once. An explicit edit or an empty string is authoritative after that.
+export function initialShipmentRemark(order?: string, line?: string) {
+  const header = normalized(order)
+  const detail = normalized(line)
+  return header && detail && header !== detail ? `${header}\n${detail}` : header || detail
+}
+
+// The order editor may have copied the entire special requirement into a line note.
+// Compare complete blocks, never substrings. Keep rich text and its offsets intact.
+export function separateRequirements(item: Pick<TodayShipment, 'remark' | 'customerProduct' | 'orderAllocation'>) {
   const requirements = item.customerProduct?.requirements
-  const comparable = (text?: string) => text?.trim().replace(/\r\n?/g, '\n') ?? ''
-  return requirements?.trim() && comparable(requirements) !== comparable(item.remark) ? requirements : ''
+  const special = normalized(requirements)
+  const note = normalized(item.remark)
+  if (!special || special === note) return ''
+  if (item.orderAllocation && (note.startsWith(special + '\n') || note.endsWith('\n' + special))) return ''
+  return requirements ?? ''
 }
 
 // One whitelisted flag per UTF-16 code unit, matching textarea selection offsets.

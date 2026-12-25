@@ -16,7 +16,9 @@ import org.springframework.http.HttpStatus;
 /** Shared versioned workspace. Identity creation and approval events stay in the owning modules. */
 @Service @Transactional
 public class LaunchWorkspace {
-    public record Command(Long version,String action,String reason,boolean selfConfirmed) {}
+    public record Command(Long version,String action,String reason,boolean selfConfirmed,JsonNode transfer) {
+        public Command(Long version,String action,String reason,boolean selfConfirmed){this(version,action,reason,selfConfirmed,null);}
+    }
     public record Save(Long version,JsonNode document) {}
     public record View(String kind,String id,String state,int stage,long version,JsonNode document,JsonNode baseline,JsonNode proposal,JsonNode riskReview,List<String> issues,Object calculation,List<Revision> history) {}
     public record Revision(long version,String action,String actor,String reason,String date,JsonNode snapshot) {}
@@ -47,7 +49,7 @@ public class LaunchWorkspace {
     private void version(View v,Long expected){require(expected!=null,"版本号必填");if(v.version()!=expected)throw new ResponseStatusException(HttpStatus.CONFLICT,"资料已更新，请重新载入对比；输入未覆盖他人修改");}
     public View save(String kind,String id,Save input,AuthenticatedActor actor){
         View v=read(kind,id,true);version(v,input.version());
-        require(Set.of("NEW","EVALUATING","RETURNED","DRAFT","ACTIVE").contains(v.state()),"当前状态只读，请先撤回或恢复");
+        require(kind.equals("CANDIDATE")||Set.of("DRAFT","ACTIVE").contains(v.state()),"当前状态只读，请先撤回或恢复");
         require(v.proposal().isEmpty(),"请先处理待审核变更");validate(input.document());
         ObjectNode d=input.document().deepCopy();
         boolean changed=!fingerprint(v.document()).equals(fingerprint(d));

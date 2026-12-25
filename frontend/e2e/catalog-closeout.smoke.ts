@@ -19,6 +19,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 800, height: 600 
       if (path === '/api/v1/products/inventory/balances') return route.fulfill({ json: [{ variantId: variant.id, quantity: 8 }] })
       if (path === `/api/v1/products/inventory/${variant.id}/transactions`) return route.fulfill({ json: { items: [], total: 0, page: 0, size: 20 } })
       if (path === '/api/v1/samples/capabilities') return route.fulfill({ json: { closeoutVersion: 1 } })
+      if (path === '/api/v1/samples/pending-handovers' && route.request().method() === 'GET') return route.fulfill({ json: [] })
       if (path === '/api/v1/samples/parents' || path === '/api/v1/samples/locations') return route.fulfill({ json: [] })
       if (path === '/api/v1/samples') return route.fulfill({ json: { items: [sample], totalCount: 1 } })
       if (path === `/api/v1/samples/${sample.id}`) return route.fulfill({ json: sample })

@@ -1,3 +1,9 @@
+## ERP-163～171 已生产发布（2026-12-25，PJM）
+
+- [发布 PR #65](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/pull/65) 已合并，[Production 51738387018](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/actions/runs/51738387018) 实际deploy成功。线上应用 `e8dd7280d782892769d96df69468814caa30c9d4`，双公网版本HTTP200且匹配；健康、库/文件备份及130项实际迁移集合（含V119～130）通过。
+- STORE Apify优先及鸥鹭补缺按用户澄清保留r9/r11候选逻辑；未改生产限额、开关或预留机制，未付费探测。鸥鹭独立密钥/绑定尚未独立核验，不宣称已绑定。
+- 短信accepted仅代表受理。实际deploy134秒、完整流程392秒、上传零重试。[完整发布证据](../../deliverables/pjm/ERP163_171_PRODUCTION_RELEASE_2026-12-25.md)保留精确SHA、迁移、最终报告及验收边界。下方本地/交接记录为历史阶段，不代表当前未发布。
+
 ## ERP-163 至 ERP-171 统一验证与发布交接（2026-12-25，Codex）
 
 - 用户已授权本轮全量上线，委托持续协调至发布完成。分支 `feature/ERP-163-product-split-view`，基线 `26b1b85f274d962399e7d2c5e9f0f5d0352e4580`。正式交接时 101 个已跟踪修改和 165 个新文件，均未暂存或提交。涉及产品与资料库、新品开发、定样及样品、候选池、鸥鹭至 r14、首页发货、产品与上新监控、报关单只读入口。包含[开发机连接器](../../scripts/codex/README.md)。此处为本地验证记录，提交、合并、部署及生产回执由 PJM 接手。

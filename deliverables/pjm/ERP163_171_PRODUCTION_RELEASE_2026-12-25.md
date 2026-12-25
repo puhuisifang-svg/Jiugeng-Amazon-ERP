@@ -13,7 +13,7 @@
 - deploy日志明确返回 `Database backup completed` 与目标SHA的 `Deployment verified`。发布后回执 `stage:postdeploy`、`ok:true`、`issues:[]`；11项主机检查全部true，包含 `backup_sql`、`backup_files`、健康、服务和迁移集合。
 - 生产迁移清单包含完整130项（117 SQL＋13 Java），新增V119～V130全部在实际清单内；没有降库或清理历史数据。备份证明限于既有数据库及本地目录覆盖，不扩大为全OSS备份或已演练恢复。
 - 快递100、Apify、amazon_public 均configured，文件／运行时匹配。未改托管配置、预算、开关、令牌或既有预留机制，未发起独立付费验证。
-- STORE策略曾因交接措辞暂缓合并；用户随后明确本轮r9/r11已批准STORE Apify优先、鸥鹭补缺，旧PRODUCT-only被本轮功能替代。按原候选发布，没有为澄清改动代码。
+- 用户授权本轮全量发布，Codex 依据 ERP-165 r9/r11 的既有变更范围澄清交接措辞，保留候选的 STORE Apify 优先与鸥鹭补缺，未另改预算或生产开关。这是本次受托方对其交接表述的澄清，并非用户在发布过程中另发 STORE 确认。按原候选发布，没有为澄清改动代码。
 - [Release result 51739252939](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/actions/runs/51739252939) success，报告确认实际部署与双入口版本匹配。短信 `accepted` 仅表示供应商受理，不代表手机送达；没有人工重发。
 - 上传83,727,131字节、80块、1次状态查询、0重试；传输79.537秒、客户端总耗时122.666秒，激活attempted/acknowledged均true。Maven及pnpm缓存均命中。
 - 本地忽略目录 `.local/erp163171-release/production-receipts/` 留存部署回执，`final-result/` 留存最终结果报告。原包由Production artifact留存，不提交凭据、业务数据或运行包。

@@ -388,7 +388,7 @@ const tasks=computed(()=>{
               >
                 <CandidatePicture
                   v-bind="originImage"
-                  large
+                  gallery
                 />
                 <span class="ncaption">候选参考图</span>
                 <span class="nexpand"><DeskIcon name="zoom" /></span>

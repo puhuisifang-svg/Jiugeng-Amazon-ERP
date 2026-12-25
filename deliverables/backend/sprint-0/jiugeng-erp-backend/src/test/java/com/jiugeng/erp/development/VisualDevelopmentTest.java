@@ -90,7 +90,13 @@ class VisualDevelopmentTest {
   mvc.perform(post(BASE+"/"+id+"/uploads/"+fid+"/complete").header("Authorization",token)).andExpect(status().isOk());
   mvc.perform(get(BASE+"/"+other+"/files/"+fid+"/thumbnail").header("Authorization",token)).andExpect(status().isNotFound());
   mvc.perform(get(BASE+"/"+id+"/files/"+fid+"/thumbnail")).andExpect(status().isUnauthorized());
-  mvc.perform(get(BASE+"/"+id+"/files/"+fid+"/thumbnail").header("Authorization",token)).andExpect(status().isOk()).andExpect(content().contentType("image/jpeg"));
+  String thumbUrl=BASE+"/"+id+"/files/"+fid+"/thumbnail";
+  var response=mvc.perform(get(thumbUrl).header("Authorization",token)).andExpect(status().isOk()).andExpect(content().contentType("image/jpeg")).andReturn().getResponse();
+  String etag=response.getHeader("ETag");
+  assertThat(etag).isNotBlank();
+  assertThat(response.getHeader("Cache-Control")).contains("private","no-cache");
+  mvc.perform(get(thumbUrl).header("Authorization",token).header("If-None-Match",etag)).andExpect(status().isNotModified());
+  mvc.perform(get(thumbUrl.replace(id,other)).header("Authorization",token).header("If-None-Match",etag)).andExpect(status().isNotFound());
   ObjectNode d=object().put("name","测试方案").put("noSourceReason","标准现货结构");d.putArray("previewIds").add(fid);d.putArray("sourceIds");d.putArray("requirements").addObject().put("id","requirement-1").put("name","外观符合方案");
   var saved=send(id,command(id,"SAVE_DESIGN",d),200);String designId=records(saved,"DESIGN").get(0).path("id").asText();
   send(id,command(id,"SUBMIT_DESIGN",object().put("id",designId)),200);send(id,command(id,"CONFIRM_DESIGN",object().put("id",designId)),200);

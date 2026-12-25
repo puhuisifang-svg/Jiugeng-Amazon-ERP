@@ -4,7 +4,7 @@ import { catalogApi } from '@/api/catalog'
 import { runtimeConfig } from '@/config/runtime'
 import { ApiError, getSessionToken } from '@/api/client'
 import { evictCachedImage, peekCachedImage, promoteCachedImage, IMAGE_SESSION_CHANGED, type ImagePriority } from '@/utils/catalogImageCache'
-const props = withDefaults(defineProps<{ imageId?: string | null | undefined; imageUrl?: string | null | undefined; fallbackUrl?: string | undefined; draftPermission?: string | undefined; variant?: 'thumbnail' | 'original'; alt: string; fullOnly?: boolean; gallery?: boolean }>(), { variant: 'thumbnail', imageId: undefined, imageUrl: undefined, fallbackUrl: undefined, draftPermission: undefined })
+const props = withDefaults(defineProps<{ imageId?: string | null | undefined; imageUrl?: string | null | undefined; fallbackUrl?: string | undefined; draftPermission?: string | undefined; variant?: 'thumbnail' | 'gallery' | 'original'; alt: string; fullOnly?: boolean; gallery?: boolean }>(), { variant: 'thumbnail', imageId: undefined, imageUrl: undefined, fallbackUrl: undefined, draftPermission: undefined })
 const host = ref<HTMLElement>(), source = ref(''), failed = ref(false), previewFailed = ref(false), revision = ref(0)
 const visible = ref((props.variant === 'original' && !props.gallery) || typeof IntersectionObserver === 'undefined')
 const priority = ref<ImagePriority>(props.variant === 'original' && !props.gallery ? 'preview' : 'prefetch')
@@ -34,12 +34,12 @@ watch(() => [imageKey.value, props.variant, visible.value, revision.value] as co
   const current = new AbortController(); controller = current
   onCleanup(() => current.abort())
   if (variant === 'original' && !props.fullOnly) {
-    const small = peekCachedImage(getSessionToken() ?? '', `${id}/thumbnail`)
+    const small = peekCachedImage(getSessionToken() ?? '', `${id}/gallery`) ?? peekCachedImage(getSessionToken() ?? '', `${id}/thumbnail`)
     if (small) source.value = URL.createObjectURL(small)
   }
   try {
     const level = variant === 'original' && !props.gallery ? 'preview' : priority.value
-    const blob = props.imageId ? await catalogApi.imageBlob(props.imageId, variant, current.signal, level)
+    const blob = props.imageId ? await catalogApi.imageBlob(props.imageId, variant === 'gallery' ? 'original' : variant, current.signal, level)
       : await catalogApi.externalImageBlob(imageUrl.value!, variant, current.signal, level, alternate.value ? undefined : props.draftPermission)
     if (!current.signal.aborted) { revoke(); source.value = URL.createObjectURL(blob) }
   } catch (error) {

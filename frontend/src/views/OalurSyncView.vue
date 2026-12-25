@@ -16,7 +16,7 @@ const state=ref<OalurStatus>(),items=ref<OalurItem[]>([]),total=ref(0),page=ref(
 const edit=ref<OalurSettings>(),account=ref(false),logs=ref<OalurRun[]>(),selected=ref(''),confirmRun=ref(false)
 const row=computed(()=>items.value.find(item=>item.asin===selected.value))
 const run=computed(()=>state.value?.run)
-const ready=computed(()=>state.value?.connection==='READY')
+const ready=computed(()=>state.value?.installed && state.value.connection==='READY')
 const running=computed(()=>['QUEUED','RUNNING'].includes(state.value?.run?.state||''))
 const tokenRequired=computed(()=>state.value?.connection==='TOKEN_REQUIRED')
 const retrying=computed(()=>run.value?.state==='ERROR')
@@ -143,18 +143,18 @@ onBeforeUnmount(()=>{seq++;clearInterval(timer);window.removeEventListener('oalu
               <div class="line">
                 <h1>鸥鹭 API 同步</h1><span
                   class="badge"
-                  :class="{warning:state.connection!=='READY'}"
-                >{{ paused?'令牌失效':tokenRequired?'待获取令牌':ready?'已连接':'待配置' }}</span>
+                  :class="{warning:!ready}"
+                >{{ !state.installed?(state.keyState==='RESTORE'?'密钥异常':'待初始化'):paused?'令牌失效':tokenRequired?'待获取令牌':ready?'已连接':'待绑定' }}</span>
               </div>
               <div class="line">
                 <small>{{ state.account?'AppID '+state.account:state.accessKind==='SHARED'?'已有令牌':'鸥鹭开放平台' }} · {{ state.accessKind==='APP'?'按需续期':ready?'不自动换发':'等待验证' }}</small>
                 <button
                   v-if="ready"
                   class="link"
-                  :disabled="running||!state.installed"
+                  :disabled="running||busy"
                   @click="account=true"
                 >
-                  管理授权
+                  密钥与账号
                 </button>
               </div>
             </div>
@@ -173,10 +173,10 @@ onBeforeUnmount(()=>{seq++;clearInterval(timer);window.removeEventListener('oalu
               </button>
               <button
                 class="start"
-                :disabled="!state.installed||busy||running||ready&&!total&&run?.state!=='ERROR'"
+                :disabled="busy||(ready&&(running||(!total&&run?.state!=='ERROR')))"
                 @click="begin"
               >
-                {{ !ready?(tokenRequired?'使用原绑定':paused?'重新验证':'连接 API'):running?'同步中…':retrying?'重试剩余商品':'立即同步' }}
+                {{ !state.installed?(state.keyState==='RESTORE'?'查看恢复方式':'连接 API'):!ready?(tokenRequired?'使用原绑定':paused?'重新验证':'连接 API'):running?'同步中…':retrying?'重试剩余商品':'立即同步' }}
               </button>
             </div>
           </div>
@@ -224,7 +224,7 @@ onBeforeUnmount(()=>{seq++;clearInterval(timer);window.removeEventListener('oalu
             v-if="!state.installed"
             class="hint warning"
           >
-            本机尚未配置加密密钥，请联系管理员。
+            {{ state.keyState==='RESTORE'?'未能加载原密钥，已暂停连接。请恢复当前环境的原密钥。':'首次连接需先生成本环境的独立密钥，再绑定鸥鹭账号。点击「连接 API」开始。' }}
           </div>
           <div
             v-else-if="!ready"
@@ -407,6 +407,7 @@ onBeforeUnmount(()=>{seq++;clearInterval(timer);window.removeEventListener('oalu
         <OalurAccount
           v-if="account"
           :status="state"
+          @initialized="state=$event"
           @close="account=false"
           @verified="verified"
         />

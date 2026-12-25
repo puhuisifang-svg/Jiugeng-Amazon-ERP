@@ -190,6 +190,17 @@ class CodexTaskControllerTest {
         javax.imageio.ImageIO.write(new java.awt.image.BufferedImage(1000,500,java.awt.image.BufferedImage.TYPE_INT_ARGB),"png",original);
         jdbc.update("INSERT INTO launch_attachment(id,kind,entity_id,file_name,media_type,file_data,byte_size,actor_id) VALUES(?,'CANDIDATE',?,'example.png','image/png',?,?,?)",
             photo,candidate,original.toByteArray(),original.size(),userId);
+        String path="/api/v1/selection/workbench/"+candidate+"/pictures/"+photo;
+        var response=mvc.perform(get(path).header("Authorization",token)).andExpect(status().isOk()).andReturn().getResponse();
+        String tag=response.getHeader("ETag");
+        assertThat(tag).isNotBlank();
+        assertThat(response.getHeader("Cache-Control")).contains("private","no-cache");
+        assertThat(response.getHeaders("Vary")).contains("Authorization");
+        assertThat(javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(response.getContentAsByteArray())).getWidth()).isEqualTo(800);
+        mvc.perform(get(path).header("Authorization",token).header("If-None-Match",tag)).andExpect(status().isNotModified());
+        mvc.perform(get(path).header("If-None-Match",tag)).andExpect(status().isUnauthorized());
+        mvc.perform(get(path.replace(candidate,id())).header("Authorization",token).header("If-None-Match",tag))
+            .andExpect(status().isNotFound());
         body.withArray("fileIds").add(photo);
         String task=send(ROOT+"/submit",token,body,200).path("id").asText();
         pair();

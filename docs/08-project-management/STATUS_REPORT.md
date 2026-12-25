@@ -1,3 +1,21 @@
+## ERP-172、ERP-173 发布前验证与交接（2026-12-25，Codex）
+
+- 用户明确授权上线，要求发布成功后核验鸥鹭配置入口和图片速度。PJM 接管前分支 `feature/ERP-172-173-oalur-image-delivery`，基线 `97f8b0178f5f0f73913214cb711e5a0449271380`。38 项已跟踪变更和 6 个新增文件，全部未暂存、未提交。范围见下方本地记录。没有依赖、生产开关、导入契约或迁移调整。
+- 后端目录 `./mvnw clean verify` 成功，670 项中 669 通过，失败与错误均为 0，外部真实存储连接检查 `OssConnectivityTest` 条件跳过 1 项。前端目录 `pnpm quality` 通过，218 个文件共 1272 项通过，含静态检查、类型检查及生产构建。前端目录 `pnpm exec playwright test --output=/tmp/erp173-release.CRbhVu/pw` 全部 29 项通过。
+- 临时目录 `d=/tmp/erp173-release.CRbhVu`。前端目录执行 `for size in 1280:800 800:600 360:800; do node "$d/matrix.cjs" ${size%:*} ${size#*:} || exit 1; done`，三种视口均通过。合成会话覆盖两个入口、首配与恢复、切换绑定方式、两类候选图、放大与预览复用，未访问外部账号或真实云端。根目录执行 `python3 -B "$d/artifact.py"`，实际构建产物包含新增前后端功能，130 项迁移匹配发布契约及本地运行包。
+- `git diff --check`、`git diff --cached --quiet`、`git status --short -uall` 和 `python3 "$d/manifest.py"` 核验范围、新文件空白、文档链接和文件摘要。提交、合并、备份、上线和版本凭证交由 PJM。核验时只查看入口与现有图片，不生成生产密钥、不改绑定、不触发同步或付费探测。交接时尚无线上验收结论。
+
+## ERP-172、ERP-173 鸥鹭密钥与图片存储（2026-12-25，Codex 本地）
+
+- PJM 授予独占本地写槽，分支 `feature/ERP-172-173-oalur-image-delivery`，基线 `97f8b0178f5f0f73913214cb711e5a0449271380`。本轮未提交，未推送，未申请发布。范围及恢复说明见[工程交接](../04-engineering/PROJECT_HANDOVER.md)与[界面规范](../ui/UI_STANDARD.md)。
+- ERP-172 修复未配密钥时「连接 API」被禁用的问题。管理员可从同步页或额度设置页进入。分离密钥初始化和账号验证，增加初始化审计、版本校验、已有密文恢复保护。无商品也能进入，旧任务不阻挡恢复说明。
+- ERP-173 手传候选图保留原件并增加私有 OSS 存储和历史图按需补齐。采集图从已有镜像生成卡片预览，候选详情和开发总览复用，放大才请求原图。开发文件按需合并本机缺失文件的回源。Codex 提交候选图只查文件信息，领取预览仍校验归属。会话缓存复用于候选、开发和资料库预览。
+- 后端目录执行 `./mvnw -Dtest=OalurSyncTest,OalurBudgetTest,CandidatePicturesTest,ImageDeliveryTest,CodexTaskControllerTest,VisualDevelopmentTest,ApplicationModulesTest package` 成功，64 项通过，无失败或跳过。覆盖管理员权限、重复生成、错配密钥、上传回滚、原件完整、旧图补齐、服务异常、跨记录访问、条件请求、模块边界等。
+- 前端目录执行 `pnpm exec vitest run src/components/{oalur/Oalur,AuthenticatedCatalogImage,launch/{CandidatePicture,CandidateQuickPick},development/DevelopmentStudio}.test.ts src/views/{OalurQuotaView,CandidateWorkbenchView}.test.ts src/utils/catalogImageCache.test.ts src/api/privatePreview.test.ts`，9 个文件 65 项通过。`pnpm run typecheck` 通过。修复全角空格与模板换行后，前端目录执行 `{ git diff --name-only --relative -- src; git ls-files -o --exclude-standard -- src; } | grep -E '\.(vue|ts)$' | xargs pnpm exec eslint --max-warnings=0` 通过。
+- 对比前后两个包的 117 个数据库迁移脚本，名称与内容均一致。保留前版程序与启动配置，使用现有 `jiugeng-mvp` 后端窗口和原 MySQL、本地存储配置切换到 `erp172-173-oalur-images-20261225`。监听进程指向新 JAR，Vite 沿用原窗口。`curl -fsS http://localhost:8080/actuator/health` 返回 UP，`curl -fsS -o /dev/null -w '%{http_code}' http://localhost:5173/selection/oalur` 返回 200。匿名访问状态、初始化、候选图、外链预览、开发缩略图均为 401。
+- 在前端目录执行隔离脚本 `node /tmp/erp172-local.nQEmZn/browser.cjs`。Chromium 1366×800、合成账号、拦截全部 API。首次连接、两种绑定模式、额度设置入口、密钥恢复保护、卡片到详情再放大通过。开发及资料库 6 次预览调用合并为 2 个请求，无页面异常。未写入真实密钥或账号，未发起真实鸥鹭请求，OSS 读写为隔离测试，未验证线上性能。
+- `git diff --check`、新增文件空白检查、新增文档链接路径核对及 `git status --short` 复核通过。无无关暂存或工作区变更。按迭代约定，正式交接时合并执行 `./mvnw clean verify`、`pnpm quality` 和受影响界面回归。生产首次连接、密钥独立备份和真实私有存储检查留待上线时处理。
+
 ## ERP-163～171 已生产发布（2026-12-25，PJM）
 
 - [发布 PR #65](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/pull/65) 已合并，[Production 51738387018](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/actions/runs/51738387018) 实际deploy成功。线上应用 `e8dd7280d782892769d96df69468814caa30c9d4`，双公网版本HTTP200且匹配；健康、库/文件备份及130项实际迁移集合（含V119～130）通过。

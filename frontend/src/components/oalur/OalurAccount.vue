@@ -3,7 +3,22 @@ import {computed,ref} from 'vue'
 import AccessDialog from '@/components/AccessDialog.vue'
 import {oalurApi,runMessage,syncError,type OalurStatus} from '@/api/oalur'
 const props=defineProps<{status:OalurStatus}>()
-const emit=defineEmits<{close:[];verified:[]}>()
+const emit=defineEmits<{close:[];verified:[];initialized:[state:OalurStatus]}>()
+const secure=location.protocol==='https:'||['localhost','127.0.0.1','[::1]'].includes(location.hostname)
+const setup=computed(()=>!props.status.installed)
+const canInitialize=computed(()=>secure && setup.value && props.status.keyState==='NEW')
+const generated=ref(false)
+async function initialize(){
+ if(!canInitialize.value||busy.value)return
+ error.value='';busy.value=true
+ try{
+  const next=await oalurApi.initializeKey(props.status.settings.revision)
+  if(!next.installed)throw new Error('密钥尚未就绪，请刷新后重试')
+  generated.value=true
+  emit('initialized',next)
+ }catch(e){error.value=syncError(e)}
+ finally{busy.value=false}
+}
 const appId=ref(''),value=ref(''),busy=ref(false),error=ref('')
 const saved=props.status.connection==='TOKEN_REQUIRED'||props.status.accessKind==='APP'
 type Mode='saved'|'application'|'token'
@@ -20,7 +35,7 @@ function switchMode(next:Mode){
  mode.value=next
 }
 async function verify(){
- if(disabled.value)return
+ if(!secure||setup.value||disabled.value)return
  if(mode.value==='application'){
   if(!/^[A-Za-z0-9_-]{6,128}$/.test(appId.value.trim())){error.value='请核对 AppID，不能包含空格或特殊符号';return}
  }else if(mode.value==='token'&&!/^[A-Za-z0-9._~+/=-]{32,8192}$/.test(value.value.trim())){
@@ -42,12 +57,56 @@ async function verify(){
 </script>
 <template>
   <AccessDialog
-    :title="title"
+    :title="!secure?'请使用安全连接':setup?'鸥鹭 API · 密钥与账号':title"
     :busy="busy"
     dialog-class="oalur-account"
     @close="emit('close')"
   >
-    <div class="oalur-login">
+    <div
+      v-if="!secure"
+      class="oalur-login"
+    >
+      <p>当前页面使用 HTTP。请从 ERP 的 HTTPS 入口登录，再到「鸥鹭同步」配置密钥和绑定账号。</p>
+    </div>
+    <div
+      v-else-if="setup"
+      class="oalur-login"
+    >
+      <template v-if="canInitialize">
+        <div class="key-step">
+          <strong>1. 生成独立密钥</strong>
+          <p>由当前 ERP 服务器生成并保管，用于加密鸥鹭凭据。无需手填，也不会显示密钥内容。</p>
+        </div>
+        <div class="key-step next">
+          <strong>2. 绑定鸥鹭账号</strong>
+          <p>准备 AppID 和 App Secret，或使用已有访问令牌。生成密钥不会调用鸥鹭或消耗查询额度。</p>
+        </div>
+        <small>本地与生产环境分别配置。初始化后请由运维单独备份密钥，迁移服务器时需要原密钥。</small>
+      </template>
+      <div
+        v-else
+        class="hold"
+      >
+        <strong>原密钥未就绪</strong>
+        <p>为保护已有授权，已禁止重新生成。请运维恢复本环境的原始 32 字节密钥，检查文件仅所有者可读及服务器密钥配置，重启服务后再试。</p>
+      </div>
+      <p
+        v-if="error"
+        role="alert"
+      >
+        {{ error }}
+      </p>
+    </div>
+    <div
+      v-else
+      class="oalur-login"
+    >
+      <div class="key-step">
+        <strong>{{ generated?'1. 密钥已生成 · 2. 绑定鸥鹭账号':status.keyState==='MANAGED'?'独立密钥已保存在当前服务器':'服务器加密密钥已就绪' }}</strong>
+        <p v-if="status.keyState==='MANAGED'">
+          请由运维独立备份密钥。更换应用或令牌无需更换密钥。
+        </p>
+      </div>
       <div
         v-if="held&&status.run"
         class="hold"
@@ -155,9 +214,18 @@ async function verify(){
         :disabled="busy"
         @click="emit('close')"
       >
-        {{ expired?'稍后处理':'取消' }}
+        {{ !secure||setup&&!canInitialize?'关闭':expired?'稍后处理':'取消' }}
       </button>
       <button
+        v-if="canInitialize"
+        class="ui-button-primary"
+        :disabled="busy"
+        @click="initialize"
+      >
+        {{ busy?'正在生成…':'生成密钥并继续' }}
+      </button>
+      <button
+        v-else-if="secure&&!setup"
         class="ui-button-primary"
         :disabled="disabled"
         @click="verify"
@@ -168,6 +236,9 @@ async function verify(){
   </AccessDialog>
 </template>
 <style scoped>
+.key-step{padding:12px 14px;border-radius:8px;background:#eef5ff;color:#214f90}
+.key-step.next{background:#f5f7fa;color:#465872}
+.key-step p{margin:4px 0 0;color:#485d76}
 .oalur-login,.oalur-login label,.hold{display:grid;gap:8px;min-width:0}
 .oalur-login{gap:12px;padding:10px 4px;font-size:13px;line-height:1.6;overflow-wrap:anywhere}
 .oalur-login input:not([type=checkbox]){width:100%;min-width:0;border:1px solid #ccd6e5;padding:8px 12px;border-radius:5px;box-sizing:border-box;font:inherit}

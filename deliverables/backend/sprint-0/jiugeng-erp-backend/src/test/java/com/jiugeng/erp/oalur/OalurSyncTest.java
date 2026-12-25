@@ -182,10 +182,63 @@ class OalurSyncTest {
         assertThat(sync.status().run().state()).isEqualTo("DONE");
     }
     @Test void anonymousCannotReadOrConfigure()throws Exception{
+        mvc.perform(post("/api/v1/oalur/key/initialize?revision=0")).andExpect(status().isUnauthorized());
         mvc.perform(get("/api/v1/oalur/status")).andExpect(status().isUnauthorized());
         mvc.perform(put("/api/v1/oalur/access-token?revision=0")).andExpect(status().isUnauthorized());
         mvc.perform(put("/api/v1/oalur/application?revision=0")).andExpect(status().isUnauthorized());
         mvc.perform(post("/api/v1/oalur/sync")).andExpect(status().isUnauthorized());
+    }
+    private OalurVault managedVault(){
+        return new OalurVault("",json,dir.resolve("development").toString());
+    }
+    private OalurSync withVault(OalurVault vault){
+        return new OalurSync(db,List.of(),snapshots,tx,mock(OalurChannel.class),vault,mock(AuditTrail.class));
+    }
+    @Test void firstSetupCreatesOnlyOnePrivateKeyAndReloadsIt() throws Exception {
+        var vault=managedVault();
+        var service=withVault(vault);
+        assertThat(service.status().keyState()).isEqualTo("NEW");
+        Path key=dir.resolve(".oalur-private/vault.key");
+        assertThat(key).doesNotExist();
+        service.initializeKey(0,actor);
+        assertThat(Files.size(key)).isEqualTo(32);
+        assertThat(Files.getPosixFilePermissions(key)).isEqualTo(PosixFilePermissions.fromString("rw-------"));
+        assertThat(service.status().settings().revision()).isEqualTo(1);
+        assertThat(service.status().keyState()).isEqualTo("MANAGED");
+        assertThat(service.status().connection()).isEqualTo("UNBOUND");
+        var sealed=vault.seal(login);
+        assertThatThrownBy(()->service.initializeKey(1,actor)).hasMessageContaining("不能重新生成");
+        assertThat(managedVault().open(sealed)).isEqualTo(login);
+    }
+    @Test void wrongEnvironmentKeyCannotClaimAConnectionOrReplaceIt()throws Exception{
+        sync.bindToken(login.token(),0,actor);
+        var other=managedVault();
+        other.initialize();
+        var service=withVault(other);
+        assertThat(service.status().keyState()).isEqualTo("RESTORE");
+        assertThat(service.status().installed()).isFalse();
+        assertThatThrownBy(()->service.bindToken(login.token(),service.status().settings().revision(),actor))
+            .hasMessageContaining("恢复本环境原密钥");
+        assertThat(sync.status().keyState()).isEqualTo("EXTERNAL");
+    }
+    @Test void missingKeyWithStoredCredentialsOrWrongRevisionNeverGenerates() {
+        var service=withVault(managedVault());
+        assertThatThrownBy(()->service.initializeKey(3,actor)).hasMessageContaining("配置已变化");
+        db.sql("UPDATE oalur_api SET sealed='synthetic' WHERE id=1").update();
+        assertThat(service.status().keyState()).isEqualTo("RESTORE");
+        assertThatThrownBy(()->service.initializeKey(0,actor)).hasMessageContaining("不能重新生成");
+        assertThat(dir.resolve(".oalur-private")).doesNotExist();
+    }
+    @Test void managedKeyRejectsSymlinksAndRacingWriters() throws Exception {
+        var first=managedVault();
+        var second=managedVault();
+        first.initialize();
+        assertThatThrownBy(second::initialize).isInstanceOf(FileAlreadyExistsException.class);
+        var file=dir.resolve(".oalur-private/vault.key");
+        Files.delete(file);
+        Files.createSymbolicLink(file,dir.resolve("key"));
+        assertThat(managedVault().state(false)).isEqualTo("RESTORE");
+        assertThat(managedVault().ready()).isFalse();
     }
     @Test void temporaryFailureDoesNotRequeueOnEachTickOrBlockTheNextDay(){
         failure=OalurChannel.Failure.UNAVAILABLE;

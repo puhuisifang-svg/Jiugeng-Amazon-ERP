@@ -1,3 +1,4 @@
+import { privatePreview } from './privatePreview'
 import {apiRequest,getSessionToken} from './client'
 import {runtimeConfig} from '@/config/runtime'
 import {createRequestId} from '@/utils/requestId'
@@ -25,7 +26,9 @@ export const visualDevelopment={
  exportState:(id:string,job:string)=>apiRequest<Entry>(`${base}/${id}/exports/${job}`),
  candidate:(id:string)=>apiRequest<{id:string}>(`${base}/candidate/${id}`),
 }
-export async function devBlob(path:string,signal?:AbortSignal){const response=await fetch(`${runtimeConfig.apiBaseUrl}${base}/${path}`,{headers:{Authorization:`Bearer ${getSessionToken()}`},...(signal?{signal}:{})});if(!response.ok)throw new Error('文件加载失败，请重试');return response.blob()}
+export async function devBlob(path:string,signal?:AbortSignal){
+ if(path.endsWith('/thumbnail'))return privatePreview(base+'/'+path,signal)
+ const response=await fetch(`${runtimeConfig.apiBaseUrl}${base}/${path}`,{headers:{Authorization:`Bearer ${getSessionToken()}`},...(signal?{signal}:{})});if(!response.ok)throw new Error('文件加载失败，请重试');return response.blob()}
 export async function devDownload(path:string,name:string){const blob=await devBlob(path),url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}
 interface UploadState {id:string;offset:number;state:string}
 export async function uploadDevelopmentFile(project:string,file:File,category:string,styleId:string,progress:(n:number)=>void){

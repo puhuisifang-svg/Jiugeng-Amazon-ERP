@@ -83,7 +83,7 @@ export const catalogApi = {
     document.body.append(link); link.click(); link.remove()
     window.setTimeout(() => URL.revokeObjectURL(url), 1000)
   },
-  externalImageBlob: (url: string, variant: 'thumbnail' | 'original' = 'thumbnail', signal?: AbortSignal, priority: ImagePriority = variant === 'original' ? 'preview' : 'visible', draftPermission?: string) =>
+  externalImageBlob: (url: string, variant: 'thumbnail' | 'gallery' | 'original' = 'thumbnail', signal?: AbortSignal, priority: ImagePriority = variant === 'original' ? 'preview' : 'visible', draftPermission?: string) =>
     cachedImage(getSessionToken() ?? '', `external:${url}/${variant}`, async sharedSignal => {
       if (runtimeConfig.authMode === 'mock') {
         if (!/^https?:\/\//i.test(url)) throw new Error('图片地址不可用。')

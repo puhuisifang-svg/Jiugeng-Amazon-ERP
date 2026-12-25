@@ -19,6 +19,7 @@ export interface ErpQuota {
  total:number;consumed:number;requests:number;reserved:number;remaining:number;revision:number;startedAt:string
 }
 export interface OalurStatus {
+ keyState?:'NEW'|'MANAGED'|'EXTERNAL'|'RESTORE'
  erpQuota?:ErpQuota
  settings:OalurSettings;account:string|null;connection:'UNBOUND'|'READY'|'EXPIRED'|'TOKEN_REQUIRED';accessKind:'SHARED'|'DEDICATED'|'APP'|null
  verifiedAt:string|null;completedAt:string|null;installed:boolean;run:OalurRun|null
@@ -28,6 +29,7 @@ export interface OalurItem {asin:string;title:string;image:string;scope:number;s
 const base='/v1/oalur/'
 export const oalurApi={
  status:()=>apiRequest<OalurStatus>(base+'status'),
+ initializeKey:(revision:number)=>apiRequest<OalurStatus>(base+'key/initialize?revision='+revision,{method:'POST'}),
  erpQuota:()=>apiRequest<ErpQuota>(base+'erp-quota'),
  setErpQuota:(total:number,revision:number)=>apiRequest<ErpQuota>(base+'erp-quota',{method:'PUT',body:JSON.stringify({total,revision})}),
  runs:()=>apiRequest<OalurRun[]>(base+'runs'),

@@ -1,3 +1,10 @@
+## ERP-172、ERP-173 鸥鹭首次连接与图片读取（2026-12-25，本地）
+
+- 管理员从「选品管理 → 鸥鹭同步 → 连接 API」或「系统管理 → 鸥鹭额度设置 → 密钥与账号」进入同一个配置窗口。已有连接从「密钥与账号」管理。首次生成仅在服务端完成，绑定应用或验证已有令牌需单独操作。访问生产页面须使用 HTTPS。权限沿用 `system.users.manage`。
+- [密钥管理](../../deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/java/com/jiugeng/erp/oalur/OalurVault.java)优先使用原有外部密钥文件。未指定时使用开发资料目录的同级私有目录 `.oalur-private/vault.key`。部署前确认服务身份有创建权限，文件系统支持 POSIX 权限和硬链接。目录 0700，密钥 0600，不进入业务文件、图片存储、安装包或日志。每个环境单独生成并由运维在受控位置单独备份，恢复数据库时配套恢复该环境原密钥后重启。已有绑定缺少密钥或当前密文无法读取时禁止重新初始化。严禁从开发机复制密钥到生产。
+- [手传候选图](../../deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/java/com/jiugeng/erp/launch/CandidatePictures.java)保留数据库原件。启用私有 OSS 时新图同步保存原件及 800 像素以内的 JPEG 预览。旧图按需补齐，只有对象确实不存在时才回读数据库，存储或权限异常返回错误。上传事务回滚会尝试清理本次新对象。外部采集图沿用受控镜像，卡片读取专用预览。新品开发继续使用开发文件及其 640 像素以内的图片预览，资料库沿用独立授权。
+- 服务端先检查文件归属和权限，再处理条件请求或缓存。候选预览最多 24 MiB、512 项。前端[私有预览](../../frontend/src/api/privatePreview.ts)复用会话缓存和并发队列，缓存最多 32 MiB、200 项、60 秒。换账号或权限变动清除。放大与下载独立读取原件。详见[验证记录](../08-project-management/STATUS_REPORT.md)。
+
 ## ERP-163～171 已生产发布（2026-12-25，PJM）
 
 - [发布 PR #65](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/pull/65) 已合并，[Production 51738387018](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/actions/runs/51738387018) 实际deploy成功。线上应用 `e8dd7280d782892769d96df69468814caa30c9d4`，双公网版本HTTP200且匹配；健康、库/文件备份及130项实际迁移集合（含V119～130）通过。

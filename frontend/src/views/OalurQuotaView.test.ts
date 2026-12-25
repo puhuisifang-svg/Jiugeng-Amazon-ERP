@@ -11,6 +11,25 @@ const global = { stubs: { RouterLink: RouterLinkStub } }
 afterEach(() => vi.restoreAllMocks())
 
 describe('environment-specific Oalur quota', () => {
+  it('opens key management on demand without discarding an unsaved quota or issuing a token', async () => {
+    vi.spyOn(oalurApi, 'erpQuota').mockResolvedValue(balance)
+    const read = vi.spyOn(oalurApi, 'status').mockResolvedValue({
+      settings: { automatic: false, hour: 8, monitoring: true, candidates: true, revision: 0,
+        monthly: false, dailyPoint: false, keywords: false }, connection: 'UNBOUND', account: null, verifiedAt: null,
+      installed: false, keyState: 'NEW', accessKind: null, completedAt: null, quotaAt: null, remaining: null, invokes: null, run: null,
+    })
+    const init = vi.spyOn(oalurApi, 'initializeKey')
+    const w = mount(OalurQuotaView, { global: { stubs: { ...global.stubs, AccessDialog: { template: '<section><slot/><slot name="footer"/></section>' } } } })
+    await flushPromises()
+    expect(read).not.toHaveBeenCalled()
+    await w.get('#quota-total').setValue('15000')
+    await w.findAll('button').find(b => b.text()==='密钥与账号')!.trigger('click')
+    await flushPromises()
+    expect(w.text()).toContain('生成密钥并继续')
+    expect(init).not.toHaveBeenCalled()
+    expect((w.get('#quota-total').element as HTMLInputElement).value).toBe('15000')
+    w.unmount()
+  })
   it('shows ERP availability immediately after the shared account and links to the settings entry', async () => {
     vi.spyOn(oalurApi, 'status').mockResolvedValue({
       erpQuota: balance, settings: { automatic: true, hour: 8, monitoring: true, candidates: true, revision: 8,

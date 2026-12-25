@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import {onMounted,onBeforeUnmount,ref,watch} from 'vue'
 import {devBlob} from '@/api/visualDevelopment'
+import {useImageSession} from '@/utils/useImageSession'
+const session=useImageSession()
 const props=defineProps<{project:string;file?:string|undefined;original?:boolean;alt?:string}>()
 const root=ref<HTMLElement>(),url=ref(''),error=ref(false);let observer:IntersectionObserver|undefined,abort:AbortController|undefined,visible=false
-async function load(){abort?.abort();if(url.value)URL.revokeObjectURL(url.value);url.value='';error.value=false;if(!props.file||!visible)return;const controller=new AbortController();abort=controller;try{const blob=await devBlob(`${props.project}/files/${props.file}/${props.original?'preview':'thumbnail'}`,controller.signal);if(!controller.signal.aborted)url.value=URL.createObjectURL(blob)}catch{if(!controller.signal.aborted)error.value=true}}
+async function load(){abort?.abort();if(url.value)URL.revokeObjectURL(url.value);url.value='';error.value=false;if(!props.file||!visible||!session.value.active)return;const controller=new AbortController();abort=controller;try{const blob=await devBlob(`${props.project}/files/${props.file}/${props.original?'preview':'thumbnail'}`,controller.signal);if(!controller.signal.aborted)url.value=URL.createObjectURL(blob)}catch{if(!controller.signal.aborted)error.value=true}}
 onMounted(()=>{if(typeof IntersectionObserver==='undefined'){visible=true;void load();return}observer=new IntersectionObserver(entries=>{if(entries.some(e=>e.isIntersecting)){visible=true;void load();observer?.disconnect()}},{rootMargin:'120px'});if(root.value)observer.observe(root.value)})
-watch(()=>[props.project,props.file,props.original],()=>void load())
+watch(()=>[props.project,props.file,props.original,session.value],()=>void load())
 onBeforeUnmount(()=>{observer?.disconnect();abort?.abort();if(url.value)URL.revokeObjectURL(url.value)})
 </script>
 <template>

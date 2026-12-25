@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
-import { oalurApi, syncError, type ErpQuota } from '@/api/oalur'
+import { oalurApi, syncError, type ErpQuota, type OalurStatus } from '@/api/oalur'
+import OalurAccount from '@/components/oalur/OalurAccount.vue'
 import { beijingDateTime } from '@/utils/dateTime'
 import '@/styles/oalurResearch.css'
 
@@ -10,6 +11,31 @@ const input = ref('')
 const busy = ref(false)
 const error = ref('')
 const saved = ref(false)
+const account = ref<OalurStatus>()
+const connected = ref(false)
+async function openAccount() {
+  if (busy.value) return
+  busy.value = true
+  error.value = ''
+  connected.value = false
+  try {
+    const status = await oalurApi.status()
+    if (status.installed && ['QUEUED', 'RUNNING'].includes(status.run?.state ?? '')) {
+      error.value = '鸥鹭正在同步，请在本批结束后更换账号。'
+      return
+    }
+    account.value = status
+  } catch (e) {
+    error.value = syncError(e)
+  } finally {
+    busy.value = false
+  }
+}
+function verified() {
+  account.value = undefined
+  connected.value = true
+  window.dispatchEvent(new Event('oalur:verified'))
+}
 const format = (amount: number) => amount.toLocaleString('zh-CN')
 const occupied = computed(() => (balance.value?.consumed ?? 0) + (balance.value?.reserved ?? 0))
 const changed = computed(() => !!balance.value && input.value !== String(balance.value.total))
@@ -70,6 +96,12 @@ onMounted(refresh)
         </RouterLink>
         <button
           :disabled="busy"
+          @click="openAccount"
+        >
+          密钥与账号
+        </button>
+        <button
+          :disabled="busy"
           @click="refresh"
         >
           刷新用量
@@ -81,6 +113,20 @@ onMounted(refresh)
         role="alert"
       >
         {{ error }}
+      </p>
+      <OalurAccount
+        v-if="account"
+        :status="account"
+        @initialized="account=$event"
+        @close="account=undefined"
+        @verified="verified"
+      />
+      <p
+        v-if="connected"
+        class="available"
+        role="status"
+      >
+        鸥鹭账号已验证。可到「鸥鹭同步」查看连接状态。
       </p>
       <p v-if="!balance&&busy">
         正在读取额度…

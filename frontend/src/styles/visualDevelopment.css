@@ -62,9 +62,6 @@
 .dev-specs dd{margin:0;overflow-wrap:anywhere}
 .dev-sample-styles{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}
 .dev-sample-styles>section{border-top:1px solid #edf0f5;padding-top:12px}
-.dev-history{display:grid;grid-template-columns:180px 1fr 130px;gap:12px;padding:14px 18px;border:1px solid #e1e7ef;background:white;border-radius:6px}
-.dev-history>span{color:#728097;font-size:13px}
-.dev-history p{grid-column:2/-1}
 .dev-note{padding:12px 0;border-top:1px solid #e2e7ef;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
 .dev-error{color:#b42318;background:#fff6f5;border-radius:5px;padding:10px;overflow-wrap:anywhere}
 .dev-warning{background:#fff8eb;color:#87631e;padding:12px}
@@ -94,8 +91,6 @@
 .dev-compare .dev-image{height:55vh}
 .dev-compare figcaption{font-size:13px;margin-top:8px;overflow-wrap:anywhere}
 @media(max-width:800px){.dev-fields,.dev-compare{grid-template-columns:1fr}
-.dev-history{grid-template-columns:1fr}
-.dev-history p{grid-column:auto}
 .dev-header-title{min-width:0;flex-basis:100%}
 .dev-form .dev-inline{flex-wrap:wrap}
 .dev-form .dev-inline>input{width:100%;flex-basis:100%}

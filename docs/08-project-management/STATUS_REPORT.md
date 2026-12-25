@@ -1,3 +1,26 @@
+## ERP-174 发布前验证与交接（2026-12-25，Codex）
+
+- 用户明确要求部署线上。分支 `fix/ERP-174-oalur-development-ui`，基线 `cd795b4b328c026e50fec39733cd469a5f675189`。本轮共 12 个文件，含下方两节的鸥鹭同步、市场依据与项目记录，均未提交。仅前端及文档，无数据库迁移、后端或导入契约变更。提交、合并、生产部署及验收回执交 PJM 负责，以下本地检查不代表已上线。
+- 临时目录 `d=/tmp/erp174-release.T5P0ww`。前端目录执行 `pnpm quality`，ESLint、218 个文件 1279 项测试、类型检查及生产构建通过。保留 PDF 相关分块超过 500 kB 的构建提示。`pnpm exec playwright test --output="$d/pw"` 在本地构建产物上 29 项通过。
+- 前端目录执行 `for size in 1280:800 800:600 360:800; do for f in sync history; do node "$d/$f.cjs" ${size%:*} ${size#*:} || exit 1; done; done`。桌面及窄屏的表头吸顶、同步模式与重复计费确认、诊断详情、市场观察原文、市场快照对比和试算、项目记录检索与底部操作通过。手机首次检查误用了桌面表格纵向滚动断言，根据既有窄屏样式改验页面纵向滚动、表格横向滑动和末列可见性后，单独重跑 360×800 两个脚本通过。合成账号及模拟接口，未发起付费同步或写入业务数据。
+- 根目录执行 `git diff --check`、`git diff --cached --quiet`、`git status --short -uall`、`python3 -B "$d/check.py"`，核对基线、12 个改动文件、未跟踪组件空白、文档链接及产物功能标记，生成 `manifest.sha256`。无无关项或已暂存文件。
+
+## ERP-174 同轮追加 · 新品开发详情项目记录（2026-12-25，Codex 本地）
+
+- PJM 已确认本客户端继续独占写槽。分支 `fix/ERP-174-oalur-development-ui`，基线 `cd795b4b328c026e50fec39733cd469a5f675189`，保留下方同轮改动。仅本地，未提交、推送或发布。
+- [工作台](../../frontend/src/views/DevelopmentWorkbenchView.vue)将[项目记录](../../frontend/src/components/development/ProjectHistoryDialog.vue)改为按北京时间分组的时间线，支持搜索、时间排序、展开长标题和在弹窗中核对结果不确定的原请求。资料和归档入口置顶，项目管理操作固定在底部。清理[旧样式](../../frontend/src/styles/visualDevelopment.css)并补充[交互测试](../../frontend/src/views/VisualDevelopmentView.test.ts)和[界面规范](../ui/UI_STANDARD.md)。未改写项目记录、后端或权限。
+- 前端目录执行 `pnpm exec eslint --max-warnings=0 src/components/development/ProjectHistoryDialog.vue src/views/DevelopmentWorkbenchView.vue src/views/VisualDevelopmentView.test.ts`、`pnpm exec vitest run src/views/VisualDevelopmentView.test.ts`（14 项通过）和 `pnpm run typecheck`，均通过。
+- 前端目录执行 `node /tmp/erp174-history.Ho70WG/history.cjs`，使用本地 Vite、隔离 Chromium 和模拟接口验证长标题展开与收起、空记录、搜索与排序、单一滚动区、底部操作、资料与归档入口、Esc 关闭及焦点返回。无页面异常或实际业务写入。本机截图放在忽略目录 `.local/erp174-ui/`。`tmux has-session -t jiugeng-mvp` 成功，`curl -fsS -o /dev/null -w '%{http_code}' http://localhost:5173/product-development` 返回 200，`curl -fsS http://localhost:8080/actuator/health` 返回 UP。
+- 仓库根目录检查 `git diff --check`、新增文件空白和文档链接、`git diff --cached --quiet`、`git status --short -uall`。交接时仍需按整轮变更执行 `pnpm quality`、相关回归和多尺寸验收。
+
+## ERP-174 鸥鹭同步与新品开发市场依据（2026-12-25，Codex 本地）
+
+- PJM 分配独占写槽。分支 `fix/ERP-174-oalur-development-ui`，基线 `cd795b4b328c026e50fec39733cd469a5f675189`。仅本地，未提交、推送或上线。
+- [同步页](../../frontend/src/views/OalurSyncView.vue)按模式显示预估和计费确认，分开显示主结果与扩展缺项，原始脱敏诊断可从明细查看。新品开发[选品分析](../../frontend/src/components/development/DevelopmentStudio.vue)使用[市场参考](../../frontend/src/components/development/DevelopmentMarket.vue)统一核对转入与最新数据、试算、选样和来源。[市场观察](../../frontend/src/components/development/MarketObservation.vue)仅在展示时拆分转入字段，原文仍按原请求保存。见[界面规范](../ui/UI_STANDARD.md)。无后端、迁移、计费或权限变更。
+- 前端目录运行 `pnpm exec vitest run src/components/{development/DevelopmentStudio,oalur/Oalur}.test.ts`，2 个文件共 26 项通过。`pnpm exec eslint --max-warnings=0 src/views/OalurSyncView.vue src/components/development/{DevelopmentStudio,MarketObservation,DevelopmentMarket}.vue src/components/{development/DevelopmentStudio,oalur/Oalur}.test.ts` 和 `pnpm run typecheck` 通过。
+- 前端目录运行 `node /tmp/erp174.BX4kBE/preview.cjs`，本地 Vite + 隔离 Chromium，接口均拦截，合成数据验证诊断入口、切换模式、强刷确认重置与取消、市场观察原文、快照对照、销量时段、试算、评论、来源及收起。无页面异常、无意外请求，未触发真实同步。截图在本机忽略目录 `.local/erp174-ui/`。沿用 `jiugeng-mvp` 的前端热更新。请求 `http://localhost:5173/selection/oalur` 与 `http://localhost:5173/product-development` 均为 200，`curl -fsS http://localhost:8080/actuator/health` 返回 UP。
+- 根目录执行 `git diff --check`、新增文件空白与文档路径检查、`git diff --cached --quiet` 及 `git status --short -uall`。交接前按迭代约定统一执行 `pnpm quality`、相关浏览器回归和多尺寸验收。
+
 ## ERP-172、ERP-173 已部署（2026-12-25，PJM）
 
 - [PR #68](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/pull/68) 合入，线上应用 `a14c9dda21e898d67f53a0e0c3aa04a2c709f990`。[Production 51744498713](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/actions/runs/51744498713) 实际部署成功，双入口版本、库及本地文件备份、健康和 130 项迁移集合通过。无新增迁移，短信仅确认受理。

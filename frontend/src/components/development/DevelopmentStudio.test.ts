@@ -2,6 +2,7 @@ import {flushPromises,mount} from '@vue/test-utils'
 import {describe,expect,it,vi} from 'vitest'
 import type {Bundle} from '@/api/visualDevelopment'
 import {oalurApi} from '@/api/oalur'
+import {market} from '@/api/market'
 import DevelopmentStudio from './DevelopmentStudio.vue'
 import ListingEditor from './ListingEditor.vue'
 import StyleTransfer from './StyleTransfer.vue'
@@ -47,10 +48,80 @@ describe('development studio',()=>{
   expect(w.get('.oalur-frozen .demand-metrics').text()).toContain('141')
   await w.get('.oalur-choices button:last-of-type').trigger('click');await flushPromises()
   expect(w.get('.oalur-frozen .demand-metrics').text()).toContain('200')
+  expect(w.get('.market-compare').text()).toContain('141 件（父体预估）')
+  expect(w.get('.market-compare').text()).toContain('200 件（父体预估）')
   expect(data.project.document.analysis?.monthlySales).toBe('50+')
   await w.get('.oalur-choices button:first-of-type').trigger('click')
+  expect(w.find('.market-compare').exists()).toBe(false)
   expect(w.get('.oalur-frozen .demand-metrics').text()).toContain('141')
   read.mockRestore();w.unmount()
+ })
+ it('formats transferred notes without modifying the original text or the saved project',async()=>{
+  const data=structuredClone(bundle)
+  const marketEvidence='鸥鹭 · 亚马逊子体公开购买量 · 近一个月 · 鸥鹭补充 子体购买 · 2026-12-20T16:12:13Z · 评分数 (0) · 排名 #7 in Demo · 采集 2026-12-20T10:00:00Z · 需验证 · 保留换行\n第二段'
+  Object.assign(data.project.document,{sourceCandidateId:'demo',analysis:{marketEvidence}})
+  const w=mount(DevelopmentStudio,{props:{bundle:data,tab:'analysis',styleId:'',writable:true,reviewer:true,busy:false},global})
+  const box=w.get('.observation')
+  expect(box.text()).toContain('亚马逊子体公开购买量（近一个月）')
+  expect(box.text()).toContain('2026-12-21 00:12:13 北京时间')
+  expect(box.text()).toContain('2026-12-20 18:00:00 北京时间')
+  expect(box.text()).toContain('#7 in Demo')
+  expect(box.findAll('dd').map(d=>d.text())).toContain('0')
+  expect(box.text()).toContain('需验证 · 保留换行\n第二段')
+  await box.get('button').trigger('click')
+  expect(box.get<HTMLTextAreaElement>('textarea').element.value).toBe(marketEvidence)
+  await box.get('button').trigger('click')
+  expect(w.emitted('dirty')).toBeUndefined()
+  await w.get('.market-fields input').setValue('12')
+  await w.get('.analysis-bar .go').trigger('click')
+  expect(w.emitted('save')?.[0]?.[1]).toMatchObject({marketEvidence})
+  await box.get('button').trigger('click')
+  await box.get('textarea').setValue('新的人工观察')
+  await w.get('.analysis-bar .go').trigger('click')
+  expect(w.emitted('save')?.[1]?.[1]).toMatchObject({marketEvidence:'新的人工观察'})
+  w.unmount()
+ })
+ it('keeps AI observations as attributed text and protects read-only project notes',async()=>{
+  const data=structuredClone(bundle)
+  const marketEvidence='评分数 0 · 排名 #7 in Demo'
+  Object.assign(data.project.document,{sourceCandidateId:'demo',analysis:{marketEvidence},analysisOrigins:{marketEvidence:'AI'}})
+  const w=mount(DevelopmentStudio,{props:{bundle:data,tab:'analysis',styleId:'',writable:false,reviewer:false,busy:false},global})
+  expect(w.get('.observation .suggestion-badge').text()).toBe('AI 建议')
+  expect(w.get<HTMLTextAreaElement>('.observation textarea').element.readOnly).toBe(true)
+  expect(w.find('.observation button').exists()).toBe(false)
+  const plain=structuredClone(data)
+  delete plain.project.document.analysisOrigins
+  await w.setProps({bundle:plain})
+  expect(w.get('.observation button').text()).toBe('查看原文')
+  await w.get('.observation button').trigger('click')
+  expect(w.get<HTMLTextAreaElement>('.observation textarea').element.readOnly).toBe(true)
+  w.unmount()
+ })
+ it('keeps the trial draft when collapsing or changing tools, without a paid market query',async()=>{
+  const data=structuredClone(bundle),asin='B0DEMO0001'
+  const fact={asin,source:'鸥鹭',channel:'API',site:'US',observedAt:'2026-12-12T01:02:03Z',asOf:'2026-12-11',sales30:0,ratingCount:0,purchases:'25+'}
+  Object.assign(data.project.document,{asin,sourceCandidateId:'demo',sourceSnapshot:JSON.stringify({oalur:fact})})
+  const mine=vi.spyOn(market,'mine').mockResolvedValue([])
+  const query=vi.spyOn(market,'query')
+  const w=mount(DevelopmentStudio,{props:{bundle:data,tab:'analysis',styleId:'',writable:true,reviewer:true,busy:false},global})
+  try{
+   const panel=w.get<HTMLDetailsElement>('.oalur-frozen')
+   expect(panel.get('.market-metrics strong').text()).toBe('0')
+   expect(panel.get('.market-facts').text()).toContain('25+')
+   expect(mine).not.toHaveBeenCalled()
+   const tool=(name:string)=>panel.findAll('.research-nav button').find(b=>b.text()===name)!
+   panel.element.open=true
+   await tool('成本试算').trigger('click');await flushPromises()
+   await panel.get('.grouped-trial input').setValue('35')
+   panel.element.open=false
+   panel.element.open=true
+   await tool('数据来源').trigger('click')
+   await tool('成本试算').trigger('click')
+   expect(panel.get<HTMLInputElement>('.grouped-trial input').element.value).toBe('35')
+   expect(mine).toHaveBeenCalledOnce()
+   expect(query).not.toHaveBeenCalled()
+   expect(w.emitted('dirty')).toBeUndefined()
+  }finally{w.unmount();mine.mockRestore();query.mockRestore()}
  })
  it('gives one draft a single analysis action, the latest direction and original source image',async()=>{
   const data=structuredClone(bundle)

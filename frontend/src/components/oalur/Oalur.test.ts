@@ -157,6 +157,62 @@ describe('鸥鹭独立数据',()=>{
   expect(sync).toHaveBeenCalledTimes(1)
   w.unmount();read.mockRestore();items.mockRestore();sync.mockRestore()
  })
+ it('shows sales and missing extensions separately, with original diagnostics available even without a snapshot',async()=>{
+  const detail='近 1 天销量 · HTTP 200 · 业务码 50404 · 本次查询暂无数据'
+  const missing='商品详情 · HTTP 200 · 业务码 50404 · 近 30 天暂无详情'
+  const read=vi.spyOn(oalurApi,'status').mockResolvedValue({...status,connection:'READY',run:null})
+  const items=vi.spyOn(oalurApi,'items').mockResolvedValue({items:[
+   {asin:d.asin,title:'A',image:'',scope:1,state:'DONE',note:detail,data:{...d,channel:'API',sales30:0,stale:['last1'],fieldTimes:{sales30:'2026-12-23T19:23:10Z'},monthly:{'2026-10':0},keywords:[{term:'test'}]}},
+   {asin:'B0DEMO0002',title:'B',image:'',scope:2,state:'EMPTY',note:missing,data:null},
+  ],total:2,candidateCount:1})
+  const w=mount(OalurSyncView,{global:{stubs:{AccessDialog:{template:'<section><slot/><slot name="footer"/></section>'}}}})
+  try{
+   await flushPromises()
+   const rows=w.findAll('tbody tr')
+   expect(rows[0]!.get('.sales').text()).toBe('0')
+   expect(rows[0]!.get('.result-label').text()).toBe('已返回 30 天销量')
+   expect(rows[0]!.get('.item-note').text()).toBe('近 1 天销量暂无数据')
+   expect(rows[0]!.text()).toContain('关键词 1 项 · 月销量 1 个月')
+   expect(rows[0]!.get('time').text()).toBe('2026-12-24 03:23:10')
+   expect(rows[0]!.text()).toContain('含历史值')
+   expect(w.get('tbody').text()).not.toContain('HTTP 200')
+   expect(rows[1]!.get('.sales').text()).toBe('—')
+   expect(rows[1]!.get('.item-note').text()).toBe('近 30 天暂无商品详情')
+   await rows[1]!.get('.diagnostic').trigger('click')
+   expect(w.get('.sync-diagnostic').text()).toContain(missing)
+  }finally{w.unmount();items.mockRestore();read.mockRestore()}
+ })
+ it('updates the estimate on mode changes, resets payment consent and never starts on cancel',async()=>{
+  const read=vi.spyOn(oalurApi,'status').mockResolvedValue({...status,accessKind:'APP',connection:'READY',run:null})
+  const items=vi.spyOn(oalurApi,'items').mockResolvedValue({items:[],total:6,candidateCount:3})
+  const estimate=vi.spyOn(oalurApi,'estimate').mockImplementation(async mode=>mode==='SMART'?5:mode==='MISSING'?0:12)
+  const start=vi.spyOn(oalurApi,'start').mockResolvedValue(undefined)
+  const w=mount(OalurSyncView,{global:{stubs:{AccessDialog:{template:'<section><slot/><slot name="footer"/></section>'}}}})
+  try{
+   await flushPromises()
+   await w.get('button.start').trigger('click');await flushPromises()
+   expect(w.get('.sync-estimate').text()).toContain('预计 5 次')
+   expect(w.get('.sync-rules').text()).toContain('旧令牌会失效')
+   await w.get('input[value=FORCE]').setValue(true);await flushPromises()
+   expect(w.get('.sync-estimate').text()).toContain('预计 12 次')
+   const confirm=w.get('.ui-button-primary')
+   expect(confirm.attributes('disabled')).toBeDefined()
+   await w.get('.force-ack input').setValue(true)
+   expect(confirm.attributes('disabled')).toBeUndefined()
+   await w.get('input[value=MISSING]').setValue(true);await flushPromises()
+   expect(w.get('.sync-estimate').text()).toContain('预计 0 次')
+   await w.get('input[value=FORCE]').setValue(true)
+   expect(confirm.attributes('disabled')).toBeDefined()
+   await w.findAll('button').find(b=>b.text()==='取消')!.trigger('click')
+   expect(start).not.toHaveBeenCalled()
+   await w.get('button.start').trigger('click')
+   expect(w.get<HTMLInputElement>('input[value=SMART]').element.checked).toBe(true)
+   await w.get('input[value=FORCE]').setValue(true)
+   await w.get('.force-ack input').setValue(true)
+   await w.get('.ui-button-primary').trigger('click');await flushPromises()
+   expect(start).toHaveBeenCalledExactlyOnceWith('FORCE')
+  }finally{w.unmount();items.mockRestore();read.mockRestore();estimate.mockRestore();start.mockRestore()}
+ })
  it('shows all returned terms even without metrics and separates zero from missing',()=>{
   const keywords=Array.from({length:92},(_,i)=>i===0?{term:'without metrics'}:{term:'term '+i,avgDaily:0})
   const w=mount(CandidateDemand,{props:{data:{...d,channel:'API',keywords}}})

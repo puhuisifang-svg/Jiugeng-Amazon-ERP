@@ -62,6 +62,7 @@ class OalurBudgetTest {
         mvc.perform(get(PATH)).andExpect(status().isUnauthorized());
         var staff=token("SELECTION");
         mvc.perform(get(PATH).header("Authorization",staff)).andExpect(status().isForbidden());
+        mvc.perform(post("/api/v1/oalur/key/initialize?revision=0").header("Authorization",staff)).andExpect(status().isForbidden());
         mvc.perform(put(PATH).header("Authorization",staff).contentType("application/json").content("{}")).andExpect(status().isForbidden());
         var admin=token("ADMIN");
         mvc.perform(get("/api/v1/oalur/status").header("Authorization",admin)).andExpect(status().isOk())

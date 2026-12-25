@@ -26,6 +26,10 @@ class OalurController {
     }
     record Summary(@JsonUnwrapped OalurSync.Status status,OalurBudget.Balance erpQuota){}
     @GetMapping("/status") Object status(){return new Summary(sync.status(),budget.current());}
+    @PostMapping("/key/initialize") Object initializeKey(@RequestParam long revision,@AuthenticationPrincipal AuthenticatedActor actor){
+        sync.initializeKey(revision,actor);
+        return status();
+    }
     @GetMapping("/erp-quota") Object erpQuota(){return budget.current();}
     @PutMapping("/erp-quota") Object erpQuota(@RequestBody JsonNode input,@AuthenticationPrincipal AuthenticatedActor actor){
         return budget.configure(input,actor);

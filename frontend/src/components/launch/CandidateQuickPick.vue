@@ -139,7 +139,7 @@ onBeforeUnmount(()=>{sizing?.disconnect();window.removeEventListener('keydown',k
               :id="x.id"
               v-bind="images[photo]||images[0]"
               :title="displayTitle"
-              large
+              gallery
             /><span><DeskIcon name="zoom" /></span>
           </button>
           <div

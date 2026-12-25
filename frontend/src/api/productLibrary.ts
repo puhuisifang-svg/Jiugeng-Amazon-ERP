@@ -1,3 +1,4 @@
+import { privatePreview } from './privatePreview'
 import {apiRequest,getSessionToken} from './client'
 import {runtimeConfig} from '@/config/runtime'
 import {createRequestId} from '@/utils/requestId'
@@ -17,5 +18,8 @@ async function raw(p:string,path:string,file?:File,signal?:AbortSignal){
  return response
 }
 export async function uploadLibrary(p:string,file:File){return (await (await raw(p,'?name='+encodeURIComponent(file.name),file)).json() as {id:string}).id}
-export async function libraryBlob(p:string,id:string,thumb=false,signal?:AbortSignal){return (await raw(p,'/'+encodeURIComponent(id)+'?thumbnail='+thumb,undefined,signal)).blob()}
+export async function libraryBlob(p:string,id:string,thumb=false,signal?:AbortSignal){
+ if(thumb)return privatePreview(base(p)+'/files/'+encodeURIComponent(id)+'?thumbnail=true',signal)
+ return (await raw(p,'/'+encodeURIComponent(id)+'?thumbnail=false',undefined,signal)).blob()
+}
 export function downloadBlob(blob:Blob,name:string){const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),3000)}

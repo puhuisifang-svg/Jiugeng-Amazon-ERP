@@ -1,3 +1,4 @@
+import { privatePreview } from './privatePreview'
 import { apiRequest, getSessionToken } from './client'
 import { runtimeConfig } from '@/config/runtime'
 export type Value = string | number | null
@@ -43,6 +44,7 @@ export async function uploadAttachment(kind:string,id:string,file:File){
 }
 export async function readAttachment(kind:string,id:string,file:Pick<LaunchAttachment,'id'>,signal?:AbortSignal,thumbnail=false){
  const endpoint=thumbnail&&kind==='CANDIDATE'?`/selection/workbench/${id}/pictures/${file.id}`:`/launch/${kind}/${id}/attachments/${file.id}`
+ if(thumbnail&&kind==='CANDIDATE')return privatePreview('/v1'+endpoint,signal)
  const response=await fetch(`${runtimeConfig.apiBaseUrl}/v1${endpoint}`,{...(signal?{signal}:{}),headers:{Authorization:`Bearer ${getSessionToken()}`}})
  if(!response.ok)throw new Error('附件下载失败')
  return response.blob()

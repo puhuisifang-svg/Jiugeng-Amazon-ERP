@@ -57,7 +57,18 @@ class VisualDevelopmentController {
     @PutMapping(value="/{id}/uploads/{file}",consumes="application/octet-stream") @PreAuthorize("hasAuthority('development.write')") Object chunk(@PathVariable String id,@PathVariable String file,@RequestParam long offset,jakarta.servlet.http.HttpServletRequest request,@AuthenticationPrincipal AuthenticatedActor actor)throws IOException{byte[] bytes=request.getInputStream().readNBytes(4*1024*1024+1);return files.chunk(id,file,offset,bytes,actor);}
     @PostMapping("/{id}/uploads/{file}/complete") @PreAuthorize("hasAuthority('development.write')") Object finish(@PathVariable String id,@PathVariable String file,@AuthenticationPrincipal AuthenticatedActor actor)throws IOException{return files.finish(id,file,actor);}
     @PutMapping("/{id}/files/{file}") @PreAuthorize("hasAuthority('development.write')") Object metadata(@PathVariable String id,@PathVariable String file,@RequestBody ObjectNode input,@AuthenticationPrincipal AuthenticatedActor actor){files.metadata(id,file,input,actor);return work.detail(id);}
-    @GetMapping("/{id}/files/{file}/thumbnail") @PreAuthorize("hasAuthority('development.read')") ResponseEntity<FileSystemResource> thumb(@PathVariable String id,@PathVariable String file)throws IOException{return binary(files.ready(id,file,true),"image/jpeg","preview.jpg",false);}
+    @GetMapping("/{id}/files/{file}/thumbnail") @PreAuthorize("hasAuthority('development.read')")
+    ResponseEntity<FileSystemResource> thumb(@PathVariable String id,@PathVariable String file,org.springframework.web.context.request.WebRequest request)throws IOException{
+        String etag="\"dev-thumb-"+file+"\"";
+        var image=files.thumbnail(id,file,etag,request);
+        var response=ResponseEntity.status(image==null?304:200).eTag(etag).varyBy("Authorization")
+            .header("Cache-Control","private, no-cache, must-revalidate")
+            .header("X-Content-Type-Options","nosniff").header("Content-Security-Policy","sandbox");
+        if(image==null)return response.build();
+        return response
+            .header("Content-Disposition","inline; filename=\"preview.jpg\"")
+            .contentType(MediaType.IMAGE_JPEG).contentLength(Files.size(image)).body(new FileSystemResource(image));
+    }
     @GetMapping("/{id}/files/{file}/preview") @PreAuthorize("hasAuthority('development.read')") ResponseEntity<FileSystemResource> preview(@PathVariable String id,@PathVariable String file)throws IOException{var f=files.file(id,file);VisualDevelopment.check(f.mediaType().startsWith("image/")||f.mediaType().equals("application/pdf")||f.mediaType().equals("video/mp4"),"源稿请下载后使用设计软件打开");return binary(files.ready(id,file,false),f.mediaType(),f.name(),false);}
     @GetMapping("/{id}/files/{file}/download") @PreAuthorize("hasAuthority('development.download')") ResponseEntity<FileSystemResource> download(@PathVariable String id,@PathVariable String file)throws IOException{var f=files.file(id,file);return binary(files.ready(id,file,false),"application/octet-stream",f.name(),true);}
     @PostMapping("/{id}/exports") @PreAuthorize("hasAuthority('development.export')") Object export(@PathVariable String id,@AuthenticationPrincipal AuthenticatedActor actor)throws IOException{return Map.of("id",exports.queue(id,actor));}

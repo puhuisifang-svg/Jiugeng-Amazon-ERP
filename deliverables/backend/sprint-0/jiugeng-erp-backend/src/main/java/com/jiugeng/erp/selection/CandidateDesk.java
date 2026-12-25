@@ -18,10 +18,13 @@ import static com.jiugeng.erp.launch.LaunchRules.*;
 @Service @Profile("!mock")
 public class CandidateDesk {
     private final JdbcClient db;
+    private final com.jiugeng.erp.launch.CandidatePictures pictures;
     private final LaunchWorkspace work;
     private final MonitoringReferenceImages monitor;
     private final com.jiugeng.erp.oalur.OalurSnapshots oalur;
-    CandidateDesk(JdbcClient db, LaunchWorkspace work, MonitoringReferenceImages monitor,com.jiugeng.erp.oalur.OalurSnapshots oalur){
+    CandidateDesk(JdbcClient db, LaunchWorkspace work, MonitoringReferenceImages monitor,com.jiugeng.erp.oalur.OalurSnapshots oalur,
+                  com.jiugeng.erp.launch.CandidatePictures pictures){
+        this.pictures=pictures;
         this.oalur=oalur;
         this.db=db;this.work=work;this.monitor=monitor;
     }
@@ -37,45 +40,21 @@ public class CandidateDesk {
             .param("id",id).query(Integer.class).single()==1,"已转入新品开发，请在项目中继续");
         return row;
     }
-    public record Photo(String name,byte[] content) {}
-    public Photo photo(String candidate,String attachment){
-        return db.sql("""
-            SELECT file_name,file_data FROM launch_attachment
-            WHERE kind='CANDIDATE' AND entity_id=:id AND id=:file AND media_type IN ('image/png','image/jpeg')
-            """).param("id",candidate).param("file",attachment)
-            .query((r,n)->new Photo(r.getString(1),r.getBytes(2))).optional()
-            .orElseThrow(()->new ResponseStatusException(HttpStatus.NOT_FOUND,"此候选没有该参考图"));
+    public String photoName(String candidate,String attachment){
+        return pictures.image(candidate,attachment).name();
     }
-    /** Size-bound preview only, independent of the original and ERP gallery. */
     public byte[] preview(String id,String file){
-        var photo=photo(id,file);
-        try(var in=javax.imageio.ImageIO.createImageInputStream(new java.io.ByteArrayInputStream(photo.content()));
-            var out=new java.io.ByteArrayOutputStream()){
-            var readers=javax.imageio.ImageIO.getImageReaders(in);
-            require(readers.hasNext(),"图片无法读取");
-            var reader=readers.next();
-            try{
-                reader.setInput(in);
-                int w=reader.getWidth(0),h=reader.getHeight(0);
-                require(w>0&&h>0&&(long)w*h<=60_000_000L,"请使用 6000 万像素以内的参考图");
-                var params=reader.getDefaultReadParam();
-                int step=Math.max(1,Math.max(w,h)/900);
-                params.setSourceSubsampling(step,step,0,0);
-                var src=reader.read(0,params);
-                double ratio=Math.min(1,800.0/Math.max(src.getWidth(),src.getHeight()));
-                var thumb=new java.awt.image.BufferedImage(Math.max(1,(int)(src.getWidth()*ratio)),
-                    Math.max(1,(int)(src.getHeight()*ratio)),java.awt.image.BufferedImage.TYPE_INT_RGB);
-                var g=thumb.createGraphics();
-                try{
-                    g.setColor(java.awt.Color.WHITE);g.fillRect(0,0,thumb.getWidth(),thumb.getHeight());
-                    g.setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION,java.awt.RenderingHints.VALUE_INTERPOLATION_BICUBIC);
-                    g.drawImage(src,0,0,thumb.getWidth(),thumb.getHeight(),null);
-                }finally{g.dispose();}
-                javax.imageio.ImageIO.write(thumb,"jpeg",out);
-                require(out.size()>0&&out.size()<=1048576,"预览生成失败");
-                return out.toByteArray();
-            }finally{reader.dispose();}
-        }catch(java.io.IOException e){throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"请核对图片格式");}
+        return pictures.preview(pictures.image(id,file));
+    }
+    org.springframework.http.ResponseEntity<byte[]> thumbnail(String id,String file,org.springframework.web.context.request.WebRequest request){
+        var image=pictures.image(id,file);
+        String etag="\"candidate-800-v1-"+image.id()+"\"";
+        boolean unchanged=request.checkNotModified(etag);
+        var response=org.springframework.http.ResponseEntity.status(unchanged?304:200)
+            .header("Cache-Control","private, no-cache, must-revalidate").varyBy("Authorization")
+            .header("X-Content-Type-Options","nosniff").eTag(etag);
+        if(unchanged)return response.build();
+        return response.contentType(org.springframework.http.MediaType.IMAGE_JPEG).body(pictures.preview(image));
     }
     private static Instant observedAt(ObjectNode record){
         // Stored collection timestamps are ISO instants, with optional fractional seconds.

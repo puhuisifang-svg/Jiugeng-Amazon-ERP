@@ -54,7 +54,7 @@ class OalurSync {
         Extras extras(){return new Extras(monthly,keywords,dailyPoint);}
     }
     record Status(Settings settings,String account,String connection,String verifiedAt,String completedAt,
-                  boolean installed,Run run,Long invokes,Long remaining,String quotaAt,String accessKind){}
+                  boolean installed,Run run,Long invokes,Long remaining,String quotaAt,String accessKind,String keyState){}
     record Run(String id,String started,String finished,String kind,String state,String detail,int total,int done,
                int sales,int partial,int empty,int skipped,int failed,int warnings,String channel){}
     record Item(String asin,String title,String image,int scope,String state,String note,JsonNode data){}
@@ -65,20 +65,21 @@ class OalurSync {
     private record Task(String asin,int mask){}
     private record Source(String title,String image,int mask){}
     private record Config(Settings settings,String account,String connection,String verified,String completed,String day,
-                          String sealed,Long invokes,Long remaining,String quotaAt,String accessKind){
+                          String sealed,Long invokes,Long remaining,String quotaAt,String accessKind,boolean hasApplication){
         @Override public String toString(){return "[private config]";}
     }
     private Config config(boolean lock){
         return db.sql("""
             SELECT c.automatic,c.sync_hour,c.monitor_scope,c.candidate_scope,c.revision,a.app_hint,a.connection,a.verified_at,a.completed_at,a.plan_day,
-              a.access_sealed,a.access_kind,a.invokes,a.remaining,a.quota_at,a.monthly,a.keywords,a.daily_point
+              a.access_sealed,a.access_kind,a.invokes,a.remaining,a.quota_at,a.monthly,a.keywords,a.daily_point,
+              a.sealed IS NOT NULL AS has_application
             FROM oalur_config c JOIN oalur_api a ON a.id=c.id WHERE c.id=1
             """+(lock?" FOR UPDATE":"")).query((r,n)->
             new Config(new Settings(r.getBoolean("automatic"),r.getInt("sync_hour"),r.getBoolean("monitor_scope"),
                 r.getBoolean("candidate_scope"),r.getLong("revision"),r.getBoolean("monthly"),r.getBoolean("keywords"),r.getBoolean("daily_point")),
                 r.getString("app_hint"),r.getString("connection"),r.getString("verified_at"),r.getString("completed_at"),
                 r.getString("plan_day"),r.getString("access_sealed"),r.getObject("invokes",Long.class),
-                r.getObject("remaining",Long.class),r.getString("quota_at"),r.getString("access_kind"))).single();
+                r.getObject("remaining",Long.class),r.getString("quota_at"),r.getString("access_kind"),r.getBoolean("has_application"))).single();
     }
     List<Run> runs(int limit){return runs(limit,false);}
     private List<Run> runs(int limit,boolean apiOnly){
@@ -99,8 +100,32 @@ class OalurSync {
     }
     Status status(){
         var c=config(false);
-        return new Status(c.settings,c.account,c.connection,c.verified,c.completed,installed(),
-            runs(1,true).stream().findFirst().orElse(null),c.invokes,c.remaining,c.quotaAt,c.accessKind);
+        String state=keyState(c);
+        return new Status(c.settings,c.account,c.connection,c.verified,c.completed,installed()&&!"RESTORE".equals(state),
+            runs(1,true).stream().findFirst().orElse(null),c.invokes,c.remaining,c.quotaAt,c.accessKind,state);
+    }
+    private String keyState(Config c){
+        if(installed()){
+            try{
+                if(c.sealed!=null)vault.open(c.sealed);
+                if("APP".equals(c.accessKind)&&c.hasApplication)storedApplication();
+            }catch(Halt unreadable){return "RESTORE";}
+        }
+        return vault.state(c.hasApplication||c.sealed!=null||!"UNBOUND".equals(c.connection));
+    }
+    void initializeKey(long revision,AuthenticatedActor actor){
+        tx.executeWithoutResult(t->{
+            var c=config(true);
+            check(c.settings.revision==revision,"配置已变化，请刷新后重试");
+            check("NEW".equals(keyState(c)),"已有密钥或绑定记录，不能重新生成。请核对原密钥。");
+            check(!busy.get()&&!Set.of("RUNNING","QUEUED").contains(active().orElse("")),"正在同步或验证，请稍后再试");
+            db.sql("UPDATE oalur_config SET revision=revision+1 WHERE id=1").update();
+            log(actor,"OALUR_KEY_INIT","初始化本环境的鸥鹭加密密钥");
+            try{vault.initialize();}
+            catch(java.io.IOException|SecurityException|UnsupportedOperationException ex){
+                throw new ResponseStatusException(HttpStatus.CONFLICT,"无法初始化密钥，请检查服务器私有目录权限或配置独立密钥文件，勿覆盖已有文件。");
+            }
+        });
     }
     private boolean installed(){return vault.ready();}
     private static void check(boolean ok,String why){
@@ -207,6 +232,7 @@ class OalurSync {
         check(busy.compareAndSet(false,true),"正在同步或验证，请稍后再试");
         try{
             var cfg=config(false);
+            check(!"RESTORE".equals(keyState(cfg)),"已保存的授权无法读取，请先恢复本环境原密钥");
             check(cfg.settings.revision==revision&&!Set.of("RUNNING","QUEUED").contains(active().orElse("")),"状态有变化，请刷新");
             if(useSaved)check("TOKEN_REQUIRED".equals(cfg.connection)||"APP".equals(cfg.accessKind),"当前没有可复用的应用绑定");
             Application app=useSaved?storedApplication():supplied;
@@ -281,7 +307,7 @@ class OalurSync {
         check(mode!=OalurPool.Mode.LOCAL,"同步方式无效");
         tx.executeWithoutResult(t->{
             var c=config(true);
-            check(installed()&&c.connection.equals("READY"),"请先连接鸥鹭 API");
+            check(installed()&&c.connection.equals("READY")&&!"RESTORE".equals(keyState(c)),"请先连接鸥鹭 API");
             var state=active();
             if(state.isEmpty())enqueue(c,Instant.now(),false,mode);
             else{
@@ -298,7 +324,7 @@ class OalurSync {
     }
     private Work claim(Instant now){
         var c=config(true);var time=now.atZone(ZONE);
-        if(!c.connection.equals("READY")||c.sealed==null)return null;
+        if(!c.connection.equals("READY")||c.sealed==null||"RESTORE".equals(keyState(c)))return null;
         LocalDate today=time.toLocalDate();
         if(c.settings.automatic&&time.getHour()>=c.settings.hour&&!today.toString().equals(c.day)){
             // A temporary network or layout failure must not block every future day.

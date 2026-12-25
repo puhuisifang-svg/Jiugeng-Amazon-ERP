@@ -179,8 +179,8 @@ class CodexTaskController {
         for(JsonNode item:requested){
             String id=item.asText("");check(seen.add(id),"附件重复");
             if(s.isCandidate()){
-                var photo=candidates.photo(s.subject().substring(10),id);
-                attachments.addObject().put("id",id).put("name",photo.name()).put("category","REFERENCE").put("preview","候选参考图");
+                var name=candidates.photoName(s.subject().substring(10),id);
+                attachments.addObject().put("id",id).put("name",name).put("category","REFERENCE").put("preview","候选参考图");
                 continue;
             }
             var f=preview(s,id);

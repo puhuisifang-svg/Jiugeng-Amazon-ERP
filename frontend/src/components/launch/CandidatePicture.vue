@@ -3,6 +3,8 @@ import {ref,watch,onMounted,onBeforeUnmount} from 'vue'
 import {readAttachment} from '@/api/launch'
 import AuthenticatedCatalogImage from '@/components/AuthenticatedCatalogImage.vue'
 import DeskIcon from '@/components/development/DeskIcon.vue'
+import {useImageSession} from '@/utils/useImageSession'
+const session=useImageSession()
 const props=defineProps<{id:string;file?:string|undefined;url?:string|undefined;fallbackUrl?:string|undefined;title:string;large?:boolean;gallery?:boolean}>()
 const local=ref(''),failure=ref(false)
 const element=ref<HTMLElement>(),visible=ref(false)
@@ -13,12 +15,12 @@ onMounted(()=>{
  observer.observe(element.value)
 })
 onBeforeUnmount(()=>observer?.disconnect())
-watch(()=>[props.id,props.file,props.large,visible.value],async(_,__,cleanup)=>{
+watch(()=>[props.id,props.file,props.large,visible.value,session.value],async(_,__,cleanup)=>{
  const request=new AbortController()
  let blob=''
  cleanup(()=>{request.abort();if(blob)URL.revokeObjectURL(blob)})
  local.value='';failure.value=false
- if(!props.file||!visible.value)return
+ if(!props.file||!visible.value||!session.value.active)return
  try{const data=await readAttachment('CANDIDATE',props.id,{id:props.file},request.signal,!props.large)
  if(!request.signal.aborted&&['image/png','image/jpeg'].includes(data.type)){blob=URL.createObjectURL(data);local.value=blob}
  else if(!request.signal.aborted)failure.value=true}
@@ -43,7 +45,7 @@ watch(()=>[props.id,props.file,props.large,visible.value],async(_,__,cleanup)=>{
       :fallback-url="fallbackUrl"
       :alt="title"
       :gallery="gallery"
-      :variant="large||gallery?'original':'thumbnail'"
+      :variant="large?'original':gallery?'gallery':'thumbnail'"
     />
     <span
       v-else

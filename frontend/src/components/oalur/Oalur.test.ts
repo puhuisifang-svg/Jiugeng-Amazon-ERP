@@ -13,6 +13,47 @@ const status:OalurStatus={
  run:{id:'run',started:'',finished:null,done:2,total:6,kind:'DAILY',state:'PAUSED',detail:'已暂停',sales:1,partial:1,empty:0,skipped:0,failed:0,warnings:0,channel:'API'},
 }
 describe('鸥鹭独立数据',()=>{
+ it('零商品可打开首次连接，旧同步正在运行也能打开密钥恢复说明',async()=>{
+  const read=vi.spyOn(oalurApi,'status').mockResolvedValue({...status,installed:false,keyState:'NEW',run:null,account:null,connection:'UNBOUND'})
+  const items=vi.spyOn(oalurApi,'items').mockResolvedValue({items:[],total:0,candidateCount:0})
+  const render=()=>mount(OalurSyncView,{global:{stubs:{AccessDialog:{template:'<section><slot/><slot name="footer"/></section>'}}}})
+  const w=render()
+  await flushPromises()
+  await w.findAll('button').find(b=>b.text()==='连接 API')!.trigger('click')
+  expect(w.text()).toContain('生成独立密钥')
+  w.unmount()
+  read.mockResolvedValue({...status,installed:false,keyState:'RESTORE',run:{...status.run!,state:'RUNNING'}})
+  const v=render()
+  await flushPromises()
+  await v.findAll('button').find(b=>b.text()==='查看恢复方式')!.trigger('click')
+  expect(v.text()).toContain('原密钥未就绪')
+  v.unmount();read.mockRestore();items.mockRestore()
+ })
+ it('首次连接明确生成密钥，继续绑定时使用新版本且不自动请求令牌',async()=>{
+  const blank:OalurStatus={...status,installed:false,keyState:'NEW',connection:'UNBOUND',accessKind:null,account:null,run:null}
+  const after={...blank,installed:true,keyState:'MANAGED' as const,settings:{...blank.settings,revision:6}}
+  const init=vi.spyOn(oalurApi,'initializeKey').mockResolvedValue(after)
+  const grant=vi.spyOn(oalurApi,'authorize').mockResolvedValue(undefined)
+  const w=mount(OalurAccount,{props:{status:blank},global:{stubs:{AccessDialog:{template:'<section><slot/><slot name="footer"/></section>'}}}})
+  expect(w.find('input').exists()).toBe(false)
+  await w.get('.ui-button-primary').trigger('click');await flushPromises()
+  expect(init).toHaveBeenCalledWith(5)
+  expect(w.emitted('initialized')?.[0]).toEqual([after])
+  await w.setProps({status:after})
+  expect(grant).not.toHaveBeenCalled()
+  await w.get('input[placeholder="请输入 AppID"]').setValue('test-app')
+  await w.get('input[type=password]').setValue(crypto.randomUUID())
+  await w.get('input[type=checkbox]').setValue(true)
+  await w.get('.ui-button-primary').trigger('click');await flushPromises()
+  expect(grant).toHaveBeenCalledWith(6,true,expect.objectContaining({appId:'test-app'}))
+  init.mockRestore();grant.mockRestore();w.unmount()
+ })
+ it('已绑定但丢失密钥时仅显示恢复说明',()=>{
+  const w=mount(OalurAccount,{props:{status:{...status,installed:false,keyState:'RESTORE'}},global:{stubs:{AccessDialog:{template:'<section><slot/><slot name="footer"/></section>'}}}})
+  expect(w.text()).toContain('恢复本环境')
+  expect(w.find('input,.ui-button-primary').exists()).toBe(false)
+  w.unmount()
+ })
  it('leaves partial periods empty and preserves zero without fabricating daily values',()=>{
   const data={...d,monthly:{'2025-12':0,'2026-12':1000},sales30:23}
   expect(timeline(data,true)[0]).toEqual({key:'2025-12',value:0})

@@ -17,6 +17,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Service @Profile("!mock") @Transactional
 class DevelopmentFiles {
     final VisualDevelopment work; final Path root; final PrivateObjectStorage objects;
+    private final Object[] fetchLocks=java.util.stream.IntStream.range(0,32).mapToObj(i->new Object()).toArray();
     DevelopmentFiles(VisualDevelopment work,PrivateObjectStorage objects,@Value("${app.development.storage-dir:${user.home}/.jiugeng/development-files}") String directory) throws IOException {
         this.work=work;this.objects=objects;root=Path.of(directory).toAbsolutePath().normalize();Files.createDirectories(root);
         check(!Files.isSymbolicLink(root),"开发文件目录不可为符号链接");
@@ -95,10 +96,32 @@ class DevelopmentFiles {
     Path ready(String project,String id,boolean thumb) throws IOException {
         work.project(project,false);return retained(project,id,thumb);
     }
+    private void checkReady(String project,String id,boolean thumb){
+        var f=file(project,id);
+        check(f.state().equals("READY"),"文件尚未上传完成或已移除");
+        check(!thumb||f.mediaType().startsWith("image/")||f.mediaType().equals("application/pdf"),"此源文件不支持图片预览");
+    }
+    Path thumbnail(String project,String id,String etag,org.springframework.web.context.request.WebRequest request)throws IOException{
+        work.project(project,false);
+        checkReady(project,id,true);
+        return request.checkNotModified(etag)?null:materialize(id,true);
+    }
     // Library access is authorized against a frozen file reference, independent of project visibility.
     Path retained(String project,String id,boolean thumb) throws IOException {
-        var f=file(project,id);check(f.state().equals("READY"),"文件尚未上传完成或已移除");check(!thumb||f.mediaType().startsWith("image/")||f.mediaType().equals("application/pdf"),"此源文件不支持图片预览");Path p=path(id,thumb?".jpg":".bin");
-        if(!Files.exists(p)){Path incoming=path(id,".fetch-"+UUID.randomUUID());try{check(objects.copyTo("development",id+(thumb?"-thumb":""),incoming),"文件暂时不可用");Files.move(incoming,p,StandardCopyOption.REPLACE_EXISTING);}finally{Files.deleteIfExists(incoming);}}
+        checkReady(project,id,thumb);
+        return materialize(id,thumb);
+    }
+    private Path materialize(String id,boolean thumb)throws IOException{
+        Path p=path(id,thumb?".jpg":".bin");
+        if(!Files.exists(p))synchronized(fetchLocks[Math.floorMod(p.hashCode(),fetchLocks.length)]){
+            if(!Files.exists(p)){
+                Path incoming=path(id,".fetch-"+UUID.randomUUID());
+                try{
+                    check(objects.copyTo("development",id+(thumb?"-thumb":""),incoming),"文件暂时不可用");
+                    Files.move(incoming,p,StandardCopyOption.REPLACE_EXISTING);
+                }finally{Files.deleteIfExists(incoming);}
+            }
+        }
         return p;
     }
     boolean referenced(String project,String id) {return work.database().sql("SELECT COUNT(*) FROM product_library WHERE document_json LIKE :key").param("key","%\""+id+"\"%").query(Long.class).single()>0 || work.database().sql("SELECT COUNT(*) FROM development_file WHERE project_id=:p AND preview_id=:id AND state='READY'").param("p",project).param("id",id).query(Long.class).single()>0 || work.records(project,"").stream().filter(e->!Set.of("HISTORY","EXPORT").contains(e.kind())).anyMatch(e->e.document().toString().contains("\""+id+"\""));}

@@ -66,9 +66,9 @@ class CandidateWorkbench {
         return Map.of("items",items,"total",count,"counts",buckets,"owners",owners,"buckets",buckets);
     }
     @GetMapping("/{id}/pictures/{file}") @PreAuthorize("hasAuthority('selection.read')")
-    org.springframework.http.ResponseEntity<byte[]> thumbnail(@PathVariable String id,@PathVariable String file){
-        return org.springframework.http.ResponseEntity.ok().contentType(org.springframework.http.MediaType.IMAGE_JPEG)
-            .header("Cache-Control","private, max-age=300").body(desk.preview(id,file));
+    org.springframework.http.ResponseEntity<byte[]> thumbnail(@PathVariable String id,@PathVariable String file,
+            org.springframework.web.context.request.WebRequest request){
+        return desk.thumbnail(id,file,request);
     }
     @GetMapping("/{id}/follow") @PreAuthorize("hasAuthority('selection.read')")
     Object history(@PathVariable String id){service.detail(id);return desk.history(id);}

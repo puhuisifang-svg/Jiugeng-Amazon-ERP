@@ -9,7 +9,7 @@ async function refresh(){
  try{
   const status=await oalurApi.status()
   if(!alive||prompt.value||document.querySelector('dialog[open]'))return
-  if(status.connection!=='EXPIRED'){deferred.value=undefined;dismissed='';return}
+  if(!status.installed||status.connection!=='EXPIRED'){deferred.value=undefined;dismissed='';return}
   if(dismissed!==String(status.settings.revision))prompt.value=status
   else deferred.value=status
  }catch{ /* A background check must never interrupt other ERP work. */ }

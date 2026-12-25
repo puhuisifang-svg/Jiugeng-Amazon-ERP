@@ -18,6 +18,27 @@ import com.jiugeng.erp.iam.AuthenticatedActor;
 @SpringBootTest @ActiveProfiles("test")
 class ImageDeliveryTest {
     @Autowired CatalogImageService images;
+    @Test void protectedGalleryChecksGrantsEvenOnWarmPreviewsAndRevalidation()throws Exception{
+        var source=mock(ExternalImageService.class);
+        var storage=mock(CatalogImageStore.class);
+        var controller=new ExternalImageController(source,storage,new com.jiugeng.erp.objectstorage.ImagePreviews());
+        var reader=auth("selection.read");
+        var mirror=new ExternalImageService.Mirror("ref","synthetic","owner",false,"source","thumb","image/png","image/jpeg",null,null,null,null,null,0);
+        when(source.authorized("ref",reader,actor)).thenReturn(mirror);
+        var bytes=new ByteArrayOutputStream();
+        javax.imageio.ImageIO.write(new java.awt.image.BufferedImage(1200,600,1),"png",bytes);
+        when(storage.read("source")).thenReturn(bytes.toByteArray());
+        var first=controller.read("ref","gallery",null,reader,actor);
+        var image=javax.imageio.ImageIO.read(new ByteArrayInputStream(first.getBody()));
+        assertThat(image.getWidth()).isEqualTo(800);
+        assertThat(image.getHeight()).isEqualTo(400);
+        var tag=first.getHeaders().getETag();
+        assertThat(controller.read("ref","gallery",tag,reader,actor).getStatusCode().value()).isEqualTo(304);
+        assertThat(controller.read("ref","gallery",null,reader,actor).getBody()).isEqualTo(first.getBody());
+        verify(storage,times(1)).read("source");
+        verify(source,times(3)).authorized("ref",reader,actor);
+        assertThat(controller.read("ref","original",tag,reader,actor).getBody()).isEqualTo(bytes.toByteArray());
+    }
     @Test void waybillReusesProtectedPngThumbnailAndCopiesWithoutTranscoding()throws Exception{
         var encoded=new ByteArrayOutputStream();
         javax.imageio.ImageIO.write(javax.imageio.ImageIO.read(new ByteArrayInputStream(image(5))),"jpg",encoded);

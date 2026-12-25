@@ -19,6 +19,7 @@ import SamplingDesk from '@/components/development/SamplingDesk.vue'
 import DevelopmentEditor from '@/components/development/DevelopmentEditor.vue'
 import {apiRequest} from '@/api/client'
 import ProjectCreate from '@/components/development/ProjectCreate.vue'
+import ProjectHistoryDialog from '@/components/development/ProjectHistoryDialog.vue'
 import DeskIcon from '@/components/development/DeskIcon.vue'
 import DesignWorkspace from '@/components/development/DesignWorkspace.vue'
 import {tabs,phase,source,jobStatus,type DeskJob} from '@/components/development/deskProgress'
@@ -515,6 +516,7 @@ void api.employees().then(v=>employees.value=v).catch(e=>error.value=message(e))
               <button
                 class="nquiet"
                 aria-label="项目记录"
+                aria-haspopup="dialog"
                 @click="switchTab('history')"
               >
                 <DeskIcon name="history" /><span class="nhide">项目记录</span>
@@ -671,87 +673,65 @@ void api.employees().then(v=>employees.value=v).catch(e=>error.value=message(e))
           </div>
         </div>
       </AccessDialog>
-      <AccessDialog
+      <ProjectHistoryDialog
         v-if="panel==='history'"
-        title="项目记录"
-        wide
+        :bundle="bundle"
+        :busy="busy||uploadBusy"
+        :error="editor?'':error"
+        :uncertain="uncertain"
+        @navigate="switchTab"
+        @retry="execute(pending!.action,pending!.data)"
         @close="panel=''"
       >
-        <div class="npd sheet stack">
-          <div class="spread">
-            <h2>{{ project.title }}</h2><span class="pill info">{{ devStates[project.state] }}</span>
-          </div>
-          <small>负责人 {{ bundle.owner }} · {{ project.document.market }} 站 · 计划完成 {{ project.document.endDate||'待安排' }}</small>
-          <div class="row">
+        <template #actions>
+          <div
+            v-if="writer&&!uncertain"
+            class="log-management"
+          >
             <button
-              class="plain"
-              @click="switchTab('info')"
+              v-if="project.state==='DRAFT'"
+              class="dev-primary"
+              :disabled="busy"
+              @click="quick('START','开始这个项目的开发？')"
             >
-              项目资料与文件 · {{ bundle.files.length }}
-            </button><button
-              class="plain"
-              @click="switchTab('archive')"
+              开始开发
+            </button>
+            <button
+              v-if="project.state==='PAUSED'"
+              class="dev-primary"
+              :disabled="busy"
+              @click="execute('RESUME')"
             >
-              项目归档与导出
+              恢复开发
+            </button>
+            <button
+              v-if="project.state==='ACTIVE'"
+              :disabled="busy"
+              @click="edit('PAUSE','暂停开发')"
+            >
+              暂停
+            </button>
+            <button
+              v-if="editable"
+              class="development-danger"
+              :disabled="busy"
+              @click="edit('TERMINATE','终止项目')"
+            >
+              终止
+            </button>
+            <button
+              class="log-delete"
+              :disabled="busy||uploadBusy"
+              @click="quick('DELETE',deletionPrompt(project))"
+            >
+              <DeskIcon
+                name="trash"
+                :size="15"
+              />删除项目
             </button>
           </div>
-        </div>
-        <div
-          v-if="writer&&!uncertain"
-          class="dev-inline"
-        >
-          <button
-            v-if="project.state==='DRAFT'"
-            class="dev-primary"
-            :disabled="busy"
-            @click="quick('START','开始这个项目的开发？')"
-          >
-            开始开发
-          </button><button
-            class="dev-danger"
-            :disabled="busy||uploadBusy"
-            @click="quick('DELETE',deletionPrompt(project))"
-          >
-            删除项目
-          </button><button
-            v-if="project.state==='ACTIVE'"
-            class="dev-secondary"
-            :disabled="busy"
-            @click="edit('PAUSE','暂停开发')"
-          >
-            暂停
-          </button><button
-            v-if="project.state==='PAUSED'"
-            class="dev-primary"
-            :disabled="busy"
-            @click="execute('RESUME')"
-          >
-            恢复开发
-          </button><button
-            v-if="editable"
-            class="dev-danger"
-            :disabled="busy"
-            @click="edit('TERMINATE','终止项目')"
-          >
-            终止
-          </button>
-        </div>
-        <p
-          v-if="!bundle.records.some(r=>r.kind==='HISTORY')"
-          class="dev-empty"
-        >
-          暂无变更记录
-        </p>
-        <article
-          v-for="h in bundle.records.filter(r=>r.kind==='HISTORY')"
-          :key="h.id"
-          class="dev-history"
-        >
-          <span>{{ date(h.createdAt) }}</span><strong>{{ h.document.action }}</strong><span>{{ h.document.actor }}</span><p v-if="h.document.detail">
-            {{ h.document.detail }}
-          </p>
-        </article>
-      </AccessDialog>
+        </template>
+      </ProjectHistoryDialog>
       <AccessDialog
         v-if="panel==='files'"
         title="项目资料与文件"

@@ -168,6 +168,67 @@ describe('visual development',()=>{
     expect(visualDevelopment.command).not.toHaveBeenCalled()
     w.unmount()
   })
+  it('groups history by Beijing day and filters or reverses records without modifying them',async()=>{
+    const bundle=structuredClone(data)
+    const record={kind:'HISTORY',state:'RECORDED',createdAt:'2026-12-24T18:30:00Z',sequence:4}
+    bundle.records=[
+      {...record,id:'h4',document:{action:'上传设计稿',detail:'Preview.PDF',actor:'设计员'}},
+      {...record,id:'f3',sequence:3,kind:'FILE',document:{action:'其他资料'}},
+      {...record,id:'h2',sequence:2,createdAt:'2026-12-24T16:00:00Z',document:{action:'等面料确认',detail:'等面料确认',actor:'负责人'}},
+      {...record,id:'h1',sequence:1,createdAt:'2026-12-24T15:59:59Z',document:{action:'创建项目'}},
+    ]
+    vi.mocked(visualDevelopment.get).mockResolvedValue(bundle)
+    context.write=false
+    const w=setup()
+    await flushPromises()
+    await history(w)
+    const modal=w.get('[role=dialog]')
+    expect(modal.find('.log-management').exists()).toBe(false)
+    expect(modal.findAll('.log-day').map(el=>el.text().slice(0,10))).toEqual(['2026-12-25','2026-12-24'])
+    expect(modal.findAll('time').map(el=>el.text())).toEqual(['02:30:00','00:00:00','23:59:59'])
+    expect(modal.text().match(/等面料确认/g)).toHaveLength(1)
+    expect(modal.text()).toContain('未记录操作人')
+    const input=modal.get('.log-search input')
+    for(const term of ['pdf','设计员','2026-12-24','等面料确认']){
+      await input.setValue(term)
+      expect(modal.findAll('.log-event')).toHaveLength(1)
+      expect(modal.get('.log-tools h3').text()).toContain('1 / 3')
+    }
+    await input.setValue('无匹配')
+    expect(modal.text()).toContain('没有匹配的记录')
+    await click(w,'查看全部记录')
+    await click(w,'最新在前')
+    expect(modal.get('.log-description').text()).toBe('创建项目')
+    expect(bundle.records.map(r=>r.id)).toEqual(['h4','f3','h2','h1'])
+    await click(w,'关闭')
+    await history(w)
+    expect(w.get('.log-description strong').text()).toBe('上传设计稿')
+    expect(visualDevelopment.command).not.toHaveBeenCalled()
+    w.unmount()
+  })
+  it('keeps project management actions tied to the current state and opens the original editor',async()=>{
+    const w=setup()
+    await flushPromises()
+    await history(w)
+    expect(w.get('.log-management').text()).toContain('终止')
+    expect(w.get('.log-management').text()).not.toContain('恢复开发')
+    await click(w,'暂停')
+    expect(w.get('.editor').attributes('data-action')).toBe('PAUSE')
+    expect(visualDevelopment.command).not.toHaveBeenCalled()
+    w.unmount()
+    const paused=structuredClone(data)
+    paused.project.state='PAUSED'
+    vi.mocked(visualDevelopment.get).mockResolvedValue(paused)
+    vi.mocked(visualDevelopment.command).mockResolvedValue(structuredClone(data))
+    const resumed=setup()
+    await flushPromises()
+    await history(resumed)
+    expect(resumed.get('.log-management').text()).not.toContain('暂停')
+    await click(resumed,'恢复开发')
+    expect(visualDevelopment.command).toHaveBeenCalledWith('p1',expect.objectContaining({action:'RESUME',revision:1}))
+    expect(resumed.find('[role=dialog]').exists()).toBe(false)
+    resumed.unmount()
+  })
   it.each(['DRAFT','ACTIVE','PAUSED','TERMINATED','COMPLETED'])('offers confirmed deletion for %s projects',async(state)=>{
     vi.mocked(visualDevelopment.get).mockResolvedValue({...structuredClone(data),project:{...structuredClone(data.project),state}})
     vi.mocked(visualDevelopment.command).mockResolvedValue({deleted:true} as never)
@@ -198,7 +259,10 @@ describe('visual development',()=>{
     await history(w)
     await click(w,'删除项目')
     expect(context.push).not.toHaveBeenCalled()
-    await click(w,'核对原请求结果')
+    expect(w.get('[role=dialog] [role=alert]').text()).toContain('网络中断')
+    expect(w.find('.log-management').exists()).toBe(false)
+    await w.get('[role=dialog] .log-warning button').trigger('click')
+    await flushPromises()
     expect(visualDevelopment.command).toHaveBeenCalledTimes(2)
     expect(vi.mocked(visualDevelopment.command).mock.calls[1]).toEqual(vi.mocked(visualDevelopment.command).mock.calls[0])
     expect(context.push).toHaveBeenCalledWith('/product-development')

@@ -30,10 +30,24 @@ const estimated=computed(()=>{
 const erp=computed(()=>state.value?.erpQuota)
 const warning=computed(()=>state.value?.remaining!=null&&state.value.remaining<estimated.value)
 const locked=computed(()=>running.value||paused.value||run.value?.state==='ERROR')
-const statuses:Record<string,string>={NONE:'待首次查询',PENDING:'待查询',DONE:'已返回销量',SKIPPED:'已跳过',FAILED:'返回异常',EMPTY:'无数据',PARTIAL:'缺少销量'}
+const statuses:Record<string,string>={NONE:'待首次查询',PENDING:'待查询',DONE:'已返回 30 天销量',SKIPPED:'已跳过',FAILED:'返回异常',EMPTY:'无数据',PARTIAL:'缺少销量'}
 function label(item:OalurItem){
  if(item.state==='PENDING'&&(paused.value||run.value?.state==='ERROR'))return '等待续传'
  return statuses[item.state]||'待查询'
+}
+const modes=[
+ {key:'SMART',title:'智能更新',hint:'只查缺失和到期项'},
+ {key:'MISSING',title:'仅补缺失',hint:'跳过已有记录'},
+ {key:'FORCE',title:'强制刷新',hint:'重新查询全部选中项'},
+]
+function noteSummary(note:string){
+ // Keep diagnostics verbatim in the row dialog. A missing extension does not invalidate sales.
+ return note.replace(/ · HTTP \d+(?: · 业务码 [^ ·]+)? · /g,' · ')
+  .replace('商品详情 · 近 30 天暂无详情','近 30 天暂无商品详情')
+  .replace(/ · 本次查询暂无数据/g,'暂无数据')
+}
+function dataTime(item:OalurItem){
+ return beijingDateTime(item.data?.fieldTimes?.sales30||item.data?.observedAt)
 }
 let timer:number|undefined,seq=0,polls=0
 async function reload(){
@@ -75,7 +89,7 @@ function begin(){
  confirmRun.value=true;mode.value='SMART';void estimate()
 }
 function start(){
- if(!ready.value||!confirmRun.value||running.value||busy.value)return
+ if(!ready.value||!confirmRun.value||running.value||busy.value||!total.value||(mode.value==='FORCE'&&!forceOk.value))return
  confirmRun.value=false;void change(()=>oalurApi.start(mode.value))
 }
 function refresh(){void reload()}
@@ -283,7 +297,15 @@ onBeforeUnmount(()=>{seq++;clearInterval(timer);window.removeEventListener('oalu
           </div>
           <div class="overflow">
             <table>
-              <thead><tr><th>产品 / ASIN</th><th>所在模块</th><th>售价 USD</th><th>近 30 天销量</th><th>子体公开月销量</th><th>大类 BSR</th><th>同步状态</th><th>数据时间</th></tr></thead>
+              <thead>
+                <tr>
+                  <th>产品 / ASIN</th><th>所在模块</th><th>售价 USD</th><th>近 30 天销量</th><th>子体公开月销量</th><th>大类 BSR</th><th class="result-column">
+                    同步状态
+                  </th><th class="time-column">
+                    数据时间
+                  </th>
+                </tr>
+              </thead>
               <tbody>
                 <tr
                   v-for="item in items"
@@ -316,18 +338,44 @@ onBeforeUnmount(()=>{seq++;clearInterval(timer);window.removeEventListener('oalu
                   </td>
                   <td>{{ item.data?.purchases??'—' }}</td>
                   <td>{{ item.data?.bsr??'—' }}</td>
-                  <td>
-                    <span :class="item.state==='DONE'?'ok':['EMPTY','PARTIAL','FAILED'].includes(item.state)?'short':'muted'">{{ label(item) }}</span>
+                  <td class="result-column">
+                    <div class="result-line">
+                      <span
+                        class="result-label"
+                        :class="{
+                          success:item.state==='DONE', failed:item.state==='FAILED',
+                          partial:item.state==='PARTIAL', pending:item.state==='PENDING',
+                        }"
+                      >{{ label(item) }}</span>
+                      <button
+                        v-if="item.note"
+                        class="link diagnostic"
+                        type="button"
+                        :aria-label="item.asin+' 同步详情'"
+                        @click="selected=item.asin"
+                      >
+                        详情
+                      </button>
+                    </div>
                     <small
                       v-if="item.note"
-                      class="short item-note"
-                    >{{ item.note }}</small>
+                      class="item-note"
+                    >{{ noteSummary(item.note) }}</small>
                     <small v-if="item.data&&['DONE','PARTIAL'].includes(item.state)&&(item.data.keywords?.length||item.data.monthly)">
                       {{ [item.data.keywords?.length?'关键词 '+item.data.keywords.length+' 项':'',item.data.monthly?'月销量 '+Object.keys(item.data.monthly).length+' 个月':''].filter(Boolean).join(' · ') }}
                     </small>
                     <small v-if="item.data&&!['DONE','PARTIAL'].includes(item.state)">{{ item.data.channel==='API'?'历史 API 数据':'历史网页资料' }}</small>
                   </td>
-                  <td>{{ item.data?beijingDateTime(item.data.fieldTimes?.sales30||item.data.observedAt):'—' }}<small v-if="item.data?.stale?.length">含历史值</small></td>
+                  <td class="time-column">
+                    <time v-if="item.data">{{ dataTime(item) }}</time>
+                    <template v-else>
+                      —
+                    </template>
+                    <small
+                      v-if="item.data?.stale?.length"
+                      class="short"
+                    >含历史值</small>
+                  </td>
                 </tr>
               </tbody>
             </table>
@@ -355,29 +403,61 @@ onBeforeUnmount(()=>{seq++;clearInterval(timer);window.removeEventListener('oalu
           :title="retrying?'确认重试未完成商品':'确认本次 API 查询'"
           @close="confirmRun=false"
         >
-          <div class="settings">
-            <b v-if="retrying&&run">已处理 {{ run.done }} / {{ run.total }}，仅重试未完成和失败的商品</b>
-            <b v-else>{{ total }} 个 ASIN，预计 {{ expected??estimated }} 次商品和扩展查询（含可能的补采上限）</b>
-            <select
-              v-if="!retrying"
-              v-model="mode"
-              aria-label="同步模式"
-              @change="estimate"
+          <div class="sync-confirm">
+            <div
+              v-if="retrying&&run"
+              class="sync-estimate"
             >
-              <option value="SMART">
-                智能更新 · 仅缺失及到期项
-              </option><option value="MISSING">
-                仅补缺失 · 跳过已有记录
-              </option><option value="FORCE">
-                强制刷新 · 忽略有效期
-              </option>
-            </select>
-            <label v-if="mode==='FORCE'"><input
-              v-model="forceOk"
-              type="checkbox"
-            > 我确认重新请求全部已选数据，可能重复计费</label>
-            <span>已按 ASIN 去重。详情无数据且缺标题或主图时，最多再查上月一次，仅补基础资料。手动执行计入今天的计划，续传按智能模式复用已完成项。</span>
-            <small>{{ state.accessKind==='APP'?'优先复用令牌，本批最多按需换发一次。换发后其他系统的旧令牌会失效。':'令牌失效即停止，不自动换发。' }}实际扣费以鸥鹭为准。</small>
+              <div><small>已处理</small><strong>{{ run.done }} / {{ run.total }}</strong> 个</div>
+              <b>仅重试未完成和失败的商品</b>
+            </div>
+            <template v-else>
+              <div class="sync-estimate">
+                <div>
+                  <small>美国站 · 去重后</small>
+                  <strong>{{ total }}</strong> 个 ASIN
+                </div>
+                <div aria-live="polite">
+                  <small>{{ expected==null?'全量参考 · 不含补采':'商品及扩展查询 · 含补采上限' }}</small>
+                  预计 <strong>{{ expected??estimated }}</strong> 次
+                </div>
+              </div>
+              <fieldset class="sync-mode">
+                <legend>同步模式</legend>
+                <div class="mode-options">
+                  <label
+                    v-for="option in modes"
+                    :key="option.key"
+                    :class="{chosen:mode===option.key}"
+                  >
+                    <input
+                      v-model="mode"
+                      type="radio"
+                      name="sync-mode"
+                      :value="option.key"
+                      @change="estimate"
+                    >
+                    <span>{{ option.title }}<small>{{ option.hint }}</small></span>
+                  </label>
+                </div>
+              </fieldset>
+              <label
+                v-if="mode==='FORCE'"
+                class="force-ack"
+              >
+                <input
+                  v-model="forceOk"
+                  type="checkbox"
+                >
+                我确认重新请求全部已选数据，可能重复计费
+              </label>
+            </template>
+            <div class="sync-rules">
+              <div><b>补采规则</b><span>详情无数据且缺少标题或主图时，最多再查一次上月数据，仅补基础资料。</span></div>
+              <div><b>同步计划</b><span>本次计入今天的计划。续传时，智能模式会复用已完成项。</span></div>
+              <div><b>访问令牌</b><span>{{ state.accessKind==='APP'?'优先复用，本批最多按需换发一次。换发后其他系统的旧令牌会失效。':'令牌失效即停止，不自动换发。' }}</span></div>
+            </div>
+            <small>实际扣费以鸥鹭为准。</small>
             <p
               v-if="warning"
               role="alert"
@@ -520,12 +600,13 @@ onBeforeUnmount(()=>{seq++;clearInterval(timer);window.removeEventListener('oalu
           wide
           @close="selected=''"
         >
-          <p
+          <div
             v-if="row.note"
-            class="short"
+            class="sync-diagnostic"
           >
-            {{ row.note }}
-          </p>
+            <strong>{{ label(row) }}</strong>
+            <span>{{ row.note }}</span>
+          </div>
           <div
             v-if="row.data"
             class="snapshot"
@@ -581,7 +662,42 @@ th{position:sticky;top:0;background:#f6f8fc;color:#586b85;font-size:12px;font-we
 .empty{text-align:center;color:#64748b;padding:20px}
 .settings,.snapshot{padding:10px;gap:15px}
 .settings select{min-width:100px;height:34px}.history{border-bottom:1px solid #e3e8ef;padding:10px 4px}
-.item-note{max-width:300px;min-width:170px;white-space:normal;overflow-wrap:anywhere;line-height:1.5}
+.detail-list :is(th,td){padding:8px 10px}
+.detail-list th{z-index:1}
+.detail-list tbody tr:hover{background:#f9fbfe}
+.detail-list .result-column{text-align:left;white-space:normal;width:212px;min-width:190px;line-height:1.55}
+.result-line{display:flex;align-items:center;gap:10px}
+.result-line .result-label{display:inline-flex;align-items:center;gap:5px;color:#51637c;font-weight:600}
+.result-label::before{content:"";width:6px;height:6px;background:currentColor;border-radius:50%}
+.result-line .success{color:#087455}.result-line .failed{color:#b53425}.result-line .partial{color:#99550d}.result-line .pending{color:#235ac1}
+.slab .diagnostic{font-size:12px;padding:0 4px;font-weight:500}
+.item-note{overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;color:#495c76}
+.detail-list .time-column{width:112px;min-width:106px}
+.time-column time{display:inline-block;white-space:normal;width:86px;line-height:1.55;font-size:12px}
+.sync-diagnostic{display:grid;gap:4px;padding:10px 12px;color:#435875;background:#f3f6fb;border-radius:7px;overflow-wrap:anywhere;line-height:1.6}
+.sync-confirm{display:grid;gap:14px;font-size:13px;color:#223754;line-height:1.55;grid-template-columns:minmax(0,1fr)}
+.sync-estimate{display:grid;grid-template-columns:2fr 3fr;padding:12px 0;background:#f2f6ff;border-radius:8px;align-items:center;font-variant-numeric:tabular-nums}
+.sync-estimate>*{padding:0 16px}
+.sync-estimate>*+*{border-left:1px solid #d5e0f5}
+.sync-estimate strong{font-size:22px;line-height:1.4;color:#2155b4;font-weight:650}
+.sync-mode{margin:0;padding:0;min-width:0;border:none}
+.sync-mode legend{padding:0;margin-bottom:7px;font-weight:600}
+.mode-options{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.mode-options label,.force-ack{display:flex;align-items:flex-start;gap:7px;cursor:pointer}
+.mode-options label{border:1px solid #dbe2ed;border-radius:7px;padding:10px;font-weight:600}
+.mode-options label:hover{border-color:#9bb8ed}
+.mode-options label.chosen{color:#1e53bb;border-color:#6692ec;background:#f5f8ff}
+.sync-confirm input:is([type=radio],[type=checkbox]){width:15px;height:15px;min-height:0;flex:none;margin:3px 0 0;accent-color:#245ec9}
+.mode-options small{margin-top:3px;font-weight:400}
+.sync-rules{display:grid;gap:8px;border-top:1px solid #e7ecf4;padding-top:12px}
+.sync-rules>div{display:grid;gap:12px;grid-template-columns:max-content 1fr;color:#50627b}
+.sync-rules b{color:#2e435e;font-weight:550}
+.sync-confirm p,.force-ack{margin:0;padding:9px 12px;background:#fff5e7;border-radius:7px;color:#904516}
+@media(max-width:540px){
+ .mode-options{grid-template-columns:1fr;gap:5px}.mode-options label{padding:8px 10px}
+ .mode-options span{display:flex;flex:1;flex-wrap:wrap;gap:4px 12px;align-items:center}
+ .mode-options small{margin-top:0}.sync-estimate>*{padding:0 10px}.sync-confirm{gap:11px}
+}
 .history,[role=alert]{overflow-wrap:anywhere}
 .request-error{border:1px solid #f1d0c6;background:#fff5ef;padding:6px 12px;border-radius:6px;line-height:1.6}
 .request-error button{margin-left:auto;color:inherit;cursor:pointer;background:transparent;border:0;font:inherit;padding:2px 4px;text-decoration:underline}

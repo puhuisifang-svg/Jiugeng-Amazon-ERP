@@ -7,7 +7,7 @@ import {confirmAction} from '@/state/uiConfirmation'
 import CandidatePicture from '../launch/CandidatePicture.vue'
 import AccessDialog from '@/components/AccessDialog.vue'
 import {oalurApi,type OalurData} from '@/api/oalur'
-import CandidateDemand from '../launch/CandidateDemand.vue'
+import MarketObservation from './MarketObservation.vue'
 import {candidateReference} from './candidateReference'
 import {session} from '@/state/session'
 import {source,tabs,progress,shade,type DeskJob} from './deskProgress'
@@ -15,7 +15,7 @@ import ProjectOverview from './ProjectOverview.vue'
 import SuggestionBadge from './SuggestionBadge.vue'
 import type {Adoption} from '../launch/candidateOrigins'
 import DeskIcon from './DeskIcon.vue'
-import MarketExtras from '../oalur/MarketExtras.vue'
+import DevelopmentMarket from './DevelopmentMarket.vue'
 import {evidence} from '../oalur/research'
 import CodexTasks from './CodexTasks.vue'
 import DevelopmentSource from './DevelopmentSource.vue'
@@ -80,9 +80,6 @@ async function latestMarket(){
   if(serial!==marketSerial)return
   liveMarket.value=item?.site==='US'&&item.asin===asin?item:undefined;marketNote.value=liveMarket.value?'':'暂无鸥鹭记录'
  }catch{if(serial===marketSerial)marketNote.value='读取失败，请稍后重试'}
-}
-function openMarket(event:Event){
- if((event.target as HTMLDetailsElement).open&&!frozenMarket.value&&!showLatest.value)void latestMarket()
 }
 const marketLabels={price:'参考售价',rating:'评分',reviews:'评论数',monthlySales:'近月购买 / 销量'}
 watch(()=>[p.value.id,marketKey.value,props.tab],()=>{
@@ -315,60 +312,19 @@ async function confirmDirection(){
             <h3 class="analysis-section">
               <DeskIcon name="analysis" />市场依据
             </h3>
-            <details
-              v-if="marketKey"
-              :key="p.id"
-              class="oalur-frozen"
-              style="--pick-ink:#172b49;--pick-muted:#5b6b80;--pick-line:#e3e8ef;--pick-accent:#255fca;--pick-soft:#edf4ff"
-              @toggle="openMarket"
-            >
-              <summary style="cursor:pointer;color:#255fca;padding:8px 0">
-                鸥鹭市场参考 · 美国站
-                <span v-if="frozenMarket"> · 转入时近 30 天{{ frozenMarket.channel==='API'?'销量':'父体预估' }} {{ frozenMarket.sales30??'—' }} 件</span>
-              </summary>
-              <div class="oalur-choices">
-                <button
-                  v-if="frozenMarket"
-                  type="button"
-                  :aria-pressed="!showLatest"
-                  @click="showLatest=false"
-                >
-                  转入时
-                </button>
-                <button
-                  type="button"
-                  :aria-pressed="showLatest"
-                  @click="latestMarket"
-                >
-                  最新同步
-                </button>
-                <small>仅供核对，不修改项目资料</small>
-              </div>
-              <p v-if="showLatest&&marketNote">
-                {{ marketNote }}
-              </p>
-              <template v-if="displayedMarket">
-                <p>售价 USD {{ displayedMarket.price??'—' }} · 子体购买 {{ displayedMarket.purchases??'—' }} · 大类 BSR {{ displayedMarket.bsr??'—' }}</p>
-                <p>评分 {{ displayedMarket.rating??'—' }} · 评分数 {{ displayedMarket.ratingCount??'—' }} · 评论数 {{ displayedMarket.reviewCount??'—' }}</p>
-                <CandidateDemand :data="displayedMarket" />
-              </template>
-            </details>
-            <MarketExtras
+            <DevelopmentMarket
               v-if="marketKey"
               :key="p.id+marketKey"
               :asin="marketKey"
-              :product="displayedMarket"
-              :origin="marketOrigin"
-              module="development"
+              :frozen="frozenMarket"
+              :data="displayedMarket"
+              :latest="showLatest"
+              :note="marketNote"
+              @latest="latestMarket"
+              @snapshot="showLatest=false"
               @evidence="proof=$event"
               @updated="liveMarket=$event;showLatest=true"
             />
-            <p
-              v-if="liveMarket&&frozenMarket&&showLatest"
-              class="og-band"
-            >
-              转入 → 最新 · 售价 {{ frozenMarket.price??'—' }} → {{ liveMarket.price??'—' }} 近30天销量 {{ frozenMarket.sales30??'—' }} → {{ liveMarket.sales30??'—' }} 大类 BSR {{ frozenMarket.bsr??'—' }} → {{ liveMarket.bsr??'—' }}
-            </p>
             <div class="market-fields">
               <label
                 v-for="(label,key) in marketLabels"
@@ -387,15 +343,14 @@ async function confirmDirection(){
                 >{{ marketHint(key) }}</small>
               </label>
             </div>
-            <label class="field"><span>市场观察与疑问 <SuggestionBadge :origin="origin('marketEvidence')" /></span>
-              <textarea
-                v-model="analysis.marketEvidence"
-                :readonly="!writable"
-                rows="3"
-                maxlength="4000"
-                placeholder="记录评论中的使用问题、销量线索和证据来源"
-              />
-            </label>
+            <MarketObservation
+              :key="p.id"
+              :model-value="analysis.marketEvidence??''"
+              :candidate="!!doc.sourceCandidateId"
+              :origin="origin('marketEvidence')"
+              :writable="writable"
+              @update:model-value="analysis.marketEvidence=$event"
+            />
             <label class="field"><span>成本、售价与利润假设 <SuggestionBadge :origin="origin('cost')" /></span>
               <textarea
                 v-model="analysis.cost"
@@ -590,10 +545,6 @@ async function confirmDirection(){
 </template>
 
 <style scoped>
-.oalur-choices{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:6px 0}
-.oalur-choices button{background:#fff;border:1px solid #cfd9ea;border-radius:4px;font:inherit;padding:5px 10px;min-height:32px;cursor:pointer}
-.oalur-choices [aria-pressed=true]{color:#255fca;border-color:#8aade9;background:#edf4ff}
-.oalur-frozen p,.oalur-choices small{font-size:12px;color:#526480;margin:5px 0}
 .project-analysis { --fine:#e2e8f2; background:transparent; overflow:visible; container-type:inline-size }
 .project-analysis .analysis-bar { position:sticky; top:0; z-index:3; background:white; padding:10px 16px; border-bottom:1px solid var(--fine) }
 .project-analysis .analysis-bar h2 { font-size:15px; margin-right:4px }

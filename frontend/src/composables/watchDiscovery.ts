@@ -46,7 +46,7 @@ function discoveryWindow(now:number) {
 export function discoverySignal(event: WatchEventDto | undefined, product: StoreProduct | undefined, now: number, active: boolean,
   window = discoveryWindow(now), day = event ? beijingDate(event.detectedAt) : '') {
   const seen = Date.parse(product?.lastAt || '')
-  const stale = !Number.isFinite(seen) || seen > now || now - seen > 48 * 3600_000
+  const stale = !Number.isFinite(seen) || seen > now
   const status = event && noveltyStatus(event)
   const available = event?.availableDate
   const detected = Date.parse(event?.detectedAt || '')
@@ -62,7 +62,7 @@ export function discoverySignal(event: WatchEventDto | undefined, product: Store
   if (!isNovel(event)) return result('verify','待核实',available ? '核对首次可用日期' : '缺首次可用日期')
   if (!active) return result('quiet','监控已暂停','恢复后再看新变化')
   if (!product) return result('verify','待核实商品','仅有上架记录')
-  if (stale) return result('verify','待复查','缺少近 48 小时观测')
+  if (stale) return result('verify','待复查','观测时间待核实')
   if (!valid) return result('watch',noveltyLabel(event),'首次可用日期待核实')
   const recent = detected <= now && day >= window.start && day <= window.end
   const currentAge = (window.siteDay - listed) / dayMs

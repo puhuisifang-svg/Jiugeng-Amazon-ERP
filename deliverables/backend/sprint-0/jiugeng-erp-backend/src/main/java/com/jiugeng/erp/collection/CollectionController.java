@@ -14,7 +14,7 @@ class CollectionController {
     private final CollectionService service;private final JdbcClient jdbc;private final TransactionTemplate tx;
     CollectionController(CollectionService service,JdbcClient jdbc,TransactionTemplate tx){this.service=service;this.jdbc=jdbc;this.tx=tx;}
     record Configuration(String kind,String targetId,String provider,boolean enabled,Long version){}
-    @GetMapping("/status") @PreAuthorize("isAuthenticated()") Map<String,Object> status(){return Map.of("sources",service.sources(),"state",service.sources().stream().anyMatch(CollectionService.Source::approved)?"CONFIGURED":"WAITING_SOURCE","mode","US · America/Los_Angeles · 每日调度");}
+    @GetMapping("/status") @PreAuthorize("isAuthenticated()") Map<String,Object> status(){var sources=service.sources();return Map.of("watchAutomatic",service.watchAutomatic(),"sources",sources,"state",sources.stream().anyMatch(CollectionService.Source::approved)?"CONFIGURED":"WAITING_SOURCE","mode","US · America/Los_Angeles · 每日调度");}
     @GetMapping("/targets") @PreAuthorize("(#kind == 'PRODUCT' and hasAuthority('monitoring.read')) or ((#kind == 'STORE' or #kind == 'WATCH_NOVELTY') and hasAuthority('watch.read')) or (#kind == 'CANDIDATE' and hasAuthority('selection.read'))")
     Object targets(@RequestParam String kind,@RequestParam(required=false) String ids,@RequestParam(required=false) String known){
         if(ids==null && known==null) return service.targetStatus(kind);

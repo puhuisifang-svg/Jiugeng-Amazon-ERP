@@ -36,19 +36,14 @@ class AmazonPublicAdapter implements CollectionAdapter {
         client=builder.build();
     }
     public String provider(){return SOURCE;}
-    public Set<String> kinds(){return Set.of("PRODUCT","STORE","WATCH_NOVELTY","CANDIDATE");}
+    public Set<String> kinds(){return Set.of("PRODUCT","CANDIDATE");}
     public boolean approved(){return enabled;}
     public synchronized Observation collect(Target target){
-        if(!enabled)throw failure("网页采集未启用",false);
-        if(Set.of("PRODUCT","WATCH_NOVELTY","CANDIDATE").contains(target.kind())){
-            if(!target.key().matches("[A-Z0-9]{10}"))throw failure("ASIN无效",false);
-            Document doc=usPage(URI.create("https://www.amazon.com/dp/"+target.key()));
-            ObjectNode fields=product(doc,target.key());
-            return new Observation(Instant.now(),fields.size()==7?"COMPLETE":"PARTIAL",true,fields);
-        }
-        if(!target.kind().equals("STORE")||!target.key().matches("[A-Z0-9]{8,30}"))throw failure("请填写有效的亚马逊美国站seller店铺地址",false);
-        URI start=URI.create("https://www.amazon.com/s?me="+target.key()+"&marketplaceID=ATVPDKIKX0DER");
-        return store(target.key(),uri->{if(uri.equals(start))return usPage(start);Document doc=fetch(uri);requireUsLocation(doc);return doc;});
+        if(!enabled||!kinds().contains(target.kind()))throw failure("当前目标不支持网页采集",false);
+        if(!target.key().matches("[A-Z0-9]{10}"))throw failure("ASIN无效",false);
+        Document doc=usPage(URI.create("https://www.amazon.com/dp/"+target.key()));
+        ObjectNode fields=product(doc,target.key());
+        return new Observation(Instant.now(),fields.size()==7?"COMPLETE":"PARTIAL",true,fields);
     }
     Observation store(String seller,java.util.function.Function<URI,Document> reader){
         return store(seller,reader,AmazonPublicAdapter::pauseRetry);

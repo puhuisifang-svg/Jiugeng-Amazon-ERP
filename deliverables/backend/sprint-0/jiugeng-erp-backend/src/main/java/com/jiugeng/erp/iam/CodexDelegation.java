@@ -17,7 +17,7 @@ import org.springframework.web.server.ResponseStatusException;
 @Service
 @Profile("!mock")
 public class CodexDelegation {
-    public record Delegate(String userId, String device, boolean development, boolean products, boolean selection, boolean selectionRead) {}
+    public record Delegate(String userId, String device, boolean development, boolean products, boolean selection, boolean selectionRead, boolean watch) {}
     private final JdbcClient jdbc;
     private final IamRepository repository;
 
@@ -76,7 +76,8 @@ public class CodexDelegation {
                 .map(user -> new Delegate(user.userId(),device,
                     user.capabilities().containsAll(Set.of("development.read","development.write")),
                     user.capabilities().containsAll(Set.of("products.read","products.write")),
-                    user.capabilities().containsAll(Set.of("selection.read","selection.write")),user.capabilities().contains("selection.read"))))
-            .filter(delegate -> delegate.development() || delegate.products() || delegate.selection());
+                    user.capabilities().containsAll(Set.of("selection.read","selection.write")),user.capabilities().contains("selection.read"),
+                    user.capabilities().containsAll(Set.of("watch.read","watch.write")))))
+            .filter(delegate -> delegate.development() || delegate.products() || delegate.selection() || delegate.watch());
     }
 }

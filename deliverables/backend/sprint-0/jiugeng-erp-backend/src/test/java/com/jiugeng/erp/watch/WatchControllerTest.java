@@ -2,7 +2,99 @@ package com.jiugeng.erp.watch;
 import static org.assertj.core.api.Assertions.assertThat;import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;import com.fasterxml.jackson.databind.*;import java.util.*;import org.junit.jupiter.api.*;import org.springframework.beans.factory.annotation.Autowired;import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;import org.springframework.boot.test.context.SpringBootTest;import org.springframework.http.MediaType;import org.springframework.jdbc.core.JdbcTemplate;import org.springframework.test.context.ActiveProfiles;import org.springframework.test.web.servlet.MockMvc;
 @SpringBootTest @AutoConfigureMockMvc @ActiveProfiles("test") class WatchControllerTest{
  static final String PASSWORD="Watch-Test-42";@Autowired MockMvc mvc;@Autowired ObjectMapper json;@Autowired JdbcTemplate jdbc;
- @BeforeEach void reset(){jdbc.update("DELETE FROM product_development");jdbc.update("DELETE FROM watch_new_product_event");jdbc.update("UPDATE watch_store SET baseline_run_id=NULL");jdbc.update("DELETE FROM watch_baseline_asin");jdbc.update("DELETE FROM watch_snapshot_asin");jdbc.update("DELETE FROM watch_run");jdbc.update("DELETE FROM watch_store");jdbc.update("DELETE FROM selection_candidate_evidence");jdbc.update("DELETE FROM selection_candidate_note");jdbc.update("DELETE FROM selection_candidate_tag");jdbc.update("DELETE FROM selection_candidate");jdbc.update("DELETE FROM iam_password_reset_challenge");jdbc.update("DELETE FROM audit_event");jdbc.update("DELETE FROM iam_session");jdbc.update("DELETE FROM iam_user");}
+ @BeforeEach void reset(){scanCatalog.invalidate();jdbc.update("DELETE FROM watch_scan_task");jdbc.update("DELETE FROM watch_scan_state");jdbc.update("DELETE FROM watch_presence");jdbc.update("DELETE FROM product_development");jdbc.update("DELETE FROM watch_new_product_event");jdbc.update("UPDATE watch_store SET baseline_run_id=NULL");jdbc.update("DELETE FROM watch_baseline_asin");jdbc.update("DELETE FROM watch_snapshot_asin");jdbc.update("DELETE FROM watch_run");jdbc.update("DELETE FROM watch_store");jdbc.update("DELETE FROM selection_candidate_evidence");jdbc.update("DELETE FROM selection_candidate_note");jdbc.update("DELETE FROM selection_candidate_tag");jdbc.update("DELETE FROM selection_candidate");jdbc.update("DELETE FROM iam_password_reset_challenge");jdbc.update("DELETE FROM audit_event");jdbc.update("DELETE FROM iam_session");jdbc.update("DELETE FROM iam_user");}
+ @Autowired WatchScanCatalog scanCatalog;
+ private static final String SCAN="/api/v1/watch/discovery";
+ private String addScan(String token,String seller)throws Exception{
+  String shop=createStore(token,seller);
+  for(String asin:List.of("B0TEST0001","B0TEST0002","B0TEST0003")){
+   jdbc.update("INSERT INTO watch_presence(store_id,provider,asin,title,first_at,last_at,last_run_id,discovery,parent_asin) VALUES(?,'oalur-us',?,'Synthetic playpen',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,'test',?,?)",
+       shop,asin,asin.endsWith("3")?"BASELINE":"RECENT",asin.endsWith("3")?null:"B0PARENT01");
+  }
+  scanCatalog.invalidate();
+  return shop;
+ }
+ @Test void scanGroupsBeforePagingKeepsReadersIsolatedAndRollsBackStalePage()throws Exception{
+  String token=user("discovery-one","SELECTION"),other=user("discovery-two","SELECTION");
+  String first=addScan(token,"SYNTHETIC-INBOX");addScan(token,"SYNTHETIC-TWO");
+  mvc.perform(get(SCAN).header("Authorization",bearer(token))).andExpect(status().isOk())
+   .andExpect(jsonPath("$.total").value(1)).andExpect(jsonPath("$.counts.all.all").value(2))
+   .andExpect(jsonPath("$.items[0].variants.length()").value(2))
+   .andExpect(jsonPath("$.items[0].variants[0].product.shops.length()").value(2));
+  var change=Map.of("asin","B0TEST0002","version",0,"choice","SEEN");
+  mvc.perform(put(SCAN+"/decisions").header("Authorization",bearer(token)).contentType("application/json").content(json.writeValueAsBytes(List.of(change)))).andExpect(status().isOk());
+  mvc.perform(put(SCAN+"/decisions").header("Authorization",bearer(token)).contentType("application/json").content(json.writeValueAsBytes(List.of(
+   Map.of("asin","B0TEST0001","version",0,"choice","SEEN"),change)))).andExpect(status().isConflict());
+  mvc.perform(get(SCAN).param("store",first).header("Authorization",bearer(token))).andExpect(jsonPath("$.total").value(1))
+   .andExpect(jsonPath("$.items[0].variants.length()").value(1));
+  mvc.perform(get(SCAN).param("store",first).header("Authorization",bearer(other))).andExpect(jsonPath("$.items[0].variants.length()").value(2));
+  mvc.perform(get(SCAN).param("size","1000").header("Authorization",bearer(token))).andExpect(status().isBadRequest());
+  mvc.perform(get(SCAN).param("muted","围栏").header("Authorization",bearer(token))).andExpect(jsonPath("$.total").value(0));
+ }
+ private JsonNode scanPost(String path,String auth,Object value,int code)throws Exception{
+  var response=mvc.perform(post(path).header("Authorization",auth).contentType("application/json").content(json.writeValueAsBytes(value)))
+   .andExpect(status().is(code)).andReturn().getResponse().getContentAsByteArray();
+  return response.length==0?json.createObjectNode():json.readTree(response);
+ }
+ @Test void scanBridgeUsesRealPairingAndExplicitIdsAndDoesNotMarkSeen()throws Exception{
+  String token=user("scan-editor","SELECTION"),auth=bearer(token),read=bearer(user("scan-reader","PRODUCT_MATERIAL"));
+  addScan(token,"SYNTHETIC-CLAIM");
+  var a=Map.of("key","B0PARENT01","asin","B0TEST0001");
+  var b=Map.of("key","B0TEST0003","asin","B0TEST0003");
+  String ai=SCAN+"/ai",root="/api/v1/development/codex",bridge=root+"/bridge";
+  scanPost(ai,read,List.of(a),403);
+  scanPost(ai,auth,List.of(a,a),400);
+  scanPost(ai,auth,List.of(Map.of("key","B0PARENT01","asin","B0TEST0003")),400);
+  String id=scanPost(ai,auth,List.of(a),200).get(0).path("id").asText();
+  var batch=scanPost(ai,auth,List.of(a,b),200);
+  assertThat(batch.size()).isEqualTo(2);assertThat(batch.toString()).contains(id);
+  String credential=(UUID.randomUUID().toString()+UUID.randomUUID()).replace("-","");
+  var hash=java.security.MessageDigest.getInstance("SHA-256").digest(credential.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+  scanPost(root+"/pair",auth,Map.of("challenge","JG-"+HexFormat.of().formatHex(hash)),200);
+  var device="Codex "+credential;
+  assertThat(scanPost(bridge,device,Map.of("operation","list"),200).size()).isEqualTo(2);
+  var answer=Map.of("decision","建议关注","summary","有观察价值","feature","可折叠","idea","尝试改色","risk","信息不足","next","核对尺寸");
+  var ret=Map.of("operation","return","id",id,"suggestions",answer);
+  scanPost(bridge,device,ret,409);
+  var claim=scanPost(bridge,device,Map.of("operation","claim","id",id),200);
+  assertThat(claim.at("/source/asin").asText()).isEqualTo("B0TEST0001");
+  assertThat(claim.path("source").has("cachedImage")).isFalse();
+  scanPost(bridge,device,Map.of("operation","return","id",id,"suggestions",Map.of("other","bad")),400);
+  scanPost(bridge,device,ret,200);scanPost(bridge,device,ret,200);
+  assertThat(scanPost(ai,auth,List.of(a),200).at("/0/answer/decision").asText()).isEqualTo("建议关注");
+  mvc.perform(get(SCAN).header("Authorization",auth)).andExpect(jsonPath("$.total").value(1));
+  mvc.perform(get(ai).header("Authorization",bearer(user("scan-other","SELECTION")))).andExpect(jsonPath("$.total").value(0));
+  mvc.perform(delete(ai+"/"+id).header("Authorization",auth)).andExpect(status().isConflict());
+ }
+ @Test void lateScanThumbnailIsAttachedOnceOnClaimAndRemovedShopsDoNotCount()throws Exception{
+  String token=user("scan-late-image","SELECTION");
+  String shop=addScan(token,"SYNTHETIC-LATE");
+  jdbc.update("UPDATE watch_presence SET image_url=? WHERE asin='B0TEST0001'","https://example.invalid/late.jpg");
+  var cache=new java.util.concurrent.atomic.AtomicBoolean();
+  com.jiugeng.erp.catalogmedia.CatalogExportImages thumbnails=(imageId,url)->
+      cache.get()?Optional.of(new byte[]{1}):Optional.empty();
+  var tasks=new WatchScanTasks(org.springframework.jdbc.core.simple.JdbcClient.create(jdbc),json,thumbnails,scanCatalog);
+  var device=new com.jiugeng.erp.iam.CodexDelegation.Delegate("test-reader","a".repeat(64),false,false,false,false,true);
+  var submit=tasks.submit(device.userId(),List.of(new WatchScanTasks.Request("B0PARENT01","B0TEST0001")));
+  String id=submit.getFirst().id();
+  assertThat(submit.getFirst().hasImage()).isFalse();
+  cache.set(true);
+  JsonNode claim=json.valueToTree(tasks.handle(device,id,"claim",json.createObjectNode()).orElseThrow());
+  assertThat(claim.at("/source/files/0/id").asText()).isNotEmpty();
+  assertThat(claim.path("source").has("cachedImage")).isFalse();
+  assertThat(tasks.get(device.userId(),Set.of("B0PARENT01")).getFirst().hasImage()).isTrue();
+  assertThat(json.<JsonNode>valueToTree(tasks.handle(device,id,"claim",json.createObjectNode()).orElseThrow())).isEqualTo(claim);
+  assertThat(tasks.pending(device)).hasSize(1);
+  jdbc.update("UPDATE watch_store SET removed=TRUE WHERE id=?",shop);
+  scanCatalog.invalidate();
+  var history=tasks.history(device.userId(),1,Set.of());
+  assertThat(history.total()).isZero();
+  assertThat(history.pending()).isZero();
+  assertThat(history.families()).isEmpty();
+  assertThat(tasks.pending(device)).isEmpty();
+  assertThat(tasks.history(device.userId(),1,Set.of("B0PARENT01")).tasks()).isEmpty();
+  assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM watch_scan_task",Integer.class)).isEqualTo(1);
+ }
  @Test void todayUsesBeijingDayAndManualJudgementWithoutLosingHistory()throws Exception{
   String token=user("watch-today","SELECTION"),store=createStore(token,"SYNTHETIC-TODAY");
   run(token,store,"today-base","SUCCEEDED",1,1,true,List.of("B0BASE0001"));
@@ -80,7 +172,7 @@ import static org.assertj.core.api.Assertions.assertThat;import static org.sprin
   jdbc.update("UPDATE watch_run SET adapter_name='amazon-public-us' WHERE id=(SELECT detected_run_id FROM watch_new_product_event WHERE id=?)",id);
   String path="/api/v1/watch/events/"+id+"/novelty";
   mvc.perform(put(path).header("Authorization",bearer(reader)).contentType(MediaType.APPLICATION_JSON).content("{\"version\":0,\"action\":\"CONFIRMED\"}")).andExpect(status().isForbidden());
-  mvc.perform(post(path+"/collect").header("Authorization",bearer(reader))).andExpect(status().isForbidden());
+  mvc.perform(post(path+"/collect").header("Authorization",bearer(reader))).andExpect(status().isNotFound());
   mvc.perform(put(path).header("Authorization",bearer(writer)).contentType(MediaType.APPLICATION_JSON).content("{\"version\":0,\"action\":\"BAD\"}")).andExpect(status().isBadRequest());
   mvc.perform(put(path).header("Authorization",bearer(writer)).contentType(MediaType.APPLICATION_JSON).content("{\"version\":0,\"action\":\"EXCLUDED\"}")).andExpect(status().isOk()).andExpect(jsonPath("$.noveltyOverride").value("EXCLUDED"));
   novelty.apply(new com.jiugeng.erp.collection.CollectionAdapter.Target("WATCH_NOVELTY",id,"B0NEW00001",0),"amazon-public-us","test-job",new com.jiugeng.erp.collection.CollectionAdapter.Observation(java.time.Instant.parse("2026-11-15T12:00:00Z"),"PARTIAL",true,json.createObjectNode().put("listedAt","August 28, 2026")));

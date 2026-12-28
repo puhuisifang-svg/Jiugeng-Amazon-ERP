@@ -1,3 +1,13 @@
+## ERP-175 上新监控与鸥鹭增量巡店（2026-12-28，本地）
+
+- 正式入口为 [WatchStoresView](../../frontend/src/views/WatchStoresView.vue) 与 [WatchDiscovery](../../frontend/src/components/WatchDiscovery.vue)。[useWatchScan](../../frontend/src/composables/useWatchScan.ts) 管理搜索、店铺、待看 / 已处理 / 全部、历史档案、逐款浏览和个人标记。店铺管理保留关注、暂停、恢复、计划和批量操作。卡片和快看共用受控图片组件。测试模式保留原模拟入口。
+- GET /api/v1/watch/discovery 经 watch.WatchDiscoveryController 读取 WatchScanCatalog。按 ASIN 跨店去重，取最早发现和最近档案，父 ASIN 唯一且有效时才合款。筛选、分组、统计均在分页前完成。历史档案可在全部中查看，只有新发现的近期或日期未知商品默认待看。V132 的 watch_scan_state 按账号与 ASIN 保存决定，版本冲突整批回滚。加入监控或候选池调用原接口，成功后单独记录标记，撤销查看不会删除业务记录。
+- [useWatchScanAi](../../frontend/src/composables/useWatchScanAi.ts) 与 [WatchScanSheet](../../frontend/src/components/WatchScanSheet.vue) 共用 /api/v1/watch/discovery/ai。单款与批量调用 watch.WatchScanTasks，每批最多 10 款，watch_scan_task 按账号和款式复用在途任务及返回结果。调试时按 watch.read + watch.write、开发机配对状态、任务状态、领取设备、返回字段逐项核对。共用开发机入口 development.CodexTaskController 通过 iam.CodexQueue 分发，iam.CodexDelegation 校验当前用户能力。原有模块的任务权限、界面和业务流程保持不变。
+- 在已配对的开发机 Codex 手动领取，按需核对已有缩略图并确认回传。AI 只提供初筛建议，单独展示所用 ASIN。不会自动处理商品，也不会调用付费采集。离开面板后仍可从 AI 记录找回任务。取消未返回任务可重新提交。未配对或到期时页面仅提供配对引导，刷新状态及返回浏览器标签页会重新核对配对。指纹对应开发机配对码的前缀，已领取任务需原开发机进程回传。主图在提交时尚未缓存的，首次领取时用原始图片地址补查缓存。AI 待办、记录分页及领取列表以仍在本地档案中的款式为准。
+- 服务端排查顺序为 collection.CollectionService → watch.WatchSupplement → oalur.OalurStorefront.sellerPage → watch.WatchCollectionTarget。V131 将 STORE 计划切为 oalur-us，取消旧任务，停用 WATCH_NOVELTY，保留已完成记录、暂停状态和自定义时间。未自定义的默认时钟改为北京时间 08:00，已有 next_at 在下一次调度时按新时钟续排。应用默认启用，开发机通过 ERP_COLLECTION_WATCH_AUTOMATIC=false 暂停定时巡店，手动请求仍可能计费。
+- 每个美国站卖家通过 SEARCH 按 generateDate 查询，按北京时间同日复用同页命中或无数据结果。仅接受返回页中购物车卖家明确匹配的商品。新店首轮以最新一页建档。已建档店铺在可能还有更多结果且页尾未与历史充分重合时才继续，最多三页。搜索窗口不证明全店覆盖，未见不推断下架。失败、空结果、部分覆盖分别保留提示。
+- 去重范围含已提升的人工快照、历史基线、各来源商品和发现事件。已知商品不改写。新出现的商品按美国站参考上架日区分近 30 日、日期待核实和历史补录，前两类进入待看。参考日期不写入亚马逊首次可用日期。巡店不逐款补查，不触发产品监控、候选池或新品开发写入。
+
 ## ERP-172、ERP-173 已部署（2026-12-25，PJM）
 
 - [PR #68](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/pull/68) 合入，线上应用 `a14c9dda21e898d67f53a0e0c3aa04a2c709f990`。[Production 51744498713](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/actions/runs/51744498713) 实际部署成功，双入口版本、库及本地文件备份、健康和 130 项迁移集合通过。无新增迁移，短信仅确认受理。

@@ -31,6 +31,8 @@ class CodexTaskController {
         + "or (hasAuthority('selection.read') and hasAuthority('selection.write')) "
         + "or (hasAuthority('products.read') and hasAuthority('products.write'))";
     private static final Set<String> KINDS=Set.of("analysis","design","listing");
+    private static final String PAIR = USER+" or (hasAuthority('watch.read') and hasAuthority('watch.write'))";
+    private final List<com.jiugeng.erp.iam.CodexQueue> queues;
     private final JdbcClient db;
     private final VisualDevelopment projects;
     private final DevelopmentFiles files;
@@ -40,7 +42,9 @@ class CodexTaskController {
     private final ObjectMapper mapper;
     private final com.jiugeng.erp.selection.CandidateDesk candidates;
     CodexTaskController(com.jiugeng.erp.selection.CandidateDesk candidates,JdbcClient db, VisualDevelopment projects, DevelopmentFiles files, ProductLookup products,
-                         CodexDelegation links, ObjectMapper mapper, ProductHandoverGateway productLocks,com.jiugeng.erp.oalur.OpportunitySource opportunities) {
+                         CodexDelegation links, ObjectMapper mapper, ProductHandoverGateway productLocks,com.jiugeng.erp.oalur.OpportunitySource opportunities,
+                         List<com.jiugeng.erp.iam.CodexQueue> queues) {
+        this.queues=queues;
         this.opportunities=opportunities;
         this.candidates=candidates;this.db=db; this.projects=projects; this.files=files; this.products=products;
         this.links=links; this.mapper=mapper; this.productLocks=productLocks;
@@ -82,15 +86,15 @@ class CodexTaskController {
         if(bad)throw new ResponseStatusException(HttpStatus.CONFLICT,message);
     }
 
-    @GetMapping("/pair") @PreAuthorize(USER)
+    @GetMapping("/pair") @PreAuthorize(PAIR)
     Map<String,String> status(@AuthenticationPrincipal AuthenticatedActor actor){return links.status(actor);}
 
-    @PostMapping("/pair") @PreAuthorize(USER)
+    @PostMapping("/pair") @PreAuthorize(PAIR)
     Map<String,String> pair(@RequestBody ObjectNode request,@AuthenticationPrincipal AuthenticatedActor actor){
         return links.bind(actor,text(request,"challenge"));
     }
 
-    @DeleteMapping("/pair") @PreAuthorize(USER)
+    @DeleteMapping("/pair") @PreAuthorize(PAIR)
     Map<String,String> revoke(@AuthenticationPrincipal AuthenticatedActor actor){
         links.revoke(actor);return Map.of();
     }
@@ -330,9 +334,16 @@ class CodexTaskController {
                 // Only queue references here. No drafts, files, links or unrelated ERP records.
                 out.addObject().put("id",e[0]).put("kind",e[3]).put("state",e[4]);
             }
+            for(var queue:queues)for(var entry:queue.pending(delegate))
+                if(out.size()<50)out.add(mapper.<JsonNode>valueToTree(entry));
             return out;
         }
-        var task=own(required(body,"id",36),grant);
+        String taskId=required(body,"id",36);
+        for(var queue:queues){
+            var handled=queue.handle(delegate,taskId,operation,body);
+            if(handled.isPresent())return handled.get();
+        }
+        var task=own(taskId,grant);
         boolean claimed="CLAIMED".equals(task.state());
         boolean mine=claimed&&delegate.device().equals(task.claimant());
         if("claim".equals(operation)){

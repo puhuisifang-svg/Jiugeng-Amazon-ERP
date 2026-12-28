@@ -9,8 +9,8 @@ class ApifyAdapterTest {
     @Test void rejectsNoveltyAndCandidateBeforeAnyReservationOrPaidRequest() {
         var runs=org.mockito.Mockito.mock(ApifyRuns.class);
         var service=new ApifyAdapter(json,runs,"synthetic-token",true,new java.math.BigDecimal("3"),new java.math.BigDecimal("0.03"),new java.math.BigDecimal("0.50"),3);
-        assertThat(service.kinds()).containsExactlyInAnyOrder("PRODUCT","STORE");
-        for(String kind:java.util.List.of("CANDIDATE","WATCH_NOVELTY"))assertThatThrownBy(()->service.collect(new CollectionAdapter.Target(kind,"synthetic","B0TEST0001",1),"synthetic-job")).hasMessageContaining("仅支持产品监控");
+        assertThat(service.kinds()).containsExactly("PRODUCT");
+        for(String kind:java.util.List.of("STORE","CANDIDATE","WATCH_NOVELTY"))assertThatThrownBy(()->service.collect(new CollectionAdapter.Target(kind,"synthetic","B0TEST0001",1),"synthetic-job")).hasMessageContaining("仅支持产品监控");
         org.mockito.Mockito.verifyNoInteractions(runs);
     }
     @Test void mapsObservedFieldsWithoutInventingMissingPriceOrAvailability() throws Exception {

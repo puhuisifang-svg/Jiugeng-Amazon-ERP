@@ -34,7 +34,7 @@ it('keeps a market reference date separate from the pending Amazon date',async()
  expect(w.find('tbody').text()).toContain('鸥鹭购物车匹配')
  expect(w.find('tbody').text()).toContain('鸥鹭上架日 2026-10-19（仅供参考）')
  await w.get('.watch-verify').trigger('click')
- expect(w.find('tbody').text()).toContain('补采日期')
+ expect(w.find('tbody').text()).not.toContain('补采日期')
  w.unmount()
 })
 it('keeps discovery counts separate and applies novelty and date filters only on search',async()=>{
@@ -43,7 +43,6 @@ it('keeps discovery counts separate and applies novelty and date filters only on
  await w.get('[aria-label="新品判断结果"]').setValue('PENDING');expect(w.find('tbody').text()).toContain('Recent product')
  await w.findAll('button').find(b=>b.text()==='搜索')!.trigger('click');expect(w.find('tbody').text()).toContain('Unknown date product');expect(w.find('tbody').text()).not.toContain('Recent product')
  await w.get('.watch-verify').trigger('click')
- await w.findAll('button').find(b=>b.text()==='补采日期')!.trigger('click');await flushPromises();expect(collect).toHaveBeenCalledWith('pending')
  await w.findAll('.store-detail-tabs button').find(b=>b.text()==='上架记录')!.trigger('click');expect(w.findAll('tbody tr')).toHaveLength(3);w.unmount()
 })
 it('confirms with version, can undo and preserves errors for retry',async()=>{

@@ -25,10 +25,10 @@ describe('store discovery signals',()=>{
   const events=['PENDING','OLD','SUSPECTED','EXCLUDED'].map((noveltyStatus,i)=>({...event,id:String(i),asin:String(i),noveltyStatus}))
   expect(discoveryIndex([],events,now,true)).toMatchObject({listed:4,novel:1,pending:1,early:0})
  })
- it('requires recent discovery and observation, independent of price and ratings',()=>{
+ it('keeps a recent discovery when the immutable first observation is older than 48 hours',()=>{
   expect(assess({detectedAt:'2026-12-18T16:00:00Z'},{ratingCount:0,price:0}).tone).toBe('early')
   expect(assess({detectedAt:'2026-12-18T15:59:59Z'},{ratingCount:500}).tone).not.toBe('early')
-  expect(assess({},{lastAt:'2026-12-23T07:29:59Z'}).tone).toBe('verify')
+  expect(assess({},{lastAt:'2026-12-23T07:29:59Z'}).tone).toBe('early')
   expect(assess({},{missingCount:2}).label).toBe('多次未见')
   expect(discoverySignal(event,undefined,now,true).tone).toBe('verify')
   expect(discoverySignal(event,product,now,false).tone).toBe('quiet')

@@ -30,26 +30,25 @@ class ApifyAdapter implements CollectionAdapter {
         this.json=json;this.runs=runs;this.token=token;this.enabled=enabled;this.dailyLimit=dailyLimit;this.productLimit=productLimit;this.storeLimit=storeLimit;this.storePages=Math.max(1,Math.min(100,storePages));
     }
     public String provider(){return SOURCE;}
-    public Set<String> kinds(){return Set.of("PRODUCT","STORE");}
+    public Set<String> kinds(){return Set.of("PRODUCT");}
     public boolean approved(){return enabled&&!token.isBlank();}
     public Observation collect(Target target){throw failure("Apify采集缺少任务标识，未发起付费请求",false);}
     @Override public Observation collect(Target target,String jobId) {
         if(!approved())throw failure("Apify尚未配置或已停用",false);
-        if(!kinds().contains(target.kind()))throw failure("Apify仅支持产品监控和上新监控的店铺采集",false);
-        boolean store=target.kind().equals("STORE");
-        if(!target.key().matches(store?"[A-Z0-9]{5,30}":"[A-Z0-9]{10}"))throw failure("亚马逊商品或店铺标识无效",false);
-        String actor=store?STORE_ACTOR:PRODUCT_ACTOR;
-        BigDecimal limit=store?storeLimit:productLimit;
+        if(!kinds().contains(target.kind()))throw failure("Apify仅支持产品监控",false);
+        if(!target.key().matches("[A-Z0-9]{10}"))throw failure("亚马逊商品标识无效",false);
+        String actor=PRODUCT_ACTOR;
+        BigDecimal limit=productLimit;
         var saved=runs.reserve(jobId,actor,limit,dailyLimit);
         String runId=saved.id();
         if(runId==null) {
             if(!saved.fresh())throw failure("上次Apify启动结果待核实，为避免重复扣费未重新启动，请管理员核对运行记录",false);
             ObjectNode input=json.createObjectNode();
-            if(store)input.put("seller_id",target.key()).put("country","US").put("language","en_US").put("sort_by","NEWEST").put("max_pages",storePages);
-            else { input.putArray("startUrls").addObject().put("url","https://www.amazon.com/dp/"+target.key());input.put("includeNotFound",true).put("canaryMode",false); }
+            input.putArray("startUrls").addObject().put("url","https://www.amazon.com/dp/"+target.key());
+            input.put("includeNotFound",true).put("canaryMode",false);
             // No automatic POST retries: a timeout may mean the provider has already started billing.
             try {
-                JsonNode started=request("POST","/acts/"+actor+"/runs?timeout=600&memory="+(store?"4096":"512")+"&maxTotalChargeUsd="+limit.toPlainString(),input);
+                JsonNode started=request("POST","/acts/"+actor+"/runs?timeout=600&memory=512&maxTotalChargeUsd="+limit.toPlainString(),input);
                 runId=identifier(started.path("data").path("id").asText());
                 runs.started(jobId,runId);
             } catch(Exception e) {
@@ -71,7 +70,7 @@ class ApifyAdapter implements CollectionAdapter {
         if(!items.isArray()||items.isEmpty()||items.size()>10000)throw failure("Apify未返回有效商品集合，原数据已保留",false);
         Instant observed;
         try{observed=Instant.parse(run.path("finishedAt").asText());}catch(Exception e){throw failure("Apify返回的采集时间无效",false);}
-        var result=store?storeObservation(json,target.key(),items,observed):productObservation(json,target.key(),items,observed);
+        var result=productObservation(json,target.key(),items,observed);
         runs.state(jobId,"SUCCEEDED");
         return result;
     }

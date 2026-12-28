@@ -1,12 +1,12 @@
 package com.jiugeng.erp.watch;
 
-import com.jiugeng.erp.collection.CollectionService;
+
 import com.jiugeng.erp.iam.AuthenticatedActor;
 import com.jiugeng.erp.iam.AuditTrail;
 import java.util.*;
 import org.springframework.context.annotation.Profile;
 import org.springframework.jdbc.core.simple.JdbcClient;
-import org.springframework.scheduling.annotation.Scheduled;
+
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.transaction.annotation.Transactional;
@@ -14,16 +14,8 @@ import org.springframework.web.bind.annotation.*;
 
 @RestController @Profile("!mock") @RequestMapping("/api/v1/watch/events")
 class WatchNoveltyController {
-    private final JdbcClient jdbc;private final WatchRepository repository;private final CollectionService collection;private final AuditTrail audit;
-    WatchNoveltyController(JdbcClient jdbc,WatchRepository repository,CollectionService collection,AuditTrail audit){this.jdbc=jdbc;this.repository=repository;this.collection=collection;this.audit=audit;}
-    // Only discovery events need detail reads; first baseline products never enter this queue.
-    @Scheduled(fixedDelayString="${erp.collection.poll-ms:5000}",initialDelay=35000)
-    void discover(){
-        var ids=jdbc.sql("SELECT e.id FROM watch_new_product_event e JOIN watch_run r ON r.id=e.detected_run_id JOIN watch_store s ON s.id=e.store_id WHERE r.adapter_name IN ('amazon-public-us','apify-amazon-us','oalur-us') AND s.removed=FALSE AND s.status='ACTIVE' AND NOT EXISTS(SELECT 1 FROM collection_schedule c WHERE c.kind='WATCH_NOVELTY' AND c.target_id=e.id) ORDER BY e.first_detected_at DESC LIMIT 20").query(String.class).list();
-        for(String id:ids){try{collection.enqueue("WATCH_NOVELTY",id);}catch(org.springframework.web.server.ResponseStatusException ignored){/* A concurrent pause/removal fences the queue. */}}
-    }
-    @PostMapping("/{id}/novelty/collect") @PreAuthorize("hasAuthority('watch.collect')")
-    void retry(@PathVariable String id){collection.enqueue("WATCH_NOVELTY",id);}
+    private final JdbcClient jdbc;private final WatchRepository repository;private final AuditTrail audit;
+    WatchNoveltyController(JdbcClient jdbc,WatchRepository repository,AuditTrail audit){this.jdbc=jdbc;this.repository=repository;this.audit=audit;}
     record Mark(Long version,String action){}
     @PutMapping("/{id}/novelty") @PreAuthorize("hasAuthority('watch.write')") @Transactional
     WatchTypes.EventView mark(@PathVariable String id,@RequestBody Mark input,@AuthenticationPrincipal AuthenticatedActor actor){

@@ -11,7 +11,6 @@ import ProductImagePreview from './ProductImagePreview.vue'
 import DatePicker from '@/components/DatePicker.vue'
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
-import { useCollectionStatus } from '@/composables/useCollectionStatus'
 import { discoveryIndex, discoverySignal, discoveryStart, lastSeen, type StoreProduct as Product } from '@/composables/watchDiscovery'
 import { isNovel, noveltyStatus, noveltyLabel } from '@/composables/watchNovelty'
 import { confirmAction } from '@/state/uiConfirmation'
@@ -32,7 +31,6 @@ const emit=defineEmits<{close:[];changed:[]}>()
 const monitorIds=ref(new Map<string,string>())
 const monitorWritable=computed(()=>props.writable && session.canAccess(['monitoring.write']))
 const activeStore=ref(false)
-const mayRetry=computed(()=>props.writable && activeStore.value && session.canAccess(['watch.collect']))
 const clock = ref(Date.now())
 const expanded=ref('')
 const earlyOnly = ref(false), showRules=ref(false)
@@ -68,7 +66,7 @@ const online=computed(()=>detail.value?.automaticProducts.filter(p=>p.missingCou
 const eventDays = computed(()=>index.value.days)
 const eventsReady = computed(()=>!!detail.value && !loading.value && !eventError.value)
 const overview = computed(()=>[
- {id:'online',label:'在线产品',value:detail.value?online.value.length:null},
+ {id:'online',label:'商品档案',value:detail.value?online.value.length:null},
  {id:'new',label:'今日上架',value:eventsReady.value?index.value.listed:null},
  {id:'novelty',label:'今日新品',value:eventsReady.value?index.value.novel:null},
  {id:'early',label:'近7天优先跟踪',value:eventsReady.value?index.value.early:null},
@@ -160,9 +158,6 @@ const addable = computed(()=>chosen.value.filter(asin=>index.value.byAsin.has(as
 watch(()=>props.newProducts,value=>{if(value!==undefined){events.value=value;switchTab(props.initialTab==='novelty'?'novelty':'new')}})
 const candidateLinks=ref<{id:string;asin:string}[]>([])
 let request = 0, eventSerial = 0
-const novelty = useCollectionStatus('WATCH_NOVELTY', () => {
- if (props.store) void loadEvents(props.store.id, request)
-}, undefined, () => isRecord.value ? visible.value.flatMap(p => p.event?.id ? [p.event.id] : []) : [])
 async function loadEvents(id: string, current: number) {
  const serial = ++eventSerial
  try {
@@ -225,7 +220,6 @@ async function addCandidates(asins:string[]){
  for(const asin of asins)try{const result=await apiRequest<{candidateId:string;reused:boolean}>(`/v1/watch/stores/${props.store.id}/candidates`,{method:'POST',body:JSON.stringify({asin})});if(result.candidateId)candidateLinks.value.push({id:result.candidateId,asin});if(result.reused)reused++;else created++}catch(e){failed.push(`${asin}：${e instanceof Error?e.message:'加入失败'}`)}
  notice.value=`候选池：新增 ${created} 个，已存在 ${reused} 个`;error.value=failed.join('；');chosen.value=[];busy.value=false
 }
-async function retryNovelty(event:WatchEventDto){if(!mayRetry.value||locked.value||novelty.pending(event.id))return;if(await novelty.collect(event.id))notice.value='日期补采已排队，上架记录不受影响';else error.value=novelty.error.value}
 async function markNovelty(event:WatchEventDto,action:string){
  if(!props.writable||locked.value||!await confirmAction(action==='RESET'?'撤销人工标记，恢复自动判定？':action==='EXCLUDED'?'将此商品排除出新品统计？上架记录会保留。':'确认此商品为新品？该人工判断会计入首次发现当天的新品统计。'))return
  busy.value=true;error.value=''
@@ -281,7 +275,7 @@ async function markNovelty(event:WatchEventDto,action:string){
       aria-label="店铺详情页签"
     >
       <button
-        v-for="t in [{id:'online',label:'在线产品'},{id:'missing',label:'疑似下架产品'},{id:'new',label:'上架记录'},{id:'novelty',label:'新品记录'},{id:'settings',label:'店铺设置'}]"
+        v-for="t in [{id:'online',label:'商品档案'},{id:'missing',label:'历史未见'},{id:'new',label:'上架记录'},{id:'novelty',label:'新品记录'},{id:'settings',label:'店铺设置'}]"
         :key="t.id"
         :aria-pressed="tab===t.id"
         @click="switchTab(t.id)"
@@ -368,7 +362,7 @@ async function markNovelty(event:WatchEventDto,action:string){
           <span
             v-if="!chosen.length"
             class="watch-explain"
-          >{{ tab==='novelty'?'新品窗口为 60 天，补采不改变首次发现日。':isRecord?'发现日按北京时间统计，初次建档不计入上架。':tab==='missing'?'连续多次未见，无法确认下架。':'“起”为其他卖家最低报价，鸥鹭仅补充部分商品。' }}</span>
+          >{{ tab==='novelty'?'鸥鹭上架日仅供参考，人工核实优先。':isRecord?'发现日按北京时间统计，初次建档不计入上架。':tab==='missing'?'保留切换前的未见记录，不能据此判断下架。':'按发现时归档，价格与评分仅供参考。' }}</span>
           <span
             v-else
             class="watch-picked"
@@ -416,8 +410,8 @@ async function markNovelty(event:WatchEventDto,action:string){
           v-if="showRules"
           class="watch-rules"
         >
-          <p>首次发现按北京时间归档，不代表实际首次上架。按美国西部日期计算首次可用到发现的天数，0–60 天计为新品候选。缺日期不自动认定，人工标记优先。</p>
-          <p>优先跟踪为近 7 天发现、首次可用至今不超过 14 天、近 48 小时见过的新品候选或已确认新品。排除暂停店铺、多次未见、无快照及日期异常的商品。</p>
+          <p>首次发现按北京时间归档，不代表实际首次上架。鸥鹭参考上架日在近 30 天内的标为疑似，早期记录保留原判定。缺日期不自动认定，人工标记优先。</p>
+          <p>优先跟踪为近 7 天发现、首次可用至今不超过 14 天的新品候选或已确认新品。排除暂停店铺、多次未见、无快照及日期异常的商品。</p>
           <p>最近观测指最近看到该商品的时间。鸥鹭上架日与报价仅供参考，购物车匹配只覆盖部分在售商品。评分人数不能用于推算销量。</p>
         </div>
         <p
@@ -497,7 +491,6 @@ async function markNovelty(event:WatchEventDto,action:string){
                     <span :data-tone="hint.tone">{{ hint.label }}</span>
                     <small>{{ hint.reason }}</small>
                     <small v-if="record?.noveltyOverride&&hint.label!==noveltyLabel(record)">{{ noveltyLabel(record) }}</small>
-                    <small v-if="record&&novelty.state(record.id)">{{ novelty.label(record.id) }} {{ novelty.state(record.id)?.reason }}</small>
                   </td>
                   <td class="store-price">
                     <b>{{ p.price!=null?`US$ ${Number(p.price).toFixed(2)}${p.priceType==='OFFER_FROM'?' 起':''}`:'暂无公开报价' }}</b>
@@ -565,7 +558,7 @@ async function markNovelty(event:WatchEventDto,action:string){
                       <div>
                         <b>{{ noveltyLabel(record) }}</b>
                         <span v-if="record.noveltyOverride"> · 人工标记</span>
-                        <small>{{ record.noveltyReason||'等待补采亚马逊首次可用日期' }}</small>
+                        <small>{{ record.noveltyReason||'尚未核实上架日期' }}</small>
                         <small v-if="record.noveltyCheckedAt">核实于 {{ date(record.noveltyCheckedAt) }}</small>
                         <a
                           :href="`https://www.amazon.com/dp/${p.asin}`"
@@ -574,13 +567,6 @@ async function markNovelty(event:WatchEventDto,action:string){
                         >查看来源 ↗</a>
                       </div>
                       <div class="watch-mark">
-                        <button
-                          class="mw-link"
-                          :disabled="!mayRetry||locked||novelty.pending(record.id)"
-                          @click="retryNovelty(record)"
-                        >
-                          补采日期
-                        </button>
                         <button
                           v-if="record.noveltyOverride"
                           class="mw-link"

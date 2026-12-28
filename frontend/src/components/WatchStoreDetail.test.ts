@@ -34,7 +34,7 @@ describe('store product monitoring', () => {
       expect(w.get('.watch-row-actions button').attributes('disabled')).toBeDefined()
       await w.setProps({newProducts:[{asin:'B000000001',id:'sample',detectedAt:new Date().toISOString(),noveltyStatus:'PENDING'} as WatchEventDto]})
       await w.get('.watch-verify').trigger('click')
-      expect(w.findAll('button').find(b=>b.text()==='补采日期')!.attributes('disabled')).toBeDefined()
+      expect(w.text()).not.toContain('补采日期')
       expect(w.findAll('button').find(b=>b.text()==='确认新品')!.attributes('disabled')).toBeUndefined()
       w.unmount()
     }finally{vi.mocked(session.canAccess).mockReturnValue(true)}
@@ -130,7 +130,7 @@ describe('store product monitoring', () => {
     expect(batch().attributes('disabled')).toBeDefined()
     await wrapper.get('input[aria-label="搜索标题或ASIN"]').setValue('')
     await wrapper.get('input[aria-label="选择 B000000001"]').setValue(true)
-    await wrapper.findAll('button').find(b => b.text() === '疑似下架产品')!.trigger('click')
+    await wrapper.findAll('button').find(b => b.text() === '历史未见')!.trigger('click')
     expect(batch().attributes('disabled')).toBeDefined()
     wrapper.unmount()
   })
@@ -157,7 +157,7 @@ describe('store product monitoring', () => {
       {asin:'B000000001',title:'Today item',detectedAt:'2026-10-27T08:00:00Z'},
       {asin:'B000000002',title:'Yesterday item',detectedAt:'2026-10-26T15:59:00Z'}
     ])
-    const w=await open(true);expect(w.findAll('.store-detail-tabs button').map(b=>b.text())).toEqual(['在线产品','疑似下架产品','上架记录','新品记录','店铺设置'])
+    const w=await open(true);expect(w.findAll('.store-detail-tabs button').map(b=>b.text())).toEqual(['商品档案','历史未见','上架记录','新品记录','店铺设置'])
     await w.findAll('.store-detail-tabs button').find(b=>b.text()==='上架记录')!.trigger('click')
     expect(w.text()).toContain('Today item');expect(w.text()).not.toContain('Yesterday item')
     await w.get('[aria-label="上架开始日期"]').setValue('2026-10-26');expect(w.text()).not.toContain('Yesterday item');await w.findAll('button').find(b=>b.text()==='搜索')!.trigger('click');expect(w.text()).toContain('Yesterday item');await w.get('[aria-label="搜索标题或ASIN"]').setValue('Today');expect(w.text()).toContain('Yesterday item');await w.findAll('button').find(b=>b.text()==='搜索')!.trigger('click');expect(w.text()).not.toContain('Yesterday item');expect(w.findAll('button').some(b=>b.text()==='今日上架')).toBe(false)

@@ -127,6 +127,10 @@ class OalurSync {
             }
         });
     }
+    boolean watchReady(){
+        var c=config(false);
+        return installed()&&"READY".equals(c.connection)&&c.sealed!=null;
+    }
     private boolean installed(){return vault.ready();}
     private static void check(boolean ok,String why){
         if(!ok)throw new ResponseStatusException(HttpStatus.CONFLICT,why);

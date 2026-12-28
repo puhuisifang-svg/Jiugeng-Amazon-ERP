@@ -72,6 +72,32 @@ class OalurPoolTest {
         assertThat(gateway.seller("SELLERTEST").products()).isEmpty();
         assertThat(calls).hasValue(1);
     }
+    @Test void sellerPageUsesBeijingDayForHitsAndMissesWithoutChangingOtherMarketQueries(){
+        var sync=org.mockito.Mockito.mock(OalurSync.class);
+        org.mockito.Mockito.when(sync.marketAccess()).thenReturn(auth);
+        var gateway=new OalurStorefront(pool,store,sync,json);
+        reply="""
+            {"code":0,"data":{"records":[{"asin":"B0DEMO0099","title":"First","price":12,"buy_box_seller_id":"SELLERTEST"}]}}
+            """;
+        var q=parse(json.createObjectNode().put("kind","SEARCH").put("seller_id","SELLERTEST").put("sort","generateDate"),json);
+        var zone=ZoneId.of("Asia/Shanghai");
+        long yesterday=LocalDate.now(zone).atStartOfDay(zone).toEpochSecond()-1;
+        var fetched=gateway.sellerPage("SELLERTEST",1);
+        assertThat(fetched.at().getNano()).isZero();
+        assertThat(gateway.sellerPage("SELLERTEST",1).at()).isEqualTo(fetched.at());
+        assertThat(calls).hasValue(1);
+        db.sql("UPDATE oalur_pool SET received=:at WHERE cache_id=:id").param("id",q.id()).param("at",yesterday).update();
+        gateway.sellerPage("SELLERTEST",1);
+        assertThat(calls).hasValue(2);
+        store.absent(q,Instant.now(),"暂无");
+        assertThat(gateway.sellerPage("SELLERTEST",1).products()).isEmpty();
+        assertThat(calls).hasValue(2);
+        db.sql("UPDATE oalur_pool SET received=:at,empty_at=:at WHERE cache_id=:id").param("id",q.id()).param("at",yesterday).update();
+        gateway.sellerPage("SELLERTEST",1);
+        assertThat(calls).hasValue(3);
+        gateway.sellerPage("SELLERTEST",2);
+        assertThat(calls).hasValue(4);
+    }
     @Test void watchCanCompleteAnIncompleteSearchProfileOncePerDetailWindow(){
         var sync=org.mockito.Mockito.mock(OalurSync.class);
         org.mockito.Mockito.when(sync.marketAccess()).thenReturn(auth);

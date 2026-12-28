@@ -12,7 +12,7 @@ vi.mock('@/composables/useCollectionStatus',()=>({useCollectionStatus:()=>({erro
 const store={id:'store1',storeKey:'TESTSELLER',storeName:'Test Store',status:'ACTIVE',version:3,remark:'Original'}
 async function setup(){
  HTMLDialogElement.prototype.showModal=vi.fn();HTMLDialogElement.prototype.close=vi.fn()
- const w=mount(WatchStoresView,{global:{stubs:{RouterLink:RouterLinkStub,WatchStoreDetail:true,CollectionPanel:true}}});await flushPromises();return w
+ const w=mount(WatchStoresView,{global:{stubs:{RouterLink:RouterLinkStub,WatchStoreDetail:true,CollectionPanel:true,WatchDiscovery:{template:'<button class="manage" @click="$emit(\'manage\')">管理</button>'}}}});await flushPromises();if(w.find('.manage').exists())await w.get('.manage').trigger('click');await flushPromises();return w
 }
 beforeEach(()=>{vi.clearAllMocks();vi.mocked(apiRequest).mockImplementation(async(path)=>path==='/v1/watch/stores'?[store]:path==='/v1/watch/today'?[]:store)})
 describe('watch list actions',()=>{

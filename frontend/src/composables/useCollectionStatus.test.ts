@@ -8,11 +8,11 @@ vi.mock('@/api/client', () => ({ apiRequest: vi.fn() }))
 let next: CollectionState[], status: ReturnType<typeof useCollectionStatus>
 const completed = vi.fn(), updated = vi.fn()
 function row(targetId='s1', state='SUCCEEDED', createdAt='old'): CollectionState { return { targetId, status:state, createdAt, reason:null } }
-async function setup(kind: 'PRODUCT' | 'STORE' | 'WATCH_NOVELTY' = 'STORE', scope = () => ['s1','s2']) {
+async function setup(kind: 'PRODUCT' | 'STORE' = 'STORE', scope = () => ['s1','s2']) {
  const wrapper=mount(defineComponent({setup(){status=useCollectionStatus(kind,updated,completed,scope);return()=>null}}))
  await flushPromises();return wrapper
 }
-beforeEach(()=>{vi.useFakeTimers();vi.clearAllMocks();next=[row()];vi.mocked(apiRequest).mockImplementation(async(path)=>path==='/v1/collection/status'?{sources:[{provider:'amazon-public-us',approved:true,kinds:['PRODUCT','STORE','WATCH_NOVELTY']}]}:path.includes('/targets')?next:undefined)})
+beforeEach(()=>{vi.useFakeTimers();vi.clearAllMocks();next=[row()];vi.mocked(apiRequest).mockImplementation(async(path)=>path==='/v1/collection/status'?{sources:[{provider:'amazon-public-us',approved:true,kinds:['PRODUCT']},{provider:'oalur-us',approved:true,kinds:['STORE']}]}:path.includes('/targets')?next:undefined)})
 afterEach(()=>vi.useRealTimers())
 describe('manual collection feedback',()=>{
  it('recognizes Apify and distinguishes budget protection from collection errors',async()=>{
@@ -21,10 +21,10 @@ describe('manual collection feedback',()=>{
   const w=await setup('PRODUCT');expect(status.enabled.value).toBe(true);expect(status.label('s1')).toBe('今日预算已预留完')
   next=[{...row('s1','RETRY','new'),reason:'Apify正在采集'}];await status.refresh();expect(status.label('s1')).toBe('采集中…');expect(status.pending('s1')).toBe(true);w.unmount()
  })
- it('shows seller fallback and partial field provenance when Apify is enabled for stores',async()=>{
+ it('keeps historical provenance readable but does not authorize Apify for stores',async()=>{
   vi.mocked(apiRequest).mockImplementation(async path=>path==='/v1/collection/status'?{sources:[{provider:'apify-amazon-us',approved:true,kinds:['PRODUCT','STORE']}]}:next)
   next=[{...row('s1','PARTIAL'),reason:'鸥鹭补查匹配 2 件购物车商品，非全店清单。Apify连接失败'}]
-  const w=await setup();expect(status.enabled.value).toBe(true);expect(status.label('s1')).toBe('鸥鹭补查')
+  const w=await setup();expect(status.enabled.value).toBe(false);expect(status.label('s1')).toBe('鸥鹭补查')
   next=[{...row('s1','SUCCEEDED','new'),reason:'鸥鹭补充 11 件'}];await status.refresh()
   expect(status.label('s1')).toBe('已更新 · 鸥鹭补充');w.unmount()
  })
@@ -73,13 +73,14 @@ describe('scoped collection polling', () => {
   const queries: URLSearchParams[] = []
   let job = 'a'
   vi.mocked(apiRequest).mockImplementation(async path => {
+   if(path==='/v1/collection/status')return {sources:[]}
    const search = new URL(path, 'https://example.test').searchParams
    queries.push(search)
    const known = search.get('known')?.split(',') ?? []
    return search.get('ids')!.split(',').flatMap(id =>
     known.includes(job+id+':SUCCEEDED') ? [] : [{...row(id), jobId:job+id}])
   })
-  const w = await setup('WATCH_NOVELTY', () => ids.value)
+  const w = await setup('STORE', () => ids.value)
   try {
    await flushPromises()
    expect(queries.map(q => q.get('ids')?.split(',').length)).toEqual([50,50,1])

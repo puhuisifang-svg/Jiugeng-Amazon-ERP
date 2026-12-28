@@ -3,19 +3,20 @@ import { apiRequest } from '@/api/client'
 import { runtimeConfig } from '@/config/runtime'
 
 export interface CollectionState { targetId: string; jobId?: string; status: string | null; reason: string | null; createdAt: string | null }
-interface Sources { sources: { provider: string; approved: boolean; kinds: string[] }[] }
+interface Sources { watchAutomatic?:boolean; sources: { provider: string; approved: boolean; kinds: string[] }[] }
 const active = new Set(['QUEUED', 'RUNNING', 'RETRY'])
 const terminal = new Set(['SUCCEEDED', 'PARTIAL', 'FAILED', 'CANCELLED'])
 const labels: Record<string, string> = { SUBMITTING: '提交中…', QUEUED: '排队中…', RUNNING: '采集中…', RETRY: '等待重试…', UNKNOWN: '尚未确认启动', FAILED: '采集失败', PARTIAL: '部分更新', SUCCEEDED: '已更新', CANCELLED: '已取消' }
 function identity(row?: CollectionState) { return row?.jobId ?? row?.createdAt ?? null }
 
 export function useCollectionStatus(
-  kind: 'PRODUCT' | 'STORE' | 'WATCH_NOVELTY',
+  kind: 'PRODUCT' | 'STORE',
   updated: () => void,
   completed: ((id: string, result: CollectionState) => void) | undefined,
   visibleIds: () => string[],
 ) {
   const states = shallowRef(new Map<string, CollectionState>())
+  const watchAutomatic=ref(true)
   const enabled = ref(false), statusError = ref(''), sourceError = ref(''), busy = ref('')
   const error = computed(() => statusError.value || sourceError.value)
   const requests = ref<Record<string, { previous: string | null; started: number; submitting: boolean; observed: boolean; expired: boolean }>>({})
@@ -54,12 +55,13 @@ export function useCollectionStatus(
     return apiRequest<CollectionState[]>('/v1/collection/targets?' + params)
   }
   async function readSources() {
-    if (kind === 'WATCH_NOVELTY' || readingSources || Date.now() < sourcesDue) return
+    if (readingSources || Date.now() < sourcesDue) return
     readingSources = true
     try {
       const source = await apiRequest<Sources>('/v1/collection/status')
       if (stopped) return
-      enabled.value = source.sources.some(s => ['amazon-public-us', 'apify-amazon-us'].includes(s.provider) && s.approved && s.kinds.includes(kind))
+      if(kind==='STORE')watchAutomatic.value=source.watchAutomatic!==false
+      enabled.value = source.sources.some(s => (kind==='STORE'?s.provider==='oalur-us':['amazon-public-us', 'apify-amazon-us'].includes(s.provider)) && s.approved && s.kinds.includes(kind))
       sourcesDue = Date.now() + 60000
       sourceError.value = ''
     } catch (e) {
@@ -129,7 +131,7 @@ export function useCollectionStatus(
     requests.value[id] = { previous: identity(states.value.get(id)), started: Date.now(), submitting: true, observed: false, expired: false }
     busy.value = id; statusError.value = ''
     try {
-      await apiRequest(kind === 'PRODUCT' ? `/v1/product-monitoring/${id}/collect` : kind === 'WATCH_NOVELTY' ? `/v1/watch/events/${id}/novelty/collect` : `/v1/watch/stores/${id}/collect`, { method: 'POST' })
+      await apiRequest(kind === 'PRODUCT' ? `/v1/product-monitoring/${id}/collect` : `/v1/watch/stores/${id}/collect`, { method: 'POST' })
       requests.value[id]!.submitting = false
       return true
     } catch (e) { delete requests.value[id]; statusError.value = e instanceof Error ? e.message : '采集排队失败'; return false }
@@ -159,5 +161,5 @@ export function useCollectionStatus(
     clearInterval(timer)
     document.removeEventListener('visibilitychange', resume)
   })
-  return { enabled, error, busy, state, label, pending, collect, refresh }
+  return { enabled, watchAutomatic, error, busy, state, label, pending, collect, refresh }
 }

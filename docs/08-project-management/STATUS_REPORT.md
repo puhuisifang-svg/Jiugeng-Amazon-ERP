@@ -1,3 +1,36 @@
+## ERP-175 发布前验证与交接（2026-12-28，Codex）
+
+- 用户明确授权部署线上。分支 `feature/ERP-175-oalur-novelty-monitoring`，基线 `1fd340e23b563a868d7f80d1cf826cb51212574d`。32 项已跟踪改动、20 项新文件，均未提交。范围为上新监控、鸥鹭增量巡店、个人标记、Codex 单款与批量初筛及共用配对接口扩展。产品监控、候选池和新品开发业务流程保持不变。见[工程交接](../04-engineering/PROJECT_HANDOVER.md)。
+- 后端目录执行 `./mvnw clean verify` 构建成功，664 项中 663 项通过，0 失败、0 错误。外部 OSS 连通性探测因未开启 ERP_OSS_PROBE 跳过。MySQL 配置测试禁用 Flyway，空 H2 库异步清理日志出现一次 DEVELOPMENT_FILE 缺表，未导致测试失败。未修改导入契约。
+- 修复手机端排序文字截断，复用全局下拉箭头和留白。前端目录重跑 `pnpm quality`，ESLint、219 文件 1283 项测试、类型检查及构建通过，保留 PDF 分块超过 500 kB 的构建提示。执行 `d="$(cd ../.local/erp175-release.jGpc15 && pwd)"` 和 `pnpm exec playwright test --output="$d/pw-final"`，生产构建 30 项通过。
+- 同一前端目录执行 `pnpm exec playwright test --config "$d/matrix.config.mjs"`，基于[上新用例](../../frontend/e2e/watch-inbox.smoke.ts)的 1280×800、800×600、360×800 专项矩阵均通过。核对排序文字、卡片、配对刷新、单款与批量复用、转候选与撤销、历史入口。矩阵使用合成数据，真实开发机验证见下节。
+- 根目录执行 `git diff --check`、`git diff --cached --quiet`、`git status --short -uall` 和 `python3 -B .local/erp175-release.jGpc15/check.py`，核对范围、新文件空白、文档链接及构建标记，生成文件摘要，无无关项或已暂存文件。请 PJM 备份数据库和原包，顺序核对 V131、V132、旧任务停用、巡店来源和首次调度。生产鸥鹭配置与开发机配对需独立核对，不额外发起收费巡店。提交、合并、部署及生产版本核验由 PJM 接管，此处仅记录本地证据。
+
+## ERP-175 上新监控开发机真实回传验收（2026-12-28，Codex 本地追加，未提交）
+
+- 继续同一分支及独占任务。用户授权用本地历史档案进行实际分析与回传。Safari 正式入口和开发机指向本地，使用页面生成的任务编号及 jiugeng_erp 的 jg_pair、jg_claim、jg_preview、jg_return。单款面板自动收到建议。三款混合批次复用一份，分次回传后进度为 1/3、2/3、3/3，续领指令只含未完成任务。刷新后记录与商品对应。
+- 修正配对过期及切换设备时的状态提示，未配对时先引导配对。首次领取补查迟到的缓存图片，按有效款式过滤记录后再统计与分页。单款与批量共用组件和任务通道。未改变其他业务模块。见[工程交接](../04-engineering/PROJECT_HANDOVER.md)。
+- 后端模块执行 `./mvnw -Dtest=WatchControllerTest,CodexTaskControllerTest,ApplicationModulesTest package`，22 项通过，含主图延迟、续领附件一致与移除店铺的统计测试。frontend 执行 `pnpm exec vue-tsc --noEmit --pretty false`、`pnpm exec eslint src/components/WatchDiscovery.vue src/components/WatchScan*.vue src/composables/{watchScan,useWatchScan,useWatchScanAi,watchScan.test}.ts src/views/WatchStoresView.vue e2e/watch-inbox.smoke.ts --max-warnings=0` 通过。`pnpm exec playwright test --config ../.local/erp175-browser/watch.config.mjs` 1 项通过，含模拟未配对、配对与解除后刷新。
+- 备份本地原运行包，原 tmux 后端窗格加载新包，cmp 一致，数据库保持 V132。/actuator/health 为 UP，前端 /watch/stores 返回 200。重启后真实混合批次 2/2，复用 1 份，单款重开没有重复任务。界面与库内均核实 4 份已返回草稿，各含 6 个字段，4 张预览成功，待领取及分析中均为零。查看标记、档案与发现事件数量未变。未触发收费巡店、加入监控或转候选。git diff --check 通过，未暂存。完整门禁仍在迭代交回时执行，未上线。
+
+## ERP-175 上新监控看图粗筛与 AI 分析（2026-12-28，Codex 本地追加，未提交）
+
+- 同一 PJM 任务与写入时段，分支 feature/ERP-175-oalur-novelty-monitoring，基线 1fd340e23b563a868d7f80d1cf826cb51212574d。此项替代上一条中浏览与对比的界面方案。沿用鸥鹭增量巡店、历史档案和店铺管理。实现分款后分页、个人标记、快看、单款和批量 AI、开发机领取及回传，见[工程交接](../04-engineering/PROJECT_HANDOVER.md)和[界面规则](../ui/UI_STANDARD.md)。扩展共用配对和任务分发，产品监控、候选池及新品开发的界面与业务流程未改动。
+- 后端模块执行 `./mvnw -DskipTests compile` 和 `./mvnw -Dtest=WatchControllerTest,CodexTaskControllerTest,ApplicationModulesTest package` 均成功，21 项通过。覆盖分款、标记冲突回滚、配对、权限、结果校验及重复提交。仓库根目录执行 `node --test scripts/codex/jiugeng-new-product.test.mjs`，4 项通过。
+- frontend 执行 `pnpm exec vitest run src/composables/watchScan.test.ts src/views/WatchStores*.test.ts`，3 个文件 19 项通过。`pnpm exec vue-tsc --noEmit --pretty false` 与 `pnpm exec eslint src/components/WatchDiscovery.vue src/components/WatchScan*.vue src/composables/{watchScan,useWatchScan,useWatchScanAi,watchScan.test}.ts src/views/WatchStoresView.vue e2e/watch-inbox.smoke.ts --max-warnings=0` 通过。
+- frontend 执行 `pnpm exec playwright test --config ../.local/erp175-browser/watch.config.mjs`，[浏览器用例](../../frontend/e2e/watch-inbox.smoke.ts) 1 项通过。使用本地 Vite、合成商品及拦截的接口，验证桌面五列、单款和批量复用、查看依据、记录、快看、放大、选变体、撤销、店铺管理、窄屏及历史入口。未用真实业务账号下发任务或回传。
+- MySQL 迁移前通过 mysqldump 备份并执行 gzip -t，保留旧包和配置。原 jiugeng-mvp 后端窗格已加载本地新包，cmp 与构建产物一致。Flyway V132 成功，商品档案及事件总数前后一致。`curl -fsS http://127.0.0.1:8080/actuator/health` 返回 UP，前端 /watch/stores 返回 200，未认证访问发现和 AI 接口均为 401。git diff --check 通过，暂存区为空。
+- 本地沿用暂停自动巡店设置。未调用真实收费采集，尚未验收实际店铺新发现、父体覆盖率和真实开发机回传。累计迭代交回 PJM 时待执行 `./mvnw clean verify`、`pnpm quality` 及完整回归和浏览器矩阵。未提交、推送、合并或上线。
+
+## ERP-175 上新监控重做（2026-12-28，Codex 本地，未提交）
+
+- PJM 分配 feature/ERP-175-oalur-novelty-monitoring，基线 1fd340e23b563a868d7f80d1cf826cb51212574d。上新专用调度、鸥鹭卖家搜索、V131、店铺商品浏览与对比、个人标记已在本地实现。产品监控、候选池、新品开发业务流程未改动。详见[工程交接](../04-engineering/PROJECT_HANDOVER.md)。
+- 后端模块运行 ./mvnw -Dtest=CollectionServiceTest,ApifyAdapterTest,AmazonPublicAdapterTest,WatchControllerTest,OalurPoolTest,WatchNoveltyTest,ApplicationModulesTest package，89 项通过，构建成功。模拟接口验证历史去重、新店建档、限页、日期分类、跨日缓存、权限、标记隔离和暂停保护。
+- frontend 运行 pnpm exec vitest run src/views/WatchStores*.test.ts src/components/Watch*.test.ts src/composables/{watchDiscovery,useCollectionStatus}.test.ts src/api/watchApi.test.ts，7 个文件 49 项通过。pnpm exec vue-tsc --noEmit --pretty false 通过。变更文件 ESLint 无警告。
+- frontend 运行 pnpm exec playwright test --config ../.local/erp175-browser/watch.config.mjs，执行 [watch-inbox.smoke.ts](../../frontend/e2e/watch-inbox.smoke.ts)，1 项通过。以合成账号与拦截请求验证店铺筛选、同父体合并、单款查看、并排对比、大图、留意后前进、撤销、搜索、窄屏切换与管理返回。
+- 本地 MySQL 迁移前通过 mysqldump 备份并执行 gzip -t，保留原运行包与配置。tmux 的 jiugeng-mvp 原后端窗格加载新包，cmp 与构建产物一致。Flyway 版本 131，商品及事件总数迁移前后一致，店铺计划全部切换，已无活动旧任务。健康检查 UP，前端 /watch/stores 返回 200，未认证发现接口 401。git diff --check 通过，暂存区为空。
+- 仅本地部署，无真实收费巡店，自动巡店在本地启动配置中暂停。浏览器无现成登录会话，真实账号巡店覆盖率、返回新鲜度、分页顺序和实际扣费尚未验收。交回 PJM 前待按累计差异执行 ./mvnw clean verify、pnpm quality 及完整回归和浏览器矩阵。未推送、合并或发布。
+
 ## ERP-174 发布前验证与交接（2026-12-25，Codex）
 
 - 用户明确要求部署线上。分支 `fix/ERP-174-oalur-development-ui`，基线 `cd795b4b328c026e50fec39733cd469a5f675189`。本轮共 12 个文件，含下方两节的鸥鹭同步、市场依据与项目记录，均未提交。仅前端及文档，无数据库迁移、后端或导入契约变更。提交、合并、生产部署及验收回执交 PJM 负责，以下本地检查不代表已上线。

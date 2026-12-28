@@ -6,6 +6,15 @@ import java.sql.*;import java.time.Instant;import java.util.*;import org.springf
  void lockStore(String id){jdbc.sql("SELECT id FROM watch_store WHERE id=:id FOR UPDATE").param("id",id).query(String.class).optional().orElseThrow(()->new WatchException(404,"WATCH_STORE_NOT_FOUND","店铺不存在"));}
  void lockEvent(String id){jdbc.sql("SELECT id FROM watch_new_product_event WHERE id=:id FOR UPDATE").param("id",id).query(String.class).optional().orElseThrow(()->new WatchException(404,"WATCH_EVENT_NOT_FOUND","事件不存在"));}
  Set<String> previouslySeen(String id){return new HashSet<>(jdbc.sql("SELECT DISTINCT a.asin FROM watch_snapshot_asin a JOIN watch_run r ON r.id=a.run_id WHERE r.store_id=:id AND r.decision='PROMOTED'").param("id",id).query(String.class).list());}
+ Set<String> knownAsins(String store){
+     var known=previouslySeen(store);
+     known.addAll(jdbc.sql("""
+         SELECT asin FROM watch_presence WHERE store_id=:id
+         UNION SELECT asin FROM watch_new_product_event WHERE store_id=:id
+         UNION SELECT asin FROM watch_baseline_asin WHERE store_id=:id
+         """).param("id",store).query(String.class).list());
+     return known;
+ }
  private static final String STORE_QUERY="""
      SELECT s.*, r.id AS latest_id,r.run_status AS latest_status,r.integrity_status AS latest_integrity,
             r.decision AS latest_decision,r.reason_code AS latest_reason,r.completed_at AS latest_at,

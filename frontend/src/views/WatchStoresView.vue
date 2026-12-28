@@ -14,6 +14,7 @@ import { confirmAction } from '@/state/uiConfirmation'
 import { session } from '@/state/session'
 import { runtimeConfig } from '@/config/runtime'
 import { useCollectionStatus } from '@/composables/useCollectionStatus'
+import WatchDiscovery from '@/components/WatchDiscovery.vue'
 import WatchStoreDetail from '@/components/WatchStoreDetail.vue'
 import ListPagination from '@/components/ListPagination.vue'
 import TableViewport from '@/components/TableViewport.vue'
@@ -23,6 +24,7 @@ import UnsavedChangesDialog from '@/components/UnsavedChangesDialog.vue'
 import '@/styles/monitoringWorkbench.css'
 import '@/styles/watchDiscovery.css'
 const formal = runtimeConfig.authMode === 'password'
+const managing = ref(!formal), initialized = ref(false)
 const writable = computed(() => session.canAccess(['watch.write']))
 const items = shallowRef<WatchStoreDto[]>([]), selectedStore = ref<WatchStoreDto>()
 const loading = ref(false), busyId = ref(''), error = ref(''), success = ref(''), selected = ref<string[]>([])
@@ -78,10 +80,10 @@ function sortIcon(key:StoreSort){return sortKey.value===key?(sortDirection.value
 const visible = computed(() => sorted.value.slice((page.value-1)*pageSize.value,page.value*pageSize.value))
 const collection = useCollectionStatus('STORE', () => { void load() }, (id, result) => {
  const name=items.value.find(item=>item.id===id)?.storeName??'店铺'
- if(result.status==='PARTIAL'&&result.reason?.startsWith('鸥鹭补查匹配'))success.value=name+' · '+result.reason
+ if(result.status==='PARTIAL'&&result.reason)success.value=name+' · '+result.reason
  else if(result.status==='SUCCEEDED')success.value=`${name}：更新完成`
  else error.value=`${name}：${result.status==='PARTIAL'?'部分更新':result.status==='CANCELLED'?'更新已取消':'更新失败'}${result.reason?'，'+result.reason:''}`
-}, () => [...visible.value.map(s => s.id), ...selected.value])
+}, () => [...(managing.value?visible.value:items.value).map(s => s.id), ...selected.value])
 const addDialog = ref<HTMLDialogElement>(), addOpen = ref(false), urls = ref(''), storeName = ref(''), addOwner = ref(''), saving = ref(false), addError = ref(''), unsaved = ref(false)
 const addNotice=ref('')
 const initialTab=ref('online')
@@ -143,17 +145,17 @@ async function removeStore(item:WatchStoreDto){if(!await confirmAction(`移除�
 async function load() {
  const serial = ++listSerial
  loading.value = true
- void loadCounts()
+ if(managing.value)void loadCounts()
  try {
   const stores = await domainApi.watchStores()
   if (serial === listSerial) items.value = stores.items
  } catch(e) {
   if (serial === listSerial) error.value = e instanceof Error ? e.message : '店铺监控数据加载失败。'
- } finally { if (serial === listSerial) loading.value = false }
+ } finally { if (serial === listSerial) {loading.value=false;initialized.value=true} }
 }
-async function toggle(item: WatchStoreDto) {
+async function toggle(item: WatchStoreDto, collectOnResume=true) {
  busyId.value=item.id;error.value=''
- try { await apiRequest(`/v1/watch/stores/${item.id}`,{method:'PUT',body:JSON.stringify({name:item.storeName,owner:item.owner??'',remark:item.remark??'',enabled:item.status!=='ACTIVE',version:item.version})}); if(item.status!=='ACTIVE'&&session.canAccess(['watch.collect']))await collection.collect(item.id);await load() }
+ try { await apiRequest(`/v1/watch/stores/${item.id}`,{method:'PUT',body:JSON.stringify({name:item.storeName,owner:item.owner??'',remark:item.remark??'',enabled:item.status!=='ACTIVE',version:item.version})}); if(collectOnResume&&item.status!=='ACTIVE'&&session.canAccess(['watch.collect']))await collection.collect(item.id);await load() }
  catch(e){error.value=e instanceof Error?e.message:'更新失败，请刷新后重试'}finally{busyId.value=''}
 }
 async function showAdd() {success.value='';addNotice.value='';addError.value='';urls.value='';storeName.value='';addOwner.value=session.user.value?.displayName??'';addOpen.value=true;await nextTick();addDialog.value?.showModal()}
@@ -215,7 +217,7 @@ async function run(item:WatchStoreDto,mode:WatchRunMode){busyId.value=item.id;tr
 onMounted(() => {
  void load()
  if (!formal) return
- summaryTimer = setInterval(loadCounts, 30000)
+ summaryTimer = setInterval(()=>{if(managing.value)void loadCounts()}, 30000)
  document.addEventListener('visibilitychange', loadCounts)
 })
 onBeforeUnmount(() => {
@@ -228,10 +230,44 @@ onBeforeUnmount(() => {
 <template>
   <section class="page-stack monitor-workbench watch-desk">
     <SyntheticNotice v-if="!formal" />
+    <p
+      v-if="formal&&!initialized"
+      role="status"
+    >
+      正在读取店铺…
+    </p>
+    <WatchDiscovery
+      v-if="formal&&initialized"
+      v-show="!managing"
+      :stores="items"
+      :active="!managing"
+      :changing="busyId"
+      :store-error="error"
+      :writable="writable"
+      :fetching="loading"
+      :automatic="collection.watchAutomatic?.value??true"
+      :connected="collection.enabled.value"
+      :status="collection.state"
+      :pending="collection.pending"
+      @toggle="toggle($event,false)"
+      @manage="managing=true;loadCounts()"
+      @detail="initialTab='online';selectedStore=$event"
+      @collect="collection.collect"
+      @add="showAdd"
+    />
     <form
+      v-if="managing"
       class="panel mw-filters"
       @submit.prevent="applyQuery"
     >
+      <button
+        v-if="formal"
+        type="button"
+        class="mw-link"
+        @click="managing=false;selected=[]"
+      >
+        ← 返回上新
+      </button>
       <div class="watch-search">
         <input
           v-model="query"
@@ -267,13 +303,16 @@ onBeforeUnmount(() => {
     </form>
     <SuccessToast :message="success" />
     <p
-      v-if="error||collection.error.value||countsError"
+      v-if="error||collection.error.value||(managing&&countsError)"
       class="mw-error"
       role="alert"
     >
-      {{ error||collection.error.value||countsError }}
+      {{ error||collection.error.value||(managing&&countsError) }}
     </p>
-    <div class="panel mw-table-panel">
+    <div
+      v-if="managing"
+      class="panel mw-table-panel"
+    >
       <div class="mw-toolbar watch-toolbar">
         <div
           v-if="formal"
@@ -304,7 +343,7 @@ onBeforeUnmount(() => {
         </div>
         <span
           class="watch-status"
-          :title="collection.enabled.value?'按计划更新，缺项由鸥鹭补查':'店铺采集未启用，仅展示已有记录和鸥鹭缓存'"
+          :title="collection.enabled.value?'仅通过鸥鹭增量巡店':'请先连接鸥鹭 API'"
         >
           {{ selected.length?'已选 '+selected.length+' 家':'监控中 '+items.filter(s=>s.status==='ACTIVE').length+' 家' }}
           <span v-if="!collection.enabled.value"> · 采集未启用</span><span v-if="countsReady&&countsError"> · 上次统计</span>
@@ -493,6 +532,7 @@ onBeforeUnmount(() => {
       </TableViewport>
     </div>
     <ListPagination
+      v-if="managing"
       v-model:page="page"
       v-model:page-size="pageSize"
       :total="filtered.length"
@@ -563,12 +603,12 @@ onBeforeUnmount(() => {
           placeholder="添加多个店铺请换行，一行一个"
           :disabled="saving"
         /></label>
-        <label>店铺名称（可选，留空自动获取）<input
+        <label>店铺名称（可选，默认使用卖家 ID）<input
           v-model="storeName"
           maxlength="200"
           :disabled="saving"
         ></label>
-        <p>支持含 seller= 或 me= 的亚马逊美国站店铺地址。首次采集建立清单，后续新发现的商品进入上架记录。启用 Apify 后优先使用，缺项或失败时会用鸥鹭补查，可能消耗额度。</p>
+        <p>支持含 seller= 或 me= 的亚马逊美国站店铺地址。新店首次只用鸥鹭最新页建档，已有店铺沿用历史。后续仅添加未见商品，巡店可能消耗鸥鹭额度。</p>
         <p
           v-if="addNotice"
           class="watch-add-notice"

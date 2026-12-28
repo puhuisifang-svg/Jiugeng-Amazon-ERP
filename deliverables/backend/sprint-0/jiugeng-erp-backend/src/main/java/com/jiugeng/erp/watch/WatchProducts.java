@@ -16,7 +16,7 @@ class WatchProducts {
 
     List<Map<String,Object>> list(String store,String filter){
         var rows=db.sql("""
-            SELECT provider,asin,title,image_url AS imageUrl,price,price_type AS priceType,rating,rating_count AS ratingCount,
+            SELECT provider,asin,title,listing_date AS oalurListedAt,parent_asin AS parentAsin,discovery,image_url AS imageUrl,price,price_type AS priceType,rating,rating_count AS ratingCount,
                    MIN(first_at) OVER(PARTITION BY asin) AS firstAt,last_at AS lastAt,
                    missing_count AS missingCount,missing_at AS missingAt
             FROM watch_presence WHERE store_id=:id
@@ -34,6 +34,7 @@ class WatchProducts {
 
     private Map<String,Object> merge(String asin,List<Map<String,Object>> history,JsonNode data){
         var visible=history.getFirst();
+        if(visible.get("discovery")!=null)return visible;
         var supplied=new ArrayList<String>();
         for(String key:FIELDS){
             if(key.equals("rating")){

@@ -29,20 +29,31 @@ public class OalurStorefront {
     }
     public Window seller(String id){return seller(id,false);}
     public Window cachedSeller(String id){return seller(id,true);}
+    public boolean ready(){return sync.watchReady();}
+    public record SellerPage(Instant at,List<JsonNode> products,int received,int total,String note) {}
     private Window seller(String id,boolean local){
+        var result=page(id,1,local);
+        return new Window(result.at(),result.products(),result.note());
+    }
+    public SellerPage sellerPage(String id,int number){
+        if(number<1||number>3)throw new Unavailable("超出本次巡店范围");
+        return page(id,number,false);
+    }
+    private SellerPage page(String id,int number,boolean local){
         if(!id.matches("[A-Z0-9]{5,30}"))throw new Unavailable("卖家 ID 无效");
         var q=MarketQuery.parse(json.createObjectNode().put("kind","SEARCH").put("seller_id",id)
-            .put("sort","generateDate").put("page",1),json);
+            .put("sort","generateDate").put("page",number),json);
         var result=local?pool.load(q,OalurPool.Mode.LOCAL,"WATCH",sync::marketAccess):load(q);
         if(!Set.of("UPDATED","HIT").contains(result.state())||result.data()==null)
-            return new Window(null,List.of(),result.note().isBlank()?"暂无店铺资料":result.note());
+            return new SellerPage(null,List.of(),0,0,result.note().isBlank()?"暂无店铺资料":result.note());
         var matches=new LinkedHashMap<String,JsonNode>();
         for(var row:result.data().path("rows")){
             String asin=row.path("asin").asText("");
             if(asin.matches("[A-Z0-9]{10}")&&"US".equals(row.path("site").asText())&&id.equals(row.path("buyBoxSellerId").asText(""))
                 &&matches.size()<100)matches.putIfAbsent(asin,row);
         }
-        return new Window(Instant.parse(result.observedAt()),List.copyOf(matches.values()),
+        return new SellerPage(Instant.parse(result.observedAt()),List.copyOf(matches.values()),
+            result.data().path("rows").size(),result.data().path("total").asInt(),
             matches.isEmpty()?"没有可核实购物车卖家归属的商品":"");
     }
     public List<String> imageAsins(String url){

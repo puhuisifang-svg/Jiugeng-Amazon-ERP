@@ -147,6 +147,20 @@ class OalurPool {
         boolean watchGap=mode==Mode.SMART&&"WATCH".equals(module)&&DETAIL.contains(q.kind())
             &&old!=null&&old.data()!=null&&!old.negative(now,ttl)
             &&OalurStore.expiry(q.kind(),old.data().path("_times").path("_detail").asLong(),ttl)<=now;
+        // Seller discovery has a daily clock independent of general market search cache policy.
+        if(mode==Mode.SMART&&"WATCH".equals(module)&&"SEARCH".equals(q.kind())&&old!=null){
+            var zone=ZoneId.of("Asia/Shanghai");
+            long start=LocalDate.now(zone).atStartOfDay(zone).toEpochSecond();
+            if(old.empty()!=null&&old.empty()>=start){
+                store.count(module,q.kind(),"NEGATIVE");
+                return response(q,old,"EMPTY",Objects.toString(old.note(),""),0,ttl);
+            }
+            if(old.at()>=start&&old.data()!=null&&old.empty()==null){
+                store.count(module,q.kind(),"HIT");
+                return response(q,old,"HIT","",0,ttl);
+            }
+            watchGap=true;
+        }
         if(!watchGap&&!fetch(q,old,mode,ttl,now)){
             String state=old==null?"MISS":old.negative(now,ttl)?"EMPTY":old.empty()!=null||!old.fresh(now,ttl)?"STALE":"HIT";
             if(mode!=Mode.LOCAL)store.count(module,q.kind(),state.equals("EMPTY")?"NEGATIVE":"HIT");

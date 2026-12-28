@@ -82,8 +82,9 @@ class OalurPoolTest {
         var q=parse(json.createObjectNode().put("kind","SEARCH").put("seller_id","SELLERTEST").put("sort","generateDate"),json);
         var zone=ZoneId.of("Asia/Shanghai");
         long yesterday=LocalDate.now(zone).atStartOfDay(zone).toEpochSecond()-1;
-        gateway.sellerPage("SELLERTEST",1);
-        gateway.sellerPage("SELLERTEST",1);
+        var fetched=gateway.sellerPage("SELLERTEST",1);
+        assertThat(fetched.at().getNano()).isZero();
+        assertThat(gateway.sellerPage("SELLERTEST",1).at()).isEqualTo(fetched.at());
         assertThat(calls).hasValue(1);
         db.sql("UPDATE oalur_pool SET received=:at WHERE cache_id=:id").param("id",q.id()).param("at",yesterday).update();
         gateway.sellerPage("SELLERTEST",1);

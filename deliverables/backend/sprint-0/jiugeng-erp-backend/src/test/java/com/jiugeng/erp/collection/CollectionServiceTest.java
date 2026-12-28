@@ -85,7 +85,9 @@ class CollectionServiceTest {
         assertThatThrownBy(()->service.configure("WATCH_NOVELTY",store,"amazon-public-us",true,null)).isInstanceOf(ResponseStatusException.class);
         jdbc.update("INSERT INTO watch_presence(store_id,provider,asin,title,first_at,last_at,last_run_id) VALUES(?,'apify-amazon-us','B0AUTO0001','Original',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,'test')",store);
         adapter.authorized=false;when(market.ready()).thenReturn(true);
-        var time=Instant.now().minusSeconds(2);
+        // OalurPool returns the seller window's epoch second, including on cache hits.
+        // A nanosecond mock can become a different instant after a SQL TIMESTAMP round trip.
+        var time=Instant.ofEpochSecond(Instant.now().getEpochSecond());
         var day=time.atZone(java.time.ZoneId.of("America/Los_Angeles")).toLocalDate();
         var rows=List.<com.fasterxml.jackson.databind.JsonNode>of(
             json.createObjectNode().put("asin","B0AUTO0001").put("title","Update"),
@@ -99,7 +101,10 @@ class CollectionServiceTest {
         assertThat(jdbc.queryForObject("SELECT title FROM watch_presence WHERE store_id=? AND asin='B0AUTO0001'",String.class,store)).isEqualTo("Original");
         assertThat(jdbc.queryForObject("SELECT discovery FROM watch_presence WHERE store_id=? AND asin='B0AUTO0003'",String.class,store)).isEqualTo("BACKFILL");
         service.enqueue("STORE",store);service.tick();
+        verify(market,times(2)).sellerPage(anyString(),eq(1));
+        assertThat(service.jobs()).extracting(CollectionService.Job::status).containsExactly("SUCCEEDED","SUCCEEDED");
         assertThat(count("watch_run")).isOne();
+        assertThat(count("watch_new_product_event")).isOne();
         verify(market,never()).detail(anyString(),anyBoolean());
         verify(market,never()).archive(anyString());
     }

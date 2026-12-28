@@ -1,3 +1,9 @@
+## ERP-175 上新监控已部署（2026-12-28，PJM）
+
+- 线上应用 `bd78e119f484612179fdd69c029336890bcfb525`，见[实际部署](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/actions/runs/52327355822/job/161839347782#step:6:1)及[发布证据](../08-project-management/STATUS_REPORT.md)。停写备份、健康、双入口及生产 Flyway 130→132 成功。出现异常先核对线上版本、迁移及备份，保留旧包，按实际库状态评估前向修复。
+- V131 将 STORE 来源改为 `oalur-us`，停用 WATCH_NOVELTY，取消两类旧 QUEUED、RUNNING、RETRY 任务并清除租约。保留 STORE 启停状态、自定义时间、间隔和已排 `next_at`，仅原未自定义默认计划在下一次续排时采用北京时间 08:00。V132 建立个人标记与款式任务表。用包内同版 SQL 在隔离 H2 MySQL 模式验证 82 项，包括暂停、自定义、历史、无关计划与在途任务；生产已核到脚本及成功顺序，不把演练行数当作生产逐行复查。
+- 上新仅用鸥鹭增量巡店。上线前管理员同步页显示已连接；上线后验收机锁屏，后台页会跳过状态读取，未取得新的连接回执，不能据默认“待连接”断定失效。复核时在前台读取鸥鹭同步页及上新监控状态；无需点巡店或换发令牌。开发机配对按环境、账号、会话、设备和时效隔离，不跨环境复用。以下为本地实现记录。
+
 ## ERP-175 上新监控与鸥鹭增量巡店（2026-12-28，本地）
 
 - 正式入口为 [WatchStoresView](../../frontend/src/views/WatchStoresView.vue) 与 [WatchDiscovery](../../frontend/src/components/WatchDiscovery.vue)。[useWatchScan](../../frontend/src/composables/useWatchScan.ts) 管理搜索、店铺、待看 / 已处理 / 全部、历史档案、逐款浏览和个人标记。店铺管理保留关注、暂停、恢复、计划和批量操作。卡片和快看共用受控图片组件。测试模式保留原模拟入口。

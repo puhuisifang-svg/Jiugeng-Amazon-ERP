@@ -1,7 +1,31 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test'
 
-test('watch scan groups before paging, previews decisions and reuses single and batch jobs',async({page},info)=>{
-  await page.setViewportSize({width:1440,height:900})
+// Verify the actual painted pair. A missing background can leave white text on the shell.
+async function expectReadable(control: Locator, background: string) {
+  await expect(control).toHaveCSS('background-color', background)
+  await expect.poll(() => control.evaluate(el => {
+    const { color, backgroundColor } = getComputedStyle(el)
+    function luminance(rgb: string) {
+      if (!rgb.startsWith('rgb(')) return NaN
+      const [r, g, b] = rgb.match(/\d+/g)!.map(value => {
+        const c = Number(value) / 255
+        return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
+      })
+      return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!
+    }
+    const a = luminance(color), b = luminance(backgroundColor)
+    return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
+  })).toBeGreaterThanOrEqual(4.5)
+}
+
+for (const [width, height, columns] of [[1440, 900, 5], [1280, 800, 5], [800, 600, 4], [360, 800, 2]] as const) {
+  test(`watch scan groups before paging, previews decisions and reuses single and batch jobs at ${width}x${height}`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height })
+    await checkWatchScan(page, info, columns)
+  })
+}
+
+async function checkWatchScan(page: Page, info: TestInfo, columns: number) {
   const user={id:'watch-inbox-test',loginName:'watch-inbox-test',displayName:'合成验收',role:'ADMIN',status:'ENABLED',mustChangePassword:false,capabilities:['watch.read','watch.write','watch.collect','selection.write','monitoring.write']}
   const stores=Array.from({length:25},(_,i)=>({id:'shop'+i,storeKey:'SELLER000'+i,storeName:['Northfield Studio','Lake House','Willow Home'][i]||'对标店铺 '+(i+1),status:i===3?'DISABLED':'ACTIVE',lastRunAt:'2026-12-26T00:05:00Z',version:0}))
   const records=Array.from({length:16},(_,i)=>({
@@ -92,11 +116,22 @@ test('watch scan groups before paging, previews decisions and reuses single and 
   await expect(cards.first().locator('img')).toBeVisible()
   await expect.poll(()=>cards.first().locator('img').evaluate(img=>(img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
   expect(await root.evaluate(el=>el.getBoundingClientRect().bottom<=innerHeight)).toBeTruthy()
-  expect(await cards.evaluateAll(rows=>rows.filter(r=>r.getBoundingClientRect().top===rows[0]!.getBoundingClientRect().top).length)).toBe(5)
+  expect(await cards.evaluateAll(rows=>rows.filter(r=>r.getBoundingClientRect().top===rows[0]!.getBoundingClientRect().top).length)).toBe(columns)
+  await expectReadable(button('逐款快看'), 'rgb(37, 91, 201)')
+  await expectReadable(button('AI 批量分析'), 'rgb(242, 239, 255)')
+  await expectReadable(root.locator('.tabs [aria-pressed=true]'), 'rgb(234, 241, 255)')
+  await expect(cards.first()).toHaveCSS('border-top-color', 'rgb(223, 230, 239)')
+  await expect(root.locator('.bar')).toHaveCSS('background-color', 'rgb(255, 255, 255)')
+  expect(await root.evaluate(el => el.querySelector('.bar')!.getBoundingClientRect().top - el.getBoundingClientRect().top)).toBeLessThanOrEqual(2)
+  expect(await root.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBeTruthy()
+  expect(await page.locator('#main-content').evaluate(el => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1)
   await page.screenshot({path:info.outputPath('gallery.png')})
   await cards.first().locator('.aiclick').click()
   const fly=root.getByRole('dialog',{name:'AI 快速分析'})
   await expect(fly.getByLabel('开发机配对码')).toBeVisible()
+  await expect(fly).toHaveCSS('background-color', 'rgb(255, 255, 255)')
+  await expect(fly.locator('.fly-head')).toHaveCSS('background-color', 'rgb(250, 249, 255)')
+  await expect(fly).toBeInViewport({ratio:0.99})
   await expect(fly.getByText('复制领取指令')).toHaveCount(0)
   paired=true
   await fly.getByText('刷新状态').click()
@@ -113,6 +148,9 @@ test('watch scan groups before paging, previews decisions and reuses single and 
   await expect(fly).not.toBeVisible()
   await button('AI 批量分析').click()
   for(let i=0;i<3;i++)await cards.nth(i).locator('.face').click()
+  await expectReadable(button('提交分析 2 款'), 'rgb(104, 67, 199)')
+  await expect(cards.first().locator('.selectbox')).toHaveCSS('background-color', 'rgb(104, 67, 199)')
+  await page.screenshot({path:info.outputPath('selection.png')})
   await button('提交分析 2 款').click()
   await expect(root.getByText('复用 1 份')).toBeVisible()
   await expect(root.getByText('复制领取指令')).toBeVisible()
@@ -130,6 +168,10 @@ test('watch scan groups before paging, previews decisions and reuses single and 
   await button('查看依据').first().click()
   await expect(root.getByText('先确认尺寸')).toBeVisible()
   await page.screenshot({path:info.outputPath('analysis.png')})
+  // Only the sheet should scroll. A clipped grid row used to hide the last results.
+  await root.locator('.sheet-ai').evaluate(el => { el.scrollTop = el.scrollHeight })
+  await expect(root.locator('.result-line').last().locator('.act-ai')).toBeInViewport({ratio:0.99})
+  await page.screenshot({path:info.outputPath('analysis-end.png')})
   await button('返回列表').click()
   expect(writes.filter(p=>!p.endsWith('/discovery/ai'))).toEqual([])
   await button('AI 分析记录').click()
@@ -143,12 +185,14 @@ test('watch scan groups before paging, previews decisions and reuses single and 
   await expect(dialog).not.toBeVisible()
   await root.locator('.ai-detail-closed').click()
   await expect(root.getByText('可尝试更换提手')).toBeVisible()
+  await expect(root.locator('.inline-analysis')).toHaveCSS('background-color', 'rgb(250, 249, 255)')
   await page.keyboard.press('ArrowRight')
   await expect(root.locator('.compact-id')).toContainText('B0TEST0001')
   await button('返回列表').click()
   await button('选择变体').click()
   await expect(root.locator('.swatch')).toHaveCount(2)
   await root.locator('.swatch').nth(1).click()
+  await expectReadable(root.locator('.swatch[aria-pressed=true]'), 'rgb(234, 241, 255)')
   await page.screenshot({path:info.outputPath('detail.png')})
   await button('加入候选池').click()
   await expect(root.getByText(/已在候选池中/)).toBeVisible()
@@ -161,6 +205,8 @@ test('watch scan groups before paging, previews decisions and reuses single and 
   await expect(cards).toHaveCount(10)
   await button('店铺管理').click()
   await expect(root.getByText('关注店铺',{exact:true})).toBeVisible()
+  await expectReadable(button('关注店铺'), 'rgb(37, 91, 201)')
+  await page.screenshot({path:info.outputPath('stores.png')})
   await button('返回上新监控').click()
   await page.setViewportSize({width:710,height:845})
   await expect(root.getByLabel('选择店铺')).toBeVisible()
@@ -176,4 +222,4 @@ test('watch scan groups before paging, previews decisions and reuses single and 
   await expect(cards).toHaveCount(10)
   await expect(button('AI 批量分析')).toBeEnabled()
   expect(errors).toEqual([])
-})
+}

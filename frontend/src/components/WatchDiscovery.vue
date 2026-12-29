@@ -120,11 +120,11 @@ onMounted(()=>{document.addEventListener('keydown',navKey);window.addEventListen
 onBeforeUnmount(()=>{observer?.disconnect();document.removeEventListener('keydown',navKey);window.removeEventListener('resize',positionFly)})
 </script>
 <template>
-  <div id="jg-scan-ai">
-    <header class="navy stuck">
-      <span class="logo"><Icon name="stack" />九更 ERP</span><span class="slash" /><h1>上新监控</h1>
-      <span class="market">美国站 · {{ stores.length }} 家店铺</span>
-    </header>
+  <div
+    id="jg-scan-ai"
+    role="region"
+    aria-label="上新监控"
+  >
     <div
       v-if="notice||failure||ai.error"
       class="banner between stuck"

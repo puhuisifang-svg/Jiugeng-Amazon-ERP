@@ -71,7 +71,7 @@
 .jg-vault .tile[aria-pressed=true] .tn{color:var(--action);font-weight:610;background:var(--over)}
 .jg-vault .tile .art{height:clamp(65px,8cqw,90px);background:var(--pict);flex:1 0 auto}
 .jg-vault .tile .art.white{background:var(--white)}
-.jg-vault .tile .art.pack{background:light-dark(#f9f3ea,#f1e3ce)}
+.jg-vault .tile .art.pack{background:#f9f3ea}
 .jg-vault .tile .art svg{position:absolute;inset:0}
 .jg-vault .tn{display:flex;align-items:center;gap:5px;padding:5px 8px;font-size:11.5px;text-align:left;width:100%;min-height:28px;justify-content:space-between}
 .jg-vault .tick{position:absolute;top:6px;right:6px;border-radius:50%;background:var(--solid);color:var(--white);width:17px;height:17px;display:grid;place-items:center}
@@ -148,7 +148,7 @@
 .jg-vault .timeline .event{position:relative;padding-bottom:18px}
 .jg-vault .event:before{content:"";width:8px;height:8px;background:var(--action);border:2px solid var(--paper);position:absolute;top:5px;left:-21.5px;border-radius:50%}
 .jg-vault .event small{margin-bottom:3px}
-.jg-vault .error{color:light-dark(#ac312d,#ff9c94);padding:9px 15px}
+.jg-vault .error{color:#ac312d;padding:9px 15px}
 .jg-vault [hidden]{display:none!important}
 .jg-vault a{text-decoration:none}
 .jg-vault .link:hover,.jg-vault summary,.jg-vault label.check{cursor:pointer}

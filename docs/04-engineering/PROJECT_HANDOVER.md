@@ -1,3 +1,8 @@
+## ERP-176 上新监控生产构建样式排查（2026-12-29）
+
+- [上新监控](../../frontend/src/components/WatchDiscovery.vue) 复用应用导航和面包屑。列表、逐款详情和 AI 面板的配色及滚动在 [watchInbox.css](../../frontend/src/styles/watchInbox.css) 中维护。外层由 WatchStoresView 的 scan-active 限定，批量结果按内容高度排列，由整个分析面板滚动。
+- 遇到开发版正常、生产包背景透明时，在 frontend 运行 `pnpm build` 后执行 `pnpm exec playwright test watch-inbox`。该[浏览器用例](../../frontend/e2e/watch-inbox.smoke.ts)通过 Vite preview 加载 dist，使用合成接口。对照实际计算的前景色、背景色及边框，检查 `light-dark()` 构建转换后所在元素是否继承了同一作用域的配色定义。列表、单款、批量、最后一款、详情与店铺管理截图应打开核对。
+
 ## ERP-175 上新监控已部署（2026-12-28，PJM）
 
 - 线上应用 `bd78e119f484612179fdd69c029336890bcfb525`，见[实际部署](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/actions/runs/52327355822/job/161839347782#step:6:1)及[发布证据](../08-project-management/STATUS_REPORT.md)。停写备份、健康、双入口及生产 Flyway 130→132 成功。出现异常先核对线上版本、迁移及备份，保留旧包，按实际库状态评估前向修复。

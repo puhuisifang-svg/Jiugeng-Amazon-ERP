@@ -1,3 +1,8 @@
+## ERP-176 上新监控生产样式已部署（2026-12-29，PJM）
+
+- [实际部署](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/actions/runs/52461644898/job/162293872118#step:6:1) 的应用版本为 `f925fc7aa708f10013c371209f8ae20636409e09`，双入口版本、每入口 40 项页面及静态资源、备份、健康和原 132 项迁移均通过，详见[发布回执](../08-project-management/STATUS_REPORT.md)。归档提交不代表新的应用版本。
+- 排查配色时先对照 `/version.json`、页面加载的 WatchStoresView JS/CSS 与同一次 Production 包的文件摘要，再用隔离接口检查计算样式、品牌栏是否重复、主内容外层是否溢出及第十款结果展开后的操作可见性。临时验证须覆盖 `/watch/stores` 和 `/index.html` 两个静态入口，不用付费巡店或真实 AI 提交验证展示问题。
+
 ## ERP-176 上新监控生产构建样式排查（2026-12-29）
 
 - [上新监控](../../frontend/src/components/WatchDiscovery.vue) 复用应用导航和面包屑。列表、逐款详情和 AI 面板的配色及滚动在 [watchInbox.css](../../frontend/src/styles/watchInbox.css) 中维护。外层由 WatchStoresView 的 scan-active 限定，批量结果按内容高度排列，由整个分析面板滚动。

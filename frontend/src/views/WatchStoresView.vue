@@ -228,7 +228,10 @@ onBeforeUnmount(() => {
 })
 </script>
 <template>
-  <section class="page-stack monitor-workbench watch-desk">
+  <section
+    class="page-stack monitor-workbench watch-desk"
+    :class="{ 'scan-active': formal && initialized && !managing }"
+  >
     <SyntheticNotice v-if="!formal" />
     <p
       v-if="formal&&!initialized"

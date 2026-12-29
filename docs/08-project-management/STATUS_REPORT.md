@@ -1,3 +1,10 @@
+## ERP-176 上新监控生产样式修复与发布前验证（2026-12-29，Codex）
+
+- 用户要求生产构建 UI 确认后部署线上。PJM 分配 `fix/ERP-176-production-ui-styles`，基线 `1f6c4b23e4fa61d31cd3c9bac2a75d38cdc41534`。交接时 8 个文件未提交。移除重复品牌栏，保留全局导航、店铺数和管理入口。上新监控改用明确浅色值，修正外层多余滚动与窄屏批量分析结果被裁切。产品资料包装图背景与错误文字两处同类隐患已处理。无后端、数据、采集、AI 任务或权限改动。见[排查指南](../04-engineering/PROJECT_HANDOVER.md)和[界面规范](../ui/UI_STANDARD.md)。
+- 下述前端命令在 frontend 执行，`d="$(cd ../.local/erp176-release.Ac5UCj && pwd)"`。旧 dist 执行 `pnpm exec playwright test watch-inbox --grep 1280x800 --output="$d/before"` 复现主按钮透明。最终 `pnpm quality` 通过 ESLint、219 文件 1283 项测试、类型检查与构建。PDF 现有分块超过 500 kB 的提示仍在。`pnpm exec playwright test --output="$d/final"` 通过 33/33 项。Vite preview 加载生产构建，核对 1440×900、1280×800、800×600、360×800 的浏览、快看、AI 快速与批量分析、店铺管理。新增[浏览器回归](../../frontend/e2e/watch-inbox.smoke.ts)检查颜色、对比度、滚动及末项可见性，并查看生产包截图。
+- 本地专项 `pnpm exec playwright test -c "$d/probe.config.mjs" --output="$d/ten"` 生产包满页选择 10 款、滚到底部、展开末款并检查下一步，4/4 通过。`pnpm exec playwright test --config "$d/local.config.mjs" --grep 1280x800` 验证本地开发服务，1/1 通过。浏览器使用合成接口，无真实巡店或生产写入。根目录执行 `node .local/erp176-release.Ac5UCj/palette.mjs` 扫描 81 个构建 CSS 文件，仅新品开发保留配色转换且具备作用域定义。浅色及深色系统偏好各 9 项样式核对通过。
+- 根目录执行 `git diff --check`、`git diff --cached --quiet`、`git status --short -uall` 和 `python3 -B .local/erp176-release.Ac5UCj/check.py` 核对范围、链接、构建与文件摘要。无无关文件及暂存项。提交、合并、生产发布及线上验证由 PJM 接管，此处仅记录本地验证。
+
 ## ERP-175 上新监控已部署（2026-12-28，PJM）
 
 - [PR #71](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/pull/71) 已合入 main，线上应用为 `bd78e119f484612179fdd69c029336890bcfb525`。交接前清单 SHA-256 为 `225b09cdb4c9441d49b58f8fd7d88b27d78590ab132593d2ecc7b7d1a85d9c86`；仓库根目录执行 `shasum -a 256 -c .local/erp175-release.jGpc15/manifest.sha256` 并核对暂存对象，52 项全部匹配（32 改、20 新）。首次提交 `ed6ea5c8ea31c8228d7ee89e459ff853e0da9cd0`，未提交本地运行包、配置或配对。

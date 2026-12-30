@@ -1,11 +1,16 @@
-## ERP-178 选品 · 关键词研究（2026-12-30，同轮追加，本地待验收）
+## ERP-178 选品两页已部署（2026-12-30，PJM）
+
+- [PR #77](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/pull/77) 对应应用 `4d4391af705f3d2813f915b841afc38184e0e066`。[实际 Deploy](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/actions/runs/52697892802/job/163091852515#step:6:1)、备份、健康、132 项迁移和主备入口版本核验通过；见[发布回执](../08-project-management/STATUS_REPORT.md)。本次只有前端、测试和文档变更，后续纯文档归档不替换应用。
+- 排查时先核对版本及 MarketResearchView 的 CSS、JS。两页首次进入或恢复记录只读本地数据；外部查词需写权限及明确确认。发布包及主站静态资源已用合成接口验证，不将回归结果视作真实计费或设备执行凭证。
+
+## ERP-178 选品 · 关键词研究（2026-12-30，同轮追加）
 
 - `/selection/keywords` 由 [MarketResearchView](../../frontend/src/views/MarketResearchView.vue) 保留最近一次选词页面。从关键词跳到搜产品或机会分析后，通过「返回关键词研究」恢复原词表、筛选、展开行和勾选。另带 ASIN 或词的新链接按传入条件打开。
 - [竞品对照选词](../../frontend/src/components/oalur/KeywordResearch.vue) 提供竞品反查、拓展相关词、精准查词、词频与流量。首次进入优先使用传入条件，无指定条件则从数据池近期反查提取至多三款，仅读本地。无历史反查时使用[竞品选择器](../../frontend/src/components/oalur/KeywordPicker.vue)输入或选择 1–6 款。最近查询的多款组合仅留在当前页面内存中。周期按美国站上月或上一个周六初始化，可选历史周期。
 - [共享查询逻辑](../../frontend/src/components/oalur/useMarketWords.ts) 保留各 ASIN 的独立响应及失败信息。[对照词表](../../frontend/src/components/oalur/KeywordResults.vue) 和[筛选排序逻辑](../../frontend/src/components/oalur/useKeywordTable.ts) 按同词首个命中商品展示搜索量、日均和 CPC，分款显示自然位及广告位。有款缺少可比数据时暂停共同、部分共有和单款分类。数据说明可查看每款来源与时间。[按需确认](../../frontend/src/components/oalur/KeywordConfirm.vue) 先查本地，写权限用户确认后才发起按需请求。沿用原接口和费用策略。
 - [样式](../../frontend/src/styles/keywordResearch.css) 使用共享密度变量、单选控件和日期选择器，自选月份保留原生 month 控件。桌面固定表头，窄屏排名并入词下方。参见[组件测试](../../frontend/src/components/oalur/KeywordResearch.test.ts)、[浏览器场景](../../frontend/e2e/keyword-research.smoke.ts)和[本地验证记录](../08-project-management/STATUS_REPORT.md)。
 
-## ERP-178 选品 · 机会分析（2026-12-30，本地待验收）
+## ERP-178 选品 · 机会分析（2026-12-30）
 
 - 路由 `/selection/opportunity` 通过 [MarketResearchView](../../frontend/src/views/MarketResearchView.vue) 与 [MarketWords](../../frontend/src/components/oalur/MarketWords.vue) 进入[逐词研判](../../frontend/src/components/oalur/OpportunityReview.vue)。[共享查询逻辑](../../frontend/src/components/oalur/useMarketWords.ts) 负责精准查词、相关词、分页、收藏和快照。机会分析无指定条件时优先展示收藏，其次尝试本地最近关键词组，无结果则进入输入区。进入页面和恢复记录均只查本地，按需查询经预估和确认后才提交。
 - [当前词详情](../../frontend/src/components/oalur/OpportunityDetail.vue) 按查询类型、反查商品、词与周期暂存本次分析上下文。点击“鸥鹭数据”查看来源与原始回执，“指标与试算”查看判断依据。[参考商品](../../frontend/src/components/oalur/OpportunityReference.vue) 从本地商品库按 ASIN 或标题查找，低匹配度需核对。[试算](../../frontend/src/components/oalur/MarketTrial.vue) 区分仅用于本次与按 ASIN 保存。AI 沿用 [CodexTasks](../../frontend/src/components/development/CodexTasks.vue)，核对有效查询组、版本与证据后逐项保存个人建议。资料变化时标记历史建议。

@@ -93,7 +93,7 @@ class CollectionServiceTest {
             json.createObjectNode().put("asin","B0AUTO0001").put("title","Update"),
             json.createObjectNode().put("asin","B0AUTO0002").put("listedAt",day.toString()).put("sales30",21).put("parent","B0PARENT01"),
             json.createObjectNode().put("asin","B0AUTO0003").put("listedAt",day.minusDays(30).toString()));
-        when(market.sellerPage(anyString(),eq(1))).thenReturn(new OalurStorefront.SellerPage(time,rows,3,3,""));
+        when(market.sellerPage(anyString(),eq(1))).thenReturn(new OalurStorefront.SellerPage(time,rows,3,3,0,0,""));
         service.enqueue("STORE",store);service.tick();
         assertThat(service.jobs().getFirst().status()).isEqualTo("SUCCEEDED");
         assertThat(count("watch_presence")).isEqualTo(3);
@@ -114,7 +114,7 @@ class CollectionServiceTest {
         assertThat(service.jobs()).isEmpty();
         assertThat(service.schedules().getFirst().sourceStatus()).isEqualTo("WAITING_SOURCE");
         when(market.ready()).thenReturn(true);
-        when(market.sellerPage(anyString(),eq(1))).thenReturn(new OalurStorefront.SellerPage(null,List.of(),0,0,"本次无数据"));
+        when(market.sellerPage(anyString(),eq(1))).thenReturn(new OalurStorefront.SellerPage(null,List.of(),0,0,0,0,"本次无数据"));
         service.tick();
         assertThat(service.jobs().getFirst().status()).isEqualTo("FAILED");
         assertThat(count("watch_auto_baseline")).isZero();
@@ -124,12 +124,78 @@ class CollectionServiceTest {
         jdbc.update("INSERT INTO watch_presence(store_id,provider,asin,title,first_at,last_at,last_run_id) VALUES(?,'legacy','B0AUTO0001','Archive',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,'test')",store);
         when(market.sellerPage(anyString(),anyInt())).thenAnswer(call->{
             int page=call.getArgument(1);
-            return new OalurStorefront.SellerPage(Instant.now(),List.of(json.createObjectNode().put("asin","B0PAGE000"+page)),1,10,"");
+            return new OalurStorefront.SellerPage(Instant.now(),List.of(json.createObjectNode().put("asin","B0PAGE000"+page)),1,10,0,0,"");
         });
         service.enqueue("STORE",store);service.tick();
         assertThat(service.jobs().getFirst().status()).isEqualTo("PARTIAL");
         verify(market,times(3)).sellerPage(anyString(),anyInt());
         assertThat(count("watch_presence")).isEqualTo(4);
+    }
+    private void enableExistingShop(){
+        adapter.authorized=false;
+        when(market.ready()).thenReturn(true);
+        jdbc.update("INSERT INTO watch_presence(store_id,provider,asin,title,first_at,last_at,last_run_id) VALUES(?,'legacy','B0AUTO0001','Archive',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,'test')",store);
+    }
+    private OalurStorefront.SellerPage sellerRows(int start,int size,int total){
+        var rows=java.util.stream.IntStream.range(start,start+size)
+            .<com.fasterxml.jackson.databind.JsonNode>mapToObj(i->json.createObjectNode().put("asin","B0P"+(1000000+i))).toList();
+        return new OalurStorefront.SellerPage(Instant.now(),rows,size,total,0,0,"");
+    }
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(ints={100,132,200,216,300})
+    void finalSellerPageStopsAtActualTotalWithoutFalseWarningOrPaidExtraPage(int total){
+        enableExistingShop();
+        when(market.sellerPage(anyString(),anyInt())).thenAnswer(call->{
+            int offset=((int)call.getArgument(1)-1)*100;
+            return sellerRows(offset,Math.min(100,total-offset),total);
+        });
+        service.enqueue("STORE",store);service.tick();
+        assertThat(service.jobs().getFirst().status()).isEqualTo("SUCCEEDED");
+        verify(market,times((total+99)/100)).sellerPage(anyString(),anyInt());
+        assertThat(count("watch_presence")).isEqualTo(total+1);
+        assertThat(count("watch_new_product_event")).isEqualTo(total);
+    }
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans={false,true})
+    void pagesWithFewOrNoVerifiedRowsDoNotHideSubsequentDiscoveries(boolean repeatedMatch)throws Exception{
+        enableExistingShop();
+        var now=Instant.now();
+        var one=List.<com.fasterxml.jackson.databind.JsonNode>of(json.createObjectNode().put("asin","B0AUTO0001"));
+        when(market.sellerPage(anyString(),eq(1))).thenReturn(
+            new OalurStorefront.SellerPage(now,repeatedMatch?one:List.of(),100,201,repeatedMatch?98:99,1,""));
+        when(market.sellerPage(anyString(),eq(2))).thenReturn(
+            new OalurStorefront.SellerPage(now,one,100,201,98,0,""));
+        when(market.sellerPage(anyString(),eq(3))).thenReturn(sellerRows(1,1,201));
+        service.enqueue("STORE",store);service.tick();
+        assertThat(service.jobs().getFirst().status()).isEqualTo("PARTIAL");
+        assertThat(count("watch_new_product_event")).isOne();
+        var result=json.readTree(jdbc.queryForObject("SELECT coverage_json FROM watch_run WHERE store_id=?",String.class,store));
+        assertThat(result.path("received").asInt()).isEqualTo(201);
+        assertThat(result.path("unverified").asInt()).isEqualTo(repeatedMatch?196:197);
+        assertThat(result.path("duplicates").asInt()).isEqualTo(repeatedMatch?2:1);
+        assertThat(result.path("discarded").asInt()).isOne();
+        assertThat(result.path("known").asInt()).isOne();
+        assertThat(result.path("unknownDate").asInt()).isOne();
+    }
+    @Test void fiveKnownAtTheEndOfACompletePageStillSaveTheNextQuery(){
+        enableExistingShop();
+        var first=sellerRows(0,100,180);
+        for(var product:first.products().subList(95,100))
+            jdbc.update("INSERT INTO watch_presence(store_id,provider,asin,title,first_at,last_at,last_run_id) VALUES(?,'legacy',?,'Archive',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,'test')",store,product.path("asin").asText());
+        when(market.sellerPage(anyString(),eq(1))).thenReturn(first);
+        service.enqueue("STORE",store);service.tick();
+        assertThat(service.jobs().getFirst().status()).isEqualTo("SUCCEEDED");
+        verify(market,times(1)).sellerPage(anyString(),anyInt());
+        assertThat(count("watch_new_product_event")).isEqualTo(95);
+    }
+    @Test void repeatedPageIsIncompleteEvenWhenItFillsTheRemainingCount(){
+        enableExistingShop();
+        when(market.sellerPage(anyString(),anyInt())).thenReturn(sellerRows(0,100,200));
+        service.enqueue("STORE",store);service.tick();
+        assertThat(service.jobs().getFirst().status()).isEqualTo("PARTIAL");
+        assertThat(service.jobs().getFirst().reason()).contains("多页内容重复").doesNotContain("未核实店铺归属");
+        verify(market,times(2)).sellerPage(anyString(),anyInt());
+        assertThat(count("watch_new_product_event")).isEqualTo(100);
     }
     @Test void apifyRunReservationSurvivesRetryAndLimitsDailyExposure() {
         jdbc.update("DELETE FROM collection_external_run");

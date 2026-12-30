@@ -139,6 +139,12 @@ class MarketGateway {
         // Never turn malformed or truncated rows into per-word no-data records.
         if(q.exact())require(rows.size()==list.size()&&data.path("total").asInt()<=rows.size());
         require(!rows.isEmpty());
+        if("SEARCH".equals(k)&&p.has("seller_id")){
+            // Advance the seller cursor by source rows, before normalization or ASIN de-duplication.
+            // The generic UI total below falls back to the page length when no total was supplied.
+            out.put("sourceRows",list.size());
+            if(data.path("total").asInt()>0)out.put("sourceTotal",data.path("total").asInt());
+        }
         out.put("total",Math.max(rows.size(),data.path("total").asInt()));
         return out;
     }

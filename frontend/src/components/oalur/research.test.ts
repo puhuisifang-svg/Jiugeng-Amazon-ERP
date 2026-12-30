@@ -63,7 +63,11 @@ describe('market contributions and evidence',()=>{
    const page=mount(MarketWords,{props:{opportunity},global:{plugins:[router]}})
    await flushPromises()
    const kind=opportunity?'EXACT_MONTH':'EXACT_WEEK'
-   await page.get('select[aria-label="研究方式"]').setValue(kind)
+   if(opportunity)await page.get('select[aria-label="研究方式"]').setValue(kind)
+   else{
+    await page.findAll('button').find(b=>b.text()==='精准查词')!.trigger('click')
+    await page.findAll('button').find(b=>b.text()==='按周')!.trigger('click')
+   }
    const input=page.get('textarea[aria-label="批量精准查词"]')
    const words=Array.from({length:101},(_,i)=>'test word '+i)
    await input.setValue('TEST  WORD 0，\t'+words.join('\n'))
@@ -78,9 +82,9 @@ describe('market contributions and evidence',()=>{
    expect(page.text()).toContain('请拆分查询')
    expect(q).not.toHaveBeenCalled()
    if(!opportunity){
-    await page.get('select[aria-label="研究方式"]').setValue('REVERSE')
-    await page.get('input.word-input').setValue('B0DEMO0100')
-    await local.trigger('click');await flushPromises()
+    await page.findAll('button').find(b=>b.text()==='竞品反查')!.trigger('click')
+    await page.get('textarea[aria-label="输入 ASIN"]').setValue('B0DEMO0100')
+    await page.findAll('button').find(b=>b.text()==='仅查本地')!.trigger('click');await flushPromises()
     expect(q).toHaveBeenLastCalledWith(expect.objectContaining({kind:'REVERSE',term:'',asin:'B0DEMO0100'}),true)
    }
    page.unmount()
@@ -147,6 +151,7 @@ describe('market contributions and evidence',()=>{
   ]}})
   const w=mount(MarketWords,{props:{opportunity:false},global:{plugins:[router]}})
   await flushPromises()
+  await w.findAll('button').find(b=>b.text()==='最近查询')!.trigger('click')
   await w.get('.og-recent').trigger('click')
   await flushPromises()
   expect(q).toHaveBeenLastCalledWith(expect.objectContaining({kind:'DISTRIBUTION',asin:p.asin}),true)

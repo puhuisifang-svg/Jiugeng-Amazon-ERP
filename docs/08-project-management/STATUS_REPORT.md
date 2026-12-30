@@ -1,3 +1,10 @@
+## ERP-177 上新巡店分页与覆盖统计已上线（2026-12-30，PJM）
+
+- [PR #75](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/pull/75) 受保护合入 main，线上应用 `d59b04abbb8aab4c8b2e9ffc2e15f1e2df85a861` 与候选 `a457a677ad670324fcf1e8519bfc552748bb328a` 的 Git 树相同。执行 `shasum -a 256 -c .local/erp177-preflight.RzzQRX/manifest.sha256`，工作树、暂存和提交对象均 8/8 匹配，清单 SHA-256 `5b66f014b5b137666ad9e5b320487ff7fc06857852261469cf3c848ba68194fe`。[候选预检](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/actions/runs/52675311202)、[PR 五项检查](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/actions/runs/52675323239)、[main CI](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/actions/runs/52676013466) 均通过。
+- [Production 52676013503](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/actions/runs/52676013503) 首次成功，北京时间 12:04:43–12:12:02，共 439 秒。[实际 Deploy 第 6 步](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/actions/runs/52676013503/job/163020495482#step:6:1) 12:09:50–12:11:57，共 127 秒（非停机时长）。上传 83,813,119 字节，80 块、1 次状态查询、0 次重试，传输 74.590 秒，激活已确认。用 `gh run download` 取回本次原包，核实来源、attempt 1、SHA-256 `d1495e6dffbd63647a5bdd8bc101aea2d79eba950c03c8b2c545a3d9d15e0a3a`；`python3 -B scripts/production/release.py unpack` 校验 434 个文件。JAR 应用类和资源与本地 r2 一致，较 ERP-176 正式包仅预期的 5 个 class 变化，132 份迁移摘要不变。
+- 接收端日志确认停写备份完成、部署版本核验成功。构建前、上传前和上线后回执均为 `ok:true`、`issues:[]`，11 项检查通过，包括数据库及开发文件备份、服务健康、前后端版本和 Flyway 132 项迁移集合。主备入口独立无缓存 GET `/version.json` 均 HTTP 200 且 revision 等于应用 SHA；两端各另核对 `/watch/stores`、`/index.html` 和 WatchStoresView 的 JS、CSS，均与包内摘要一致。[独立结果报告](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/actions/runs/52676995237) 为 `verified`，短信 `accepted` 仅表示供应商受理。核验材料保留在忽略目录 `.local/erp177-pjm.Pg7VS2/`。
+- 本次未额外发起收费巡店、修改北京时间每日 08:00 排期或改写历史。新统计只适用于后续运行；每店最多三页，保留历史停止条件。发布核验不等于真实巡店业务验收，不能据此推断全店覆盖。
+
 ## ERP-177 上新监控巡店修复发布前验证（2026-12-30，Codex）
 
 - 用户明确要求部署线上。任务分支 `fix/ERP-177-oalur-store-run-audit`，基线 `a89ce12272af40c2964971faf7fb9258e021b1bb`。核对 HEAD、origin/main 和 `git ls-remote --exit-code origin refs/heads/main` 一致。交接范围为 4 个后端源码、2 个测试及 2 份文档，均未提交。仅调整鸥鹭巡店分页与统计，不修改排期、历史任务、前端和数据库结构。

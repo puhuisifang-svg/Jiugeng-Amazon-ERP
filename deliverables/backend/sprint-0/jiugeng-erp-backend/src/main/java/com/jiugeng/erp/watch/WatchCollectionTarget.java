@@ -56,7 +56,7 @@ class WatchCollectionTarget implements CollectionTarget {
         var day=o.observedAt().atZone(ZoneId.of("America/Los_Angeles")).toLocalDate();
         repository.insertRun(job,target.id(),job,job,"SUCCEEDED",count,count,pages,true,job,
             "COMPLETE","PROMOTED","OALUR_INCREMENT",o.observedAt(),"SYSTEM");
-        int events=0,added=0;
+        int events=0,added=0,unknown=0;
         var seen=new HashSet<String>();
         for(var item:products){
             String asin=item.path("asin").asText("");
@@ -70,6 +70,7 @@ class WatchCollectionTarget implements CollectionTarget {
             String title=WatchSupplement.title(asin,item.path("title").asText(""));
             insert(target.id(),job,asin,title,item,o.observedAt(),type,listed);
             added++;
+            if("UNKNOWN".equals(type))unknown++;
             if("RECENT".equals(type)||"UNKNOWN".equals(type)){
                 String eventId=UUID.randomUUID().toString();
                 String key=UUID.nameUUIDFromBytes((target.id()+":"+asin).getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
@@ -84,7 +85,11 @@ class WatchCollectionTarget implements CollectionTarget {
         }
         var coverage=mapper.createObjectNode().put("inventoryComplete",false).put("pageCount",pages)
             .put("itemCount",count).put("added",added).put("opportunities",events)
+            .put("known",count-added).put("recent",events-unknown).put("unknownDate",unknown)
+            .put("backfill",seed?0:added-events).put("baseline",seed?added:0)
             .put("coverage","OALUR_BUY_BOX_WINDOW").put("warning",o.fields().path("warning").asText(""));
+        for(String key:List.of("received","unverified","discarded","duplicates"))
+            if(o.fields().has(key))coverage.set(key,o.fields().get(key));
         jdbc.sql("UPDATE watch_run SET adapter_name=:provider,coverage_json=:coverage WHERE id=:id")
             .param("coverage",coverage.toString()).param("provider",provider).param("id",job).update();
         jdbc.sql(last.isEmpty()?"INSERT INTO watch_auto_baseline(store_id,provider,observed_at) VALUES(:id,:source,:at)"

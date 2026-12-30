@@ -30,7 +30,8 @@ public class OalurStorefront {
     public Window seller(String id){return seller(id,false);}
     public Window cachedSeller(String id){return seller(id,true);}
     public boolean ready(){return sync.watchReady();}
-    public record SellerPage(Instant at,List<JsonNode> products,int received,int total,String note) {}
+    public record SellerPage(Instant at,List<JsonNode> products,int received,int total,
+                             int unverified,int discarded,String note) {}
     private Window seller(String id,boolean local){
         var result=page(id,1,local);
         return new Window(result.at(),result.products(),result.note());
@@ -45,15 +46,23 @@ public class OalurStorefront {
             .put("sort","generateDate").put("page",number),json);
         var result=local?pool.load(q,OalurPool.Mode.LOCAL,"WATCH",sync::marketAccess):load(q);
         if(!Set.of("UPDATED","HIT").contains(result.state())||result.data()==null)
-            return new SellerPage(null,List.of(),0,0,result.note().isBlank()?"暂无店铺资料":result.note());
+            return new SellerPage(null,List.of(),0,0,0,0,result.note().isBlank()?"暂无店铺资料":result.note());
         var matches=new LinkedHashMap<String,JsonNode>();
-        for(var row:result.data().path("rows")){
+        var data=result.data();
+        var rows=data.path("rows");
+        int received=data.path("sourceRows").asInt(rows.size());
+        // Older cached searches cannot distinguish "exactly one page" from a missing total.
+        int total=data.has("sourceRows")?data.path("sourceTotal").asInt():data.path("total").asInt();
+        if(!data.has("sourceRows")&&total==rows.size())total=0;
+        int unverified=0;
+        for(var row:rows){
             String asin=row.path("asin").asText("");
             if(asin.matches("[A-Z0-9]{10}")&&"US".equals(row.path("site").asText())&&id.equals(row.path("buyBoxSellerId").asText(""))
                 &&matches.size()<100)matches.putIfAbsent(asin,row);
+            else unverified++;
         }
         return new SellerPage(Instant.parse(result.observedAt()),List.copyOf(matches.values()),
-            result.data().path("rows").size(),result.data().path("total").asInt(),
+            received,total,unverified,Math.max(0,received-rows.size()),
             matches.isEmpty()?"没有可核实购物车卖家归属的商品":"");
     }
     public List<String> imageAsins(String url){

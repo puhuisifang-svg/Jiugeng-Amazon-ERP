@@ -1,3 +1,9 @@
+## ERP-177 上新巡店分页与核查（2026-12-29，本地）
+
+- 生产巡店计划单独生效。关注店铺改为每日北京时间 08:00。检查时同时核对 `local_time`、`time_zone`、`interval_days` 和实际的 `next_at`。手动巡店保留未来的已排时间。V131 保留升级时已有排期，不能仅从新默认时间推断下次触发时间。
+- [WatchSupplement](../../deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/java/com/jiugeng/erp/watch/WatchSupplement.java) 在有明确总数时按各页累计返回条数判断末页。没有可靠总数时，按满页与否继续判断。达到已知商品停止条件需页末连续五项在本店档案中，遇到归属未核实或重复行时保守处理。老店的稀疏匹配页可继续查询已有证据表明存在的后页，新店仍先建立首页基线，每店最多三页。空查询、整页重复和真实达到上限需与完整末页区分。
+- [WatchCollectionTarget](../../deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/java/com/jiugeng/erp/watch/WatchCollectionTarget.java) 新写入的 `watch_run.coverage_json` 增加 received、discarded、unverified、duplicates、known、baseline、recent、unknownDate、backfill。按店铺汇总，不能和跨店去重后的款式数直接相减。旧缓存没有原响应条数时以规范化行数计算。对账需同时核实任务原因、鸥鹭上新监控搜索分项和 ERP 估算额度差额。单次巡店不能证明未读取的页面没有新增。生产发布状态见[状态记录](../08-project-management/STATUS_REPORT.md)。
+
 ## ERP-176 上新监控生产样式已部署（2026-12-29，PJM）
 
 - [实际部署](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/actions/runs/52461644898/job/162293872118#step:6:1) 的应用版本为 `f925fc7aa708f10013c371209f8ae20636409e09`，双入口版本、每入口 40 项页面及静态资源、备份、健康和原 132 项迁移均通过，详见[发布回执](../08-project-management/STATUS_REPORT.md)。归档提交不代表新的应用版本。

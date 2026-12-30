@@ -1,3 +1,18 @@
+## ERP-177 上新监控巡店修复发布前验证（2026-12-30，Codex）
+
+- 用户明确要求部署线上。任务分支 `fix/ERP-177-oalur-store-run-audit`，基线 `a89ce12272af40c2964971faf7fb9258e021b1bb`。核对 HEAD、origin/main 和 `git ls-remote --exit-code origin refs/heads/main` 一致。交接范围为 4 个后端源码、2 个测试及 2 份文档，均未提交。仅调整鸥鹭巡店分页与统计，不修改排期、历史任务、前端和数据库结构。
+- 在后端工程使用 Java 21 执行 `./mvnw clean verify` 成功，95 个测试套件共 673 项，672 项通过，0 失败，0 错误，1 项外部 OSS 连接探测按环境条件跳过。未发起额外的真实巡店。
+- 根目录执行 `git diff --check`、`git diff --cached --quiet`、`git status --short -uall`、`python3 -B .local/erp177-preflight.RzzQRX/check.py` 及 `shasum -a 256 -c .local/erp177-preflight.RzzQRX/manifest.sha256` 核对。无无关文件或暂存内容。全量验证包与本地 ERP-177 r2 包内的应用类及资源一致，较此前 ERP-175 包仅 5 个 class 变化，132 份迁移资源一致。上限仍为每店三页，历史提示保持原记录。提交、合并、生产部署及线上版本验证由 PJM 接管。
+
+## ERP-177 上新巡店排期与分页核对（2026-12-29，Codex）
+
+- PJM 分配独占时段，分支 `fix/ERP-177-oalur-store-run-audit`，基线 `a89ce12272af40c2964971faf7fb9258e021b1bb`。按用户指令在生产已登录界面重排现有监控店铺，再逐页对所选店铺各发起一次巡店。原计划保留已排时间的行为见 V131。保存前核对计划启用状态和原始频率。同值保存受限，先写入未来的两天间隔，再立即保存每天 08:00。手动巡店后逐店回读，均为次日北京时间 08:00。未改生产应用或直接操作数据库。
+- 逐店核对批量更新回执、任务状态、前后商品档案、今日事件与待看列表。核对鸥鹭额度设置及上新监控搜索用量差值。使用搜产品的同条件缓存核验各已查页，无额外外部查询。末页误报已复现。部分店铺达到历史停止条件，未查询后续页面，无法据此确认全部在售商品覆盖率。具体业务数值仅向用户反馈。
+- 本地修复 [鸥鹭卖家页](../../deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/java/com/jiugeng/erp/oalur/OalurStorefront.java) 和 [巡店翻页](../../deliverables/backend/sprint-0/jiugeng-erp-backend/src/main/java/com/jiugeng/erp/watch/WatchSupplement.java)，将去重、归属校验和停页判断分开。查询结果的原始条数和上游总数由 MarketGateway 标明。WatchCollectionTarget 在现有覆盖记录中补充按阶段的统计。没有数据库迁移。见[巡店排查](../04-engineering/PROJECT_HANDOVER.md)。
+- 在后端工程使用 Java 21 执行 `./mvnw -Dtest=CollectionServiceTest,OalurPoolTest test`，49 项通过。补充历史停止和整页重复用例后执行 `./mvnw -Dtest=CollectionServiceTest,OalurPoolTest,WatchControllerTest,WatchNoveltyTest test`，66 项通过，失败、错误和跳过均为 0。`./mvnw -DskipTests package` 成功。核对本地新旧包中 132 份迁移资源路径及 SHA-256 一致，保留原包和启动脚本，沿用原 MySQL 配置和本地自动巡店关闭设置。通过 tmux 的 `jiugeng-mvp` 重启本地后端，确认运行 ERP-177 包。`GET /actuator/health` 为 UP，本地前端 `GET /watch/stores` 为 200，匿名 `GET /api/v1/watch/today` 为 401。
+- 复核补充了相邻页仅有一个相同归属匹配、第三页有新商品的用例。现在只有整页可比时才按重复页停止。再次执行 `./mvnw -Dtest=CollectionServiceTest,OalurPoolTest,WatchControllerTest,WatchNoveltyTest test`，67 项通过，失败、错误和跳过均为 0。`./mvnw -DskipTests package` 成功。最终本地包 `.local/releases/backend/erp177-store-audit-20261229-r2/backend.jar` 与原包的迁移校验一致，运行进程确认加载新版，复查健康 UP、页面 200、匿名接口 401。
+- `git diff --check` 通过，新增文档中 6 个相对链接已核实。代码及文档未提交、未发布。待交接时执行后端 `./mvnw clean verify`。已有历史任务提示不会随本地修复改写。
+
 ## ERP-176 上新监控正式包配色与滚动已上线（2026-12-29，PJM）
 
 - [PR #73](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/pull/73) 已受保护合并。应用 SHA `f925fc7aa708f10013c371209f8ae20636409e09` 与候选 `9fbf7609de15920bdad3887c09f3102e0f48172f` 的 Git 树相同。根目录 `shasum -a 256 -c .local/erp176-release.Ac5UCj/manifest.sha256`、暂存及提交对象 8/8 匹配，清单 SHA-256 `1dce6f61b95416c427ad3cb8bb5d7a9d4261e81e5b346f7c841bc7411298b1b8`。[候选预检](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/actions/runs/52461092881)、[PR 五项检查](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/actions/runs/52461092509)、[main CI](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/actions/runs/52461644906) 全部通过。

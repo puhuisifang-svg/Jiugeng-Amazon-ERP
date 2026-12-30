@@ -59,6 +59,11 @@ class OalurPoolTest {
         assertThat(first.products()).hasSize(1);
         assertThat(first.products().getFirst().path("asin").asText()).isEqualTo(asin);
         assertThat(gateway.seller("SELLERTEST").at()).isEqualTo(first.at());
+        var page=gateway.sellerPage("SELLERTEST",1);
+        assertThat(page.received()).isEqualTo(5);
+        assertThat(page.unverified()).isEqualTo(2);
+        assertThat(page.discarded()).isOne();
+        assertThat(page.total()).isZero();
         assertThat(calls).hasValue(1);
         var data=gateway.local(List.of(asin)).get(asin);
         assertThat(data.path("price").isNumber()).isTrue();

@@ -41,36 +41,46 @@ class WatchSupplement implements CollectionAdapter {
         var items=new LinkedHashMap<String,JsonNode>();
         var day=LocalDate.now(CLOCK);
         Instant at=null;
-        int pages=0,unverified=0;
+        int pages=0,received=0,unverified=0,discarded=0;
         String warning="";
         for(int page=1;page<=3;page++){
             OalurStorefront.SellerPage result;
             try{result=market.sellerPage(target.key(),page);}
             catch(OalurStorefront.Unavailable e){
-                if(pages==0)throw new CollectionFailure(e.getMessage(),false,0);
+                if(items.isEmpty())throw new CollectionFailure(e.getMessage(),false,0);
                 warning="后续页查询失败，已保留前页";break;
             }
-            if(result.at()==null||!day.equals(result.at().atZone(CLOCK).toLocalDate())||result.products().isEmpty()){
+            if(result.at()==null||!day.equals(result.at().atZone(CLOCK).toLocalDate())||result.received()==0){
                 String note=result.note().isBlank()?"未取得今日可核实归属的商品":result.note();
-                if(pages==0)throw new CollectionFailure(note,false,0);
+                if(items.isEmpty())throw new CollectionFailure(note,false,0);
                 warning="后续页未核实，已保留前页";break;
             }
             if(at==null)at=result.at();
             pages++;
             var rows=result.products();
-            unverified+=Math.max(0,result.received()-rows.size());
+            received+=result.received();
+            unverified+=result.unverified();
+            discarded+=result.discarded();
             int before=items.size();
             for(var item:rows)items.putIfAbsent(item.path("asin").asText(),item);
-            if(before==items.size()){warning="多页内容重复，已停止翻页";break;}
-            // The seller search is newest-first. Continue only while the trailing edge is unfamiliar.
-            boolean full=result.received()>=100||result.total()>page*result.received();
-            if(!full)break;
+            // A matching subset can repeat even when the underlying pages are different.
+            boolean completeRows=rows.size()==result.received();
+            if(completeRows&&before==items.size()){warning="多页内容重复，已停止翻页";break;}
+            // The last page can be shorter. Compare the cumulative source count with the reported total.
+            boolean more=result.total()>0?received<result.total():result.received()>=100;
+            if(!more)break;
             if(known.isEmpty()){warning="首次仅建立最新页档案";break;}
-            if(rows.stream().skip(Math.max(0,rows.size()-5)).allMatch(r->known.contains(r.path("asin").asText())))break;
+            // A sparse page (even zero verified sellers) does not prove we reached the historical tail.
+            if(completeRows && rows.size()>=5 && rows.subList(rows.size()-5,rows.size()).stream()
+                .allMatch(r->known.contains(r.path("asin").asText())))break;
             if(page==3)warning="已达 3 页上限，后续商品未核实";
         }
+        if(items.isEmpty())throw new CollectionFailure("没有可核实购物车卖家归属的商品",false,0);
         if(unverified>0)warning+=(warning.isBlank()?"":"，")+unverified+" 条未核实店铺归属";
-        var fields=json.createObjectNode().put("pageCount",pages).put("itemCount",items.size()).put("warning",warning);
+        if(discarded>0)warning+=(warning.isBlank()?"":"，")+discarded+" 条未通过商品校验";
+        var fields=json.createObjectNode().put("pageCount",pages).put("itemCount",items.size()).put("warning",warning)
+            .put("received",received).put("unverified",unverified).put("discarded",discarded)
+            .put("duplicates",received-unverified-discarded-items.size());
         fields.putArray("products").addAll(items.values());
         return new Observation(at,"COMPLETE",true,fields);
     }

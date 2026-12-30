@@ -1,3 +1,25 @@
+## ERP-178 选品两页发布前验证（2026-12-30，Codex）
+
+- 用户明确要求部署线上。分支 `feature/ERP-178-keyword-opportunity-review`，基线 `1c708b8c7339e30a229ee9b113b67c42723fb2a7`，HEAD、origin/main 与 `git ls-remote --exit-code origin refs/heads/main` 一致。本轮 [关键词研究和机会分析](../04-engineering/PROJECT_HANDOVER.md) 共 21 个文件，含前端实现 14 个、测试 5 个、文档 2 个，交接时未提交。无后端、数据库、导入契约变更。
+- 在 `frontend` 执行 `pnpm quality` 通过，包含 ESLint、221 个文件 1299 项测试、类型检查和生产构建。已有 PDF 分块超过 500 kB 的提示仍在。复用下文相同代码的生产包 Playwright 2/2 通过结果（1280×800、992×800、360×800）。执行 `pnpm exec playwright test --config=../.local/erp178-review/preflight.config.mjs --output=../.local/erp178-review/preflight-browser --timeout 20000` 补测 800×600，2/2 通过。已复核竞品对照、带词跳转返回、试算操作区、查询确认及模拟建议采纳。未发起真实鸥鹭付费请求或 Codex 设备任务。
+- 根目录执行 `git diff --check`、`git diff --cached --quiet`、`git status --short -uall`、`python3 -B .local/erp178-review/handoff-check.py`、`shasum -a 256 -c .local/erp178-review/handoff.sha256`，路径、清单和工作区核对通过，无无关改动或暂存项。交由 PJM 独立验收、提交合并、发布并核查生产部署步骤和目标站版本。
+
+## ERP-178 关键词研究「竞品对照选词」（2026-12-30，Codex，同轮本地追加）
+
+- PJM 确认沿用独占分支 `feature/ERP-178-keyword-opportunity-review`，基线 `1c708b8c7339e30a229ee9b113b67c42723fb2a7`。保留本轮机会分析工作，更新[关键词研究](../../frontend/src/components/oalur/KeywordResearch.vue)、共用选品查询与导航、样式、测试和文档。未提交、未交接、未上线，待业务验收。无后端和数据库变更。
+- 支持 1–6 款对照、自然位和广告位切换、行内展开、跨页多选、批量收藏与精准查词、单款词频和流量、周月周期、最近查询和我的词库。缺失或失败时保留成功数据并提示对照不完整。跳转搜产品和机会分析可返回原词表。首次进入无传入条件时读取最近最多三款反查缓存。见[模块路径](../04-engineering/PROJECT_HANDOVER.md)。
+- 在 `frontend` 执行 `pnpm exec eslint --max-warnings=0 src/components/oalur/{MarketWords.vue,useMarketWords.ts,Keyword*.vue,useKeywordTable.ts,KeywordResearch.test.ts,research.test.ts} src/views/MarketResearchView.vue e2e/keyword-research.smoke.ts` 通过，`pnpm exec vitest run src/components/oalur/{research,OpportunityReview,KeywordResearch}.test.ts` 通过 3 文件 26 项，`pnpm build` 类型检查和生产构建通过，仍有已有 PDF 分块大于 500 kB 的提示。
+- 在 `frontend` 执行 `pnpm exec playwright test e2e/keyword-research.smoke.ts e2e/opportunity-review.smoke.ts --output=../.local/erp178-review/kw-browser --timeout 16000`，生产包 2/2 通过。`pnpm exec playwright test --config=../.local/erp178-review/keywords.config.mjs --timeout 16000 --output=../.local/erp178-review/kw-dev` 对现有本地 Vite 服务执行[关键词研究场景](../../frontend/e2e/keyword-research.smoke.ts)，1/1 通过。覆盖 1280×800、992×800、360×800。使用合成数据和模拟接口，未调用真实收费服务。保留本机构建截图在 `.local/erp178-review/`，不入库。
+- 沿用 `jiugeng-mvp`，`curl -s -o /dev/null -w "%{http_code}" http://localhost:5173/selection/keywords` 返回 200，`curl -fsS http://localhost:8080/actuator/health` 返回 UP。根目录 `git diff --check`、新增文档链接与工作区检查通过，无无关变更或暂存项。待用户要求交接时合并执行前端 `pnpm quality` 与对应回归。
+
+## ERP-178 机会分析「逐词研判」（2026-12-30，Codex，本地）
+
+- PJM 分配单写分支 `feature/ERP-178-keyword-opportunity-review`，基线 `1c708b8c7339e30a229ee9b113b67c42723fb2a7`。仅前端与相关测试、文档。本地未提交，未交接、未发布，待业务验收。
+- [机会分析](../../frontend/src/components/oalur/OpportunityReview.vue) 按方案一改为左侧词表、右侧当前词详情，支持批量查词、发现相关词、收藏快照与查询组切换、近期查询、参考商品、试算和 Codex 逐项采纳。按需查询先展示本地预估，再由用户确认。沿用原市场接口、权限、试算公式和个人资料存储。详见[模块路径](../04-engineering/PROJECT_HANDOVER.md)。
+- 在 `frontend` 下运行 `pnpm exec eslint --max-warnings=0 src/components/oalur/{MarketWords.vue,useMarketWords.ts,Opportunity*.vue,OpportunityReview.test.ts,MarketTrial.vue} src/views/MarketResearchView.vue e2e/opportunity-review.smoke.ts` 通过。`pnpm exec vitest run src/components/oalur/{research,OpportunityReview}.test.ts` 通过 2 文件 19 项。`pnpm build` 类型检查与生产构建通过，保留已有 PDF 分块超过 500 kB 的提示。
+- 在 `frontend` 下运行 `pnpm exec playwright test e2e/opportunity-review.smoke.ts --output=../.local/erp178-review/browser --timeout 15000`，生产包 1/1 通过。[场景](../../frontend/e2e/opportunity-review.smoke.ts) 覆盖 1280×800 与 360×800 切词、试算按钮可见、选参考商品、按需确认、模拟 Codex 提交至回传后勾选采纳。浏览器使用合成数据和模拟接口，未触发真实收费查询或设备任务。
+- 沿用 `jiugeng-mvp` 本地服务，无数据库变更或重启。`curl -s -o /dev/null -w "%{http_code}" http://localhost:5173/selection/opportunity` 返回 200，`curl -fsS http://localhost:8080/actuator/health` 返回 UP。本地 Vite 浏览器复查 8 个页面状态，无横向溢出、页面异常或未匹配请求。仓库根目录 `git diff --check` 与本节及交接记录新增相对路径检查通过。待用户要求交接时再执行前端 `pnpm quality` 及对应回归，真实鸥鹭查询与 Codex 设备未联调。
+
 ## ERP-177 上新巡店分页与覆盖统计已上线（2026-12-30，PJM）
 
 - [PR #75](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/pull/75) 受保护合入 main，线上应用 `d59b04abbb8aab4c8b2e9ffc2e15f1e2df85a861` 与候选 `a457a677ad670324fcf1e8519bfc552748bb328a` 的 Git 树相同。执行 `shasum -a 256 -c .local/erp177-preflight.RzzQRX/manifest.sha256`，工作树、暂存和提交对象均 8/8 匹配，清单 SHA-256 `5b66f014b5b137666ad9e5b320487ff7fc06857852261469cf3c848ba68194fe`。[候选预检](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/actions/runs/52675311202)、[PR 五项检查](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/actions/runs/52675323239)、[main CI](https://github.com/puhuisifang-svg/Jiugeng-Amazon-ERP/actions/runs/52676013466) 均通过。

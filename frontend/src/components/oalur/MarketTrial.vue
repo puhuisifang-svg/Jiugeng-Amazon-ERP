@@ -2,7 +2,7 @@
 import {computed} from 'vue'
 import {fields,calculate,type Cost} from './research'
 import {num,usd} from '@/api/market'
-const props=defineProps<{modelValue:Cost;grouped?:boolean}>()
+const props=defineProps<{modelValue:Cost;grouped?:boolean;review?:boolean}>()
 type Group={name:string;keys:(keyof Cost)[]}
 const groups:Group[]=[
  {name:'销售目标',keys:['price','volume','target','fx']},
@@ -10,7 +10,10 @@ const groups:Group[]=[
  {name:'平台费用',keys:['fba','commission','other']},
  {name:'推广与投入',keys:['ad','loss','invest']},
 ]
-const sections=computed<Group[]>(()=>props.grouped?groups:[{name:'',keys:Object.keys(fields) as (keyof Cost)[]}])
+const sections=computed<Group[]>(()=>props.review?[
+ {name:'采购与物流',keys:['price','fba','commission','purchase','pack','freight']},
+ {name:'费用与目标',keys:['fx','other','ad','loss','volume','invest','target']},
+]:props.grouped?groups:[{name:'',keys:Object.keys(fields) as (keyof Cost)[]}])
 const filled=computed(()=>Object.keys(fields).filter(key=>typeof props.modelValue[key as keyof Cost]==='number').length)
 const emit=defineEmits<{ 'update:modelValue':[value:Cost] }>()
 const d=computed(()=>calculate(props.modelValue))
@@ -22,7 +25,7 @@ function change(k:keyof Cost,e:Event){
 <template>
   <div
     class="og-trial"
-    :class="{'grouped-trial':grouped}"
+    :class="{'grouped-trial':grouped,'review-trial':review}"
   >
     <div class="og-line trial-intro">
       <b v-if="!grouped">单件贡献试算</b>
@@ -79,7 +82,7 @@ function change(k:keyof Cost,e:Event){
 .grouped-trial h4 { margin:0 0 7px; color:#304764; font-size:13px; line-height:20px; font-weight:630 }
 .grouped-trial .trial-section+.trial-section { border-top:1px solid #edf1f6; padding-top:10px }
 .grouped-trial .og-fields { grid-template-columns:repeat(3,minmax(0,1fr)); gap:9px 12px }
-.grouped-trial .og-fields:has(label:nth-child(4)) { grid-template-columns:repeat(4,minmax(0,1fr)) }
+.grouped-trial:not(.review-trial) .og-fields:has(label:nth-child(4)) { grid-template-columns:repeat(4,minmax(0,1fr)) }
 .grouped-trial .og-fields label { min-width:0; gap:5px; color:#546882 }
 .grouped-trial .og-fields input {
   width:100%; min-width:0; height:36px; border:1px solid #d9e1eb; border-radius:7px; padding:5px 10px;
@@ -89,7 +92,7 @@ function change(k:keyof Cost,e:Event){
 .grouped-trial .og-fields input:focus { background:white; border-color:#507bd1 }
 .grouped-trial .og-kpis>span { display:grid; gap:4px; border-radius:8px; background:#edf6f5; color:#366761 }
 @container cost (max-width:495px) {
- .grouped-trial .og-fields:has(label:nth-child(4)) { grid-template-columns:repeat(2,minmax(0,1fr)) }
+ .grouped-trial .trial-section .og-fields:has(label:nth-child(4)) { grid-template-columns:repeat(2,minmax(0,1fr)) }
  .grouped-trial .og-fields { column-gap:7px }
 }
 @container cost (max-width:310px) {
